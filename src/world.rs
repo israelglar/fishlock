@@ -140,12 +140,22 @@ impl World {
 
     /// Height field of the tank bottom (outer rects), interpolated across horizontal gaps.
     pub fn seabed(&self, x: f64) -> f64 {
+        if self.screens.is_empty() {
+            return self.surface;
+        }
         let x = self.clamp_x(x);
         if let Some(s) = self.defining(x) {
             return s.outer.bottom();
         }
         let left = self.screens.iter().map(|s| s.outer.right()).filter(|&r| r <= x).fold(f64::NEG_INFINITY, f64::max);
         let right = self.screens.iter().map(|s| s.outer.x).filter(|&l| l > x).fold(f64::INFINITY, f64::min);
+        if !left.is_finite() || !right.is_finite() {
+            let edge = if left.is_finite() { left - 1e-6 } else { right };
+            if !edge.is_finite() {
+                return self.surface;
+            }
+            return self.defining(edge).map_or(self.surface, |s| s.outer.bottom());
+        }
         let lv = self.defining(left - 1e-6).map_or(self.surface, |s| s.outer.bottom());
         let rv = self.defining(right).map_or(self.surface, |s| s.outer.bottom());
         lv + (rv - lv) * (x - left) / (right - left)
@@ -305,8 +315,8 @@ mod tests {
         let w = World::build(&[], &Config::default());
         assert!(w.screens.is_empty());
         assert!(w.surface.is_finite() && w.x_min.is_finite() && w.x_max.is_finite());
-        let _ = w.floor(0.0);
-        let _ = w.seabed(0.0);
+        assert_eq!(w.floor(0.0), 0.0);
+        assert_eq!(w.seabed(0.0), 0.0);
         assert!(!w.shown(0.0));
         assert_eq!(w.water_area_mm2(), 0.0);
     }
