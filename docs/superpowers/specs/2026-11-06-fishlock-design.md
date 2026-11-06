@@ -52,7 +52,7 @@ Xorg cost, frame time, power) before picking a default.
 |---|---|
 | Where | Lock screen only; wallpaper stays static |
 | Style | Build both pixel-art and vector renderers; compare performance |
-| Topology | One continuous tank; dead zone is rock; bezels/gaps are hidden water |
+| Topology | One continuous tank; dead zone is ground; bezels/gaps are hidden water |
 | Power | Animate, blank via DPMS after a timeout, power-aware fps on battery |
 | Language | Rust (`x11rb`, `tiny-skia`) |
 | Content | Medium: 8–12 fish, 3–4 species, schooling + avoidance, bubbles, swaying plants. No caustics in v1 |
@@ -99,7 +99,7 @@ same binary for all instances.
 
 | Module | Responsibility | Depends on |
 |---|---|---|
-| `world` | Build the physical tank (mm) from RandR monitor geometry + EDID + `layout.toml`: screen rects, bezels, tank polygon, rock region, floor/surface | x11rb (RandR), config |
+| `world` | Build the physical tank (mm) from RandR monitor geometry + EDID + `layout.toml`: screen rects, bezels, tank polygon, floor(x) ground boundary, surface | x11rb (RandR), config |
 | `sim` | Pure deterministic tank: `step(&mut State, dt)` at fixed 30 Hz. Fish (boids: cohesion, alignment, separation, obstacle/wall avoidance), bubbles, plant sway phase | `world` geometry, seed. **No X, no clock, no global RNG** |
 | `render::pixel` | Indexed-colour sprite renderer, nearest-neighbour, art-pixel-grid snapping | `sim::State`, viewport |
 | `render::vector` | `tiny-skia` paths, gradients, anti-aliasing | `sim::State`, viewport |
@@ -171,12 +171,14 @@ trait Renderer {
     falls inside a screen's visible area, that screen draws it (sand + rock
     texture). On this layout: a 25 mm strip along the bottom of the left
     external, the laptop's bottom, and the right external's bottom beside
-    the laptop. Plants root on `floor(x)`.
+    the laptop. Plants root on `floor(x)`, and only spawn in columns some
+    screen shows (hidden bezel/gap troughs get none).
 - All instances build the `World` from the same inputs (RandR + EDID +
   config), so their worlds are identical; a test asserts this from fixtures.
 - **Fallbacks**: an unconfigured monitor uses EDID size and zero bezel. Its
-  origin = its X root position × the px→mm scale of the monitor at the
-  lowest X position (one shared scale, so screens never overlap). Single-monitor (mobile) = tank is that screen alone;
+  origin = its X root position × one shared scale = the largest mm/px among
+  all monitors (lowest DPI), so every screen's mm width ≤ its px width ×
+  scale and screens never overlap. Single-monitor (mobile) = tank is that screen alone;
   fish count scales with tank area (clamped to ≥ 4).
 - `fishlock calibrate`: draws alignment marks (horizontal lines that should look
   continuous across screens) to tune offsets by eye; prints values to paste
@@ -255,11 +257,12 @@ trait Renderer {
 ### Automated
 
 - **Determinism**: same seed + time → identical state hash; fast-forward to T
-  equals continuous stepping to T; two separate processes produce the same
+  equals continuous stepping to T (continuous stepping also switches to the
+  new segment's scene at each 30-min boundary); two separate processes produce the same
   hash; a segment boundary gives the same result in every instance.
 - **Fast-forward budget**: one full 30-min segment (54,000 steps) in < 0.5 s
   (release build).
-- **Sim invariants** (1 h simulated): no fish inside rock, none outside tank,
+- **Sim invariants** (1 h simulated): no fish at or below floor(x), none outside tank,
   schools remain cohesive.
 - **World mapping**: fixtures from the real `docked` and `mobile` profiles →
   expected mm rects and seabed profile; EDID matching including the
