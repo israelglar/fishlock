@@ -171,55 +171,72 @@ pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
     let epoch = crate::sim::now_ns();
     let seed = epoch ^ 0x9E37_79B9_7F4A_7C15;
     let exe = std::env::current_exe()?;
-    let mut wins = Vec::new();
-    for s in &world.screens {
-        let win = conn.generate_id()?;
-        conn.create_window(
-            x11rb::COPY_DEPTH_FROM_PARENT,
-            win,
-            root,
-            s.px.x as i16,
-            s.px.y as i16,
-            s.px.w as u16,
-            s.px.h as u16,
-            0,
-            WindowClass::INPUT_OUTPUT,
-            0,
-            &CreateWindowAux::new().override_redirect(1).background_pixel(0),
-        )?;
-        conn.map_window(win)?;
-        wins.push(win);
-    }
-    conn.get_input_focus()?.reply()?;
-    let mut kids = Vec::new();
-    for &win in &wins {
-        let mut cmd = std::process::Command::new(&exe);
-        cmd.env("XSCREENSAVER_WINDOW", win.to_string())
-            .env("FISHLOCK_EPOCH", epoch.to_string())
-            .env("FISHLOCK_SEED", seed.to_string());
-        if calibrate {
-            cmd.env("FISHLOCK_CALIBRATE", "1");
-        }
-        kids.push(cmd.spawn()?);
-    }
     let term = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGINT, term.clone())?;
     signal_hook::flag::register(signal_hook::consts::SIGTERM, term.clone())?;
-    let end = Instant::now() + Duration::from_secs(secs);
-    while Instant::now() < end && !term.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    for k in &kids {
+    let mut wins = Vec::new();
+    // Children not yet reaped; (window, child).
+    let mut kids: Vec<(u32, std::process::Child)> = Vec::new();
+    // Everything that can fail half-way runs in here, so the cleanup below always runs.
+    let result = (|| -> Result<()> {
+        for s in &world.screens {
+            let win = conn.generate_id()?;
+            conn.create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                win,
+                root,
+                s.px.x as i16,
+                s.px.y as i16,
+                s.px.w as u16,
+                s.px.h as u16,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &CreateWindowAux::new().override_redirect(1).background_pixel(0),
+            )?;
+            wins.push(win);
+            conn.map_window(win)?;
+        }
+        conn.get_input_focus()?.reply()?;
+        for &win in &wins {
+            let mut cmd = std::process::Command::new(&exe);
+            cmd.env("XSCREENSAVER_WINDOW", win.to_string())
+                .env("FISHLOCK_EPOCH", epoch.to_string())
+                .env("FISHLOCK_SEED", seed.to_string());
+            if calibrate {
+                cmd.env("FISHLOCK_CALIBRATE", "1");
+            }
+            let child = cmd.spawn().with_context(|| format!("spawn saver for window 0x{win:x}"))?;
+            kids.push((win, child));
+        }
+        let end = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < end && !term.load(Ordering::Relaxed) {
+            for i in 0..kids.len() {
+                if let Some(status) = kids[i].1.try_wait()? {
+                    let (win, _) = kids.remove(i);
+                    // Ctrl-C reaches the children too; that is a normal stop, not a failure.
+                    if term.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    return Err(anyhow!("saver for window 0x{win:x} exited early ({status}); stopping preview"));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    })();
+    // Only children still unreaped are signalled, so a recycled pid is never hit.
+    for (_, k) in &kids {
         unsafe { libc::kill(k.id() as i32, libc::SIGTERM) };
     }
-    for k in &mut kids {
-        k.wait()?;
+    for (_, k) in &mut kids {
+        let _ = k.wait();
     }
     for w in wins {
-        conn.destroy_window(w)?;
+        let _ = conn.destroy_window(w);
     }
-    conn.flush()?;
-    Ok(())
+    let _ = conn.flush();
+    result
 }
 
 #[cfg(test)]

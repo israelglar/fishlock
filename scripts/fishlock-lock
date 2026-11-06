@@ -4,6 +4,10 @@
 set -eu
 
 FISHLOCK_BIN="${FISHLOCK_BIN:-$HOME/.cargo/bin/fishlock}"
+if [ ! -x "$FISHLOCK_BIN" ]; then
+  # Never skip the lock: xsecurelock still locks, it just has no saver to run.
+  echo "fishlock-lock: warning: $FISHLOCK_BIN is not executable; locking anyway" >&2
+fi
 
 on_ac() {
   found=0

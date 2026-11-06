@@ -5,7 +5,7 @@ use crate::present::{locate, pick_screen, Presenter};
 use crate::render::{self, Framebuffer, Viewport};
 use crate::sim::{now_ns, step_index, Sim};
 use crate::world::World;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -96,8 +96,21 @@ pub fn run(window: u32) -> Result<()> {
     while !term.load(Ordering::Relaxed) {
         let frame_start = Instant::now();
         while let Some(ev) = conn.poll_for_event()? {
-            if matches!(ev, Event::Expose(_) | Event::MapNotify(_)) {
-                renderer.invalidate();
+            match ev {
+                Event::Expose(_) | Event::MapNotify(_) => renderer.invalidate(),
+                // xsecurelock is done with this window: nothing left to draw on.
+                Event::DestroyNotify(_) => return Ok(()),
+                // Size changed under us: exit and let xsecurelock respawn us at the right size.
+                Event::ConfigureNotify(c) if (c.width as i32, c.height as i32) != presenter.size() => {
+                    eprintln!("fishlock: window resized to {}x{}; exiting", c.width, c.height);
+                    return Ok(());
+                }
+                // Errors of unchecked requests land here; exit so xsecurelock respawns us.
+                Event::Error(e) => {
+                    eprintln!("fishlock: X error: {e:?}");
+                    bail!("X error: {:?}", e.error_kind);
+                }
+                _ => {}
             }
         }
         let mode = power.poll(&conn);
