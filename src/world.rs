@@ -104,6 +104,59 @@ impl World {
         let x_max = screens.iter().map(|s| s.outer.right()).fold(f64::NEG_INFINITY, f64::max);
         World { screens, surface, x_min, x_max }
     }
+
+    /// Screen with the lowest outer bottom among those whose outer rect spans x.
+    fn defining(&self, x: f64) -> Option<&Screen> {
+        let mut best: Option<&Screen> = None;
+        for s in self.screens.iter().filter(|s| s.outer.contains_x(x)) {
+            match best {
+                Some(b) if b.outer.bottom() >= s.outer.bottom() => {}
+                _ => best = Some(s),
+            }
+        }
+        best
+    }
+
+    fn clamp_x(&self, x: f64) -> f64 {
+        x.clamp(self.x_min, self.x_max - 1e-9)
+    }
+
+    /// Height field of the tank bottom (outer rects), interpolated across horizontal gaps.
+    pub fn seabed(&self, x: f64) -> f64 {
+        let x = self.clamp_x(x);
+        if let Some(s) = self.defining(x) {
+            return s.outer.bottom();
+        }
+        let left = self.screens.iter().map(|s| s.outer.right()).filter(|&r| r <= x).fold(f64::NEG_INFINITY, f64::max);
+        let right = self.screens.iter().map(|s| s.outer.x).filter(|&l| l > x).fold(f64::INFINITY, f64::min);
+        let lv = self.defining(left - 1e-6).map_or(self.surface, |s| s.outer.bottom());
+        let rv = self.defining(right).map_or(self.surface, |s| s.outer.bottom());
+        lv + (rv - lv) * (x - left) / (right - left)
+    }
+
+    /// The single solid boundary: water is y < floor(x). Used by sim and renderers.
+    pub fn floor(&self, x: f64) -> f64 {
+        let x = self.clamp_x(x);
+        match self.defining(x) {
+            Some(s) if s.visible.contains_x(x) => s.outer.bottom() - (s.bezel_bottom() + GROUND_MM),
+            _ => self.seabed(x),
+        }
+    }
+
+    /// Some screen shows this column.
+    pub fn shown(&self, x: f64) -> bool {
+        self.screens.iter().any(|s| s.visible.contains_x(x))
+    }
+
+    pub fn water_area_mm2(&self) -> f64 {
+        let mut a = 0.0;
+        let mut x = self.x_min + 0.5;
+        while x < self.x_max {
+            a += (self.floor(x) - self.surface).max(0.0);
+            x += 1.0;
+        }
+        a
+    }
 }
 
 #[cfg(test)]
@@ -189,5 +242,44 @@ mod tests {
     #[test]
     fn build_is_deterministic() {
         assert_eq!(docked(), docked());
+    }
+
+    #[test]
+    fn docked_floor_profile() {
+        let w = docked();
+        assert_eq!(w.floor(300.0), 311.0); // left external: 336 - 25
+        assert_eq!(w.floor(650.0), 311.0); // right external beside the laptop
+        assert_eq!(w.floor(900.0), 650.0); // laptop trench: 675 - 25
+        assert_eq!(w.seabed(736.0), 690.0); // laptop side bezel: hidden trough
+        assert_eq!(w.floor(736.0), 690.0);
+        assert_eq!(w.floor(600.0), 356.0); // right bezel of left external: hidden
+    }
+
+    #[test]
+    fn seabed_interpolates_across_gaps() {
+        let cfg = Config::parse(
+            r#"
+            [[screen]]
+            match = { edid = "A" }
+            origin_mm = [0, 0]
+            size_mm = [100, 200]
+            [[screen]]
+            match = { edid = "B" }
+            origin_mm = [150, 0]
+            size_mm = [100, 300]
+            "#,
+        )
+        .unwrap();
+        let mk = |x, e: &str| MonitorInfo { x, y: 0, w_px: 100, h_px: 100, w_mm: 1.0, h_mm: 1.0, edid: Some(e.into()) };
+        let w = World::build(&[mk(0, "A"), mk(100, "B")], &cfg);
+        assert!((w.seabed(125.0) - 250.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mobile_floor_and_area() {
+        let w = World::build(&fixtures::mobile(), &Config::default());
+        assert_eq!(w.floor(100.0), 190.0);
+        assert!(w.shown(100.0));
+        assert!((w.water_area_mm2() - 344.0 * 190.0).abs() < 400.0);
     }
 }
