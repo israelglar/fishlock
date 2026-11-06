@@ -198,4 +198,20 @@ mod tests {
         assert_eq!(s.state.fish.len(), 0);
         assert!(s.state.plants.is_empty() && s.state.vents.is_empty());
     }
+
+    #[test]
+    fn no_water_makes_empty_scene() {
+        let m = crate::monitors::MonitorInfo { x: 0, y: 0, w_px: 100, h_px: 10, w_mm: 100.0, h_mm: 10.0, edid: None };
+        let s = Sim::new(World::build(&[m], &crate::config::Config::default()), 1, 10);
+        assert_eq!(s.state.fish.len(), 0);
+    }
+
+    #[test]
+    fn advance_backwards_resets_to_same_state() {
+        let w = docked();
+        let mut s = Sim::new(w.clone(), 3, 0);
+        s.advance_to(500);
+        assert!(s.advance_to(499));
+        assert_eq!(s.state.hash(), Sim::new(w, 3, 499).state.hash());
+    }
 }

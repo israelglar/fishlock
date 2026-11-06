@@ -23,7 +23,7 @@ fn check_world(name: &str) {
             let cy = school.iter().map(|f| f.pos.y).sum::<f64>() / n;
             let spread = school.iter().map(|f| ((f.pos.x - cx).powi(2) + (f.pos.y - cy).powi(2)).sqrt()).sum::<f64>() / n;
             samples += 1;
-            if spread < 300.0 {
+            if spread < 0.25 * (world.x_max - world.x_min) {
                 cohesive += 1;
             }
         }

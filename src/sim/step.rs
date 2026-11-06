@@ -43,12 +43,14 @@ fn confine(world: &World, f: &mut Fish, prev: V2) {
         f.vel.y = f.vel.y.abs();
     }
     if f.pos.y > world.floor(f.pos.x) - M {
-        if f.pos.y <= world.floor(prev.x) - M {
-            // Swam sideways into a cliff: bounce off it instead of teleporting up.
+        if world.floor(prev.x) > world.floor(f.pos.x) {
+            // Stepping onto higher ground: bounce off the cliff instead of teleporting up.
             f.pos.x = prev.x;
             f.vel.x = -f.vel.x;
-        } else {
-            f.pos.y = world.floor(f.pos.x) - M;
+        }
+        let fl = world.floor(f.pos.x) - M;
+        if f.pos.y > fl {
+            f.pos.y = fl;
             f.vel.y = -f.vel.y.abs();
         }
     }
@@ -113,4 +115,22 @@ fn step_bubbles(world: &World, s: &mut State) {
         b.pos.x += (t * 3.0 + b.phase).sin() * 6.0 * DT;
     }
     s.bubbles.retain(|b| b.pos.y > world.surface + b.r && b.pos.y < world.floor(b.pos.x));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures;
+
+    #[test]
+    fn no_upward_teleport_at_cliff() {
+        let (m, c) = fixtures::by_name("docked").unwrap();
+        let world = World::build(&m, &c);
+        let prev = V2::new(739.0, 687.5);
+        let vel = V2::new(55.0, 33.0);
+        let mut f = Fish { pos: prev + vel * DT, vel, species: 0, school: 0, len: 18.0 };
+        confine(&world, &mut f, prev);
+        assert!(f.pos.y >= 687.0, "teleported up: {:?}", f.pos);
+        assert!(f.pos.y < world.floor(f.pos.x), "in ground: {:?}", f.pos);
+    }
 }
