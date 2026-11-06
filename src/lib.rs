@@ -5,4 +5,5 @@ pub mod fixtures;
 pub mod geom;
 pub mod monitors;
 pub mod rng;
+pub mod sim;
 pub mod world;
