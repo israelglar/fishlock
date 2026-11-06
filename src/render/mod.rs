@@ -18,3 +18,12 @@ pub trait Renderer {
     /// Draw `state` into `fb`; returns the rects that changed.
     fn draw(&mut self, state: &State, fb: &mut Framebuffer) -> Vec<RectPx>;
 }
+pub fn make(name: &str) -> Box<dyn Renderer> {
+    match name {
+        "pixel" => Box::new(pixel::PixelRenderer::default()),
+        other => {
+            eprintln!("fishlock: renderer '{other}' not available, using pixel");
+            Box::new(pixel::PixelRenderer::default())
+        }
+    }
+}
