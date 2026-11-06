@@ -154,7 +154,7 @@ pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
 
-    let secs: u64 = parse_opt(args, "--secs")?.unwrap_or(20);
+    let secs = Duration::try_from_secs_f64(parse_secs(args, 20.0)?).context("--secs too large")?;
     let (conn, screen) = x11rb::connect(None)?;
     let root = conn.setup().roots[screen].root;
     let monitors = crate::monitors::query(&conn, root)?;
@@ -209,7 +209,7 @@ pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
             let child = cmd.spawn().with_context(|| format!("spawn saver for window 0x{win:x}"))?;
             kids.push((win, child));
         }
-        let end = Instant::now() + Duration::from_secs(secs);
+        let end = Instant::now() + secs;
         while Instant::now() < end && !term.load(Ordering::Relaxed) {
             for i in 0..kids.len() {
                 if let Some(status) = kids[i].1.try_wait()? {

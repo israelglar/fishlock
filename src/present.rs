@@ -69,7 +69,9 @@ pub fn check_format(depth: u8, order: ImageOrder, bits_per_pixel: Option<u8>, vi
     Ok(alpha)
 }
 
-fn window_format(conn: &RustConnection, t: &Target) -> Result<u32> {
+/// Alpha bits for `t` (see `check_format`). The outer error is an X failure (may be transient);
+/// the inner one means the window's format is unsupported (permanent: respawning cannot help).
+pub fn window_format(conn: &RustConnection, t: &Target) -> Result<Result<u32>> {
     let visual_id = conn.get_window_attributes(t.window)?.reply()?.visual;
     let setup = conn.setup();
     let visual = setup
@@ -79,7 +81,7 @@ fn window_format(conn: &RustConnection, t: &Target) -> Result<u32> {
         .flat_map(|d| &d.visuals)
         .find(|v| v.visual_id == visual_id);
     let bpp = setup.pixmap_formats.iter().find(|f| f.depth == t.depth).map(|f| f.bits_per_pixel);
-    check_format(t.depth, setup.image_byte_order, bpp, visual)
+    Ok(check_format(t.depth, setup.image_byte_order, bpp, visual))
 }
 
 /// Attached segment; detached from our side on drop.
@@ -141,8 +143,8 @@ pub struct Presenter {
 }
 
 impl Presenter {
-    pub fn new(conn: &RustConnection, t: &Target) -> Result<Presenter> {
-        let alpha = window_format(conn, t).context("unsupported window pixel format")?;
+    /// `alpha` comes from a successful `window_format(conn, t)`.
+    pub fn new(conn: &RustConnection, t: &Target, alpha: u32) -> Result<Presenter> {
         let gc = conn.generate_id()?;
         conn.create_gc(gc, t.window, &CreateGCAux::new().graphics_exposures(0))?;
         let shm = match try_shm(conn, t.rect.w, t.rect.h) {

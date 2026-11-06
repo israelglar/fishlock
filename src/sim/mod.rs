@@ -115,10 +115,6 @@ impl Sim {
         sim
     }
 
-    pub fn world(&self) -> &World {
-        &self.world
-    }
-
     /// Move to global `step`. Returns true if the scene was replaced (caller must redraw fully).
     pub fn advance_to(&mut self, step: u64) -> bool {
         let seg = step / SEGMENT_STEPS;

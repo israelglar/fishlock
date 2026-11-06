@@ -1,13 +1,12 @@
 #!/bin/sh
 # Lock the screen with xsecurelock, using fishlock as the per-monitor saver.
 # Every saver inherits the same epoch and seed, so all monitors show one tank.
-set -eu
+#
+# No `set -e`: whatever fails below, the script must still reach a locker.
+# `-u` is safe because every variable read here has a default.
+set -u
 
-FISHLOCK_BIN="${FISHLOCK_BIN:-$HOME/.cargo/bin/fishlock}"
-if [ ! -x "$FISHLOCK_BIN" ]; then
-  # Never skip the lock: xsecurelock still locks, it just has no saver to run.
-  echo "fishlock-lock: warning: $FISHLOCK_BIN is not executable; locking anyway" >&2
-fi
+FISHLOCK_BIN="${FISHLOCK_BIN:-${HOME:-}/.cargo/bin/fishlock}"
 
 on_ac() {
   found=0
@@ -21,12 +20,20 @@ on_ac() {
 
 if on_ac; then blank=600; else blank=120; fi
 
-FISHLOCK_EPOCH=$(date +%s%N)
-FISHLOCK_SEED=$(od -An -N8 -tu8 /dev/urandom | tr -d ' ')
+# Fall back to fixed values if date/od are missing or print something unexpected.
+FISHLOCK_EPOCH=$(date +%s%N 2>/dev/null) || FISHLOCK_EPOCH=
+case "$FISHLOCK_EPOCH" in '' | *[!0-9]*) FISHLOCK_EPOCH=0 ;; esac
+FISHLOCK_SEED=$( { od -An -N8 -tu8 /dev/urandom | tr -d ' \n'; } 2>/dev/null) || FISHLOCK_SEED=
+case "$FISHLOCK_SEED" in '' | *[!0-9]*) FISHLOCK_SEED=1 ;; esac
 export FISHLOCK_EPOCH FISHLOCK_SEED
 export FISHLOCK_RENDERER="${FISHLOCK_RENDERER:-pixel}"
 
-export XSECURELOCK_SAVER="$FISHLOCK_BIN"
+if [ -x "$FISHLOCK_BIN" ]; then
+  export XSECURELOCK_SAVER="$FISHLOCK_BIN"
+else
+  # Never skip the lock: xsecurelock falls back to its default saver (saver_blank).
+  echo "fishlock-lock: warning: $FISHLOCK_BIN is not executable; using xsecurelock's default saver" >&2
+fi
 export XSECURELOCK_BLANK_TIMEOUT="$blank"
 export XSECURELOCK_BLANK_DPMS_STATE=off
 export XSECURELOCK_SAVER_STOP_ON_BLANK=1
@@ -35,5 +42,9 @@ export XSECURELOCK_AUTH_BACKGROUND_COLOR="#06202e"
 export XSECURELOCK_AUTH_FOREGROUND_COLOR="#cfe8f2"
 export XSECURELOCK_SHOW_DATETIME=1
 
-# exec (no subshell): xss-lock's --transfer-sleep-lock FD must reach xsecurelock.
-exec xsecurelock "$@"
+# exec (no subshell): xss-lock's --transfer-sleep-lock FD must reach the locker.
+if command -v xsecurelock >/dev/null 2>&1; then
+  exec xsecurelock "$@"
+fi
+echo "fishlock-lock: xsecurelock not found; falling back to i3lock" >&2
+exec i3lock -c 000000

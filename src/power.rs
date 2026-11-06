@@ -10,7 +10,8 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// Target frame rate. `Paused` never renders: the saver sleeps at this rate and only polls state.
+    /// Target frame rate. `Paused` never renders and the saver ignores its value: it polls
+    /// power state every `saver::PAUSED_POLL` instead.
     pub fn fps(self) -> u32 {
         match self {
             Mode::Full => 30,

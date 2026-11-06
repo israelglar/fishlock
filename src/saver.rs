@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::monitors;
 use crate::power::{Mode, PowerWatch};
-use crate::present::{locate, pick_screen, Presenter};
+use crate::present::{locate, pick_screen, window_format, Presenter};
 use crate::render::{self, Framebuffer, Viewport};
 use crate::sim::{now_ns, step_index, Sim};
 use crate::world::World;
@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ChangeWindowAttributesAux, ConnectionExt as _, EventMask};
 use x11rb::protocol::Event;
+use x11rb::rust_connection::RustConnection;
 
 pub struct Params {
     pub epoch_ns: u64,
@@ -52,6 +53,24 @@ fn sleep_checked(d: Duration, term: &AtomicBool) {
     }
 }
 
+/// How often a paused (display off) or idling saver checks its state.
+pub const PAUSED_POLL: Duration = Duration::from_millis(500);
+
+/// For permanent problems: exiting would make xsecurelock respawn us in a tight loop on every
+/// monitor, so log once and wait for SIGTERM or the window going away.
+fn idle(conn: &RustConnection, term: &AtomicBool, why: &str) -> Result<()> {
+    eprintln!("fishlock: {why}; idling");
+    while !term.load(Ordering::Relaxed) {
+        while let Some(ev) = conn.poll_for_event()? {
+            if matches!(ev, Event::DestroyNotify(_)) {
+                return Ok(());
+            }
+        }
+        sleep_checked(PAUSED_POLL, term);
+    }
+    Ok(())
+}
+
 pub fn run(window: u32) -> Result<()> {
     let term = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, term.clone())?;
@@ -62,6 +81,14 @@ pub fn run(window: u32) -> Result<()> {
     let params = Params::from_env();
     let (conn, _) = x11rb::connect(None).context("connect to X")?;
     let target = locate(&conn, window)?;
+    // Selected before any idle path, so DestroyNotify always reaches us.
+    // With picom running, xsecurelock's windows live in the composite overlay and are not
+    // redirected: covered areas (auth dialog) lose their contents. Repaint fully on expose/map.
+    conn.change_window_attributes(
+        window,
+        &ChangeWindowAttributesAux::new().event_mask(EventMask::EXPOSURE | EventMask::STRUCTURE_NOTIFY),
+    )?;
+    conn.flush()?;
     let monitors = monitors::query(&conn, target.root)?;
     let cfg = Config::load_default().unwrap_or_else(|e| {
         eprintln!("fishlock: bad layout config, using fallback: {e:#}");
@@ -72,24 +99,17 @@ pub fn run(window: u32) -> Result<()> {
         eprintln!("fishlock: {w}");
     }
     let Some(idx) = pick_screen(&world, &target.rect) else {
-        eprintln!("fishlock: window matches no monitor; idling");
-        while !term.load(Ordering::Relaxed) {
-            sleep_checked(Duration::from_secs(1), &term);
-        }
-        return Ok(());
+        return idle(&conn, &term, "window matches no monitor");
+    };
+    let alpha = match window_format(&conn, &target)? {
+        Ok(a) => a,
+        Err(e) => return idle(&conn, &term, &format!("unsupported window pixel format: {e:#}")),
     };
     let vp = Viewport::new(&world.screens[idx], target.rect.w, target.rect.h);
     let mut renderer = render::make(&params.renderer);
     renderer.prepare(&world, &vp);
     let mut fb = Framebuffer::new(target.rect.w, target.rect.h);
-    let mut presenter = Presenter::new(&conn, &target)?;
-    // With picom running, xsecurelock's windows live in the composite overlay and are not
-    // redirected: covered areas (auth dialog) lose their contents. Repaint fully on expose/map.
-    conn.change_window_attributes(
-        window,
-        &ChangeWindowAttributesAux::new().event_mask(EventMask::EXPOSURE | EventMask::STRUCTURE_NOTIFY),
-    )?;
-    conn.flush()?;
+    let mut presenter = Presenter::new(&conn, &target, alpha)?;
     let mut sim = Sim::new(world, params.seed, step_index(params.epoch_ns, now_ns()));
     let mut power = PowerWatch::new();
 
@@ -116,7 +136,7 @@ pub fn run(window: u32) -> Result<()> {
         let mode = power.poll(&conn);
         if mode == Mode::Paused {
             renderer.invalidate();
-            sleep_checked(Duration::from_millis(500), &term);
+            sleep_checked(PAUSED_POLL, &term);
             continue;
         }
         if sim.advance_to(step_index(params.epoch_ns, now_ns())) {
