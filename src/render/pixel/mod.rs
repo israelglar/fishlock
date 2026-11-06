@@ -33,6 +33,7 @@ pub struct PixelRenderer {
     prev_dynamic: Vec<RectPx>,
     prev_plants: Vec<RectPx>,
     last_plant_tick: Option<u64>,
+    last_segment: Option<u64>,
     full: bool,
 }
 
@@ -43,7 +44,7 @@ impl PixelRenderer {
         let n = ((p.height * vp.ppm_y) / art as f64).round().max(1.0) as i32;
         let sway = state.plant_sway(p);
         let (bx, by) = vp.to_px(V2::new(p.x, p.base_y));
-        let base_y = snap(by, art);
+        let base_y = ((by / art as f64) - 0.5).ceil() as i32 * art;
         let mut out = Vec::new();
         for i in 0..n {
             let f = i as f64 / n as f64;
@@ -135,6 +136,7 @@ impl Renderer for PixelRenderer {
         self.prev_dynamic.clear();
         self.prev_plants.clear();
         self.last_plant_tick = None;
+        self.last_segment = None;
         self.full = true;
     }
 
@@ -143,6 +145,10 @@ impl Renderer for PixelRenderer {
     }
 
     fn draw(&mut self, state: &State, fb: &mut Framebuffer) -> Vec<RectPx> {
+        if self.last_segment != Some(state.segment) {
+            self.full = true;
+        }
+        self.last_segment = Some(state.segment);
         let bounds = fb.bounds();
         let items = self.items(state);
         let tick = state.plant_tick();
@@ -229,5 +235,96 @@ mod tests {
         assert!(d.iter().all(|x| x.intersect(&fb.bounds()) == Some(*x)));
         r.invalidate();
         assert_eq!(r.draw(&sim.state, &mut fb), vec![fb.bounds()]);
+    }
+
+    fn world_of(name: &str) -> World {
+        let (m, c) = fixtures::by_name(name).unwrap();
+        World::build(&m, &c)
+    }
+
+    #[test]
+    fn plants_are_rooted_in_sand() {
+        use super::backdrop::WATER;
+        for name in ["docked", "mobile", "tiny"] {
+            let world = world_of(name);
+            for s in &world.screens {
+                let vp = Viewport::new(s, s.px.w, s.px.h);
+                let mut r = PixelRenderer::default();
+                r.prepare(&world, &vp);
+                let sim = Sim::new(world.clone(), 3, 0);
+                let bd = r.backdrop.as_ref().unwrap();
+                for it in r.items(&sim.state) {
+                    let Kind::Plant(blocks) = &it.kind else { continue };
+                    let (x, y, _) = *blocks.iter().max_by_key(|b| b.1).unwrap();
+                    let (bx, by) = (x, y + r.art);
+                    if bx < 0 || bx >= vp.w || by < 0 || by >= vp.h {
+                        continue;
+                    }
+                    assert!(!WATER.contains(&bd.get(bx, by)), "{name} {:?}: plant floats at ({bx},{by})", s.px);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn art_px_values() {
+        let world = world_of("docked");
+        let art = |i: usize| {
+            let s = &world.screens[i];
+            super::backdrop::art_px(&Viewport::new(s, s.px.w, s.px.h))
+        };
+        assert_eq!((art(0), art(1), art(2)), (6, 6, 11));
+    }
+
+    fn assert_damage_covers(name: &str, idx: usize, stride: u64) {
+        let world = world_of(name);
+        let s = &world.screens[idx];
+        let vp = Viewport::new(s, s.px.w, s.px.h);
+        let mut r = PixelRenderer::default();
+        r.prepare(&world, &vp);
+        let mut fb = Framebuffer::new(vp.w, vp.h);
+        let mut sim = Sim::new(world.clone(), 5, 0);
+        let mut prev = fb.clone();
+        for i in 0..300u64 {
+            sim.advance_to(i * stride);
+            let d = r.draw(&sim.state, &mut fb);
+            for y in 0..fb.h {
+                for x in 0..fb.w {
+                    if fb.get(x, y) != prev.get(x, y) {
+                        let p = RectPx::new(x, y, 1, 1);
+                        assert!(d.iter().any(|q| q.intersect(&p).is_some()), "{name}[{idx}] stride {stride} frame {i}: ({x},{y}) changed outside damage");
+                    }
+                }
+            }
+            prev = fb.clone();
+        }
+    }
+
+    #[test]
+    fn damage_covers_every_changed_pixel() {
+        for stride in [1, 4] {
+            assert_damage_covers("docked", 2, stride);
+            assert_damage_covers("mobile", 0, stride);
+        }
+    }
+
+    #[test]
+    fn segment_change_forces_full_frame() {
+        let world = tiny();
+        let s = &world.screens[0];
+        let vp = Viewport::new(s, s.px.w, s.px.h);
+        let mut r = PixelRenderer::default();
+        r.prepare(&world, &vp);
+        let mut fb = Framebuffer::new(vp.w, vp.h);
+        let mut sim = Sim::new(world.clone(), 3, 0);
+        r.draw(&sim.state, &mut fb);
+        sim.advance_to(crate::sim::SEGMENT_STEPS + 5);
+        assert_eq!(sim.state.segment, 1);
+        r.draw(&sim.state, &mut fb);
+        let mut full = PixelRenderer::default();
+        full.prepare(&world, &vp);
+        let mut ffb = Framebuffer::new(vp.w, vp.h);
+        full.draw(&sim.state, &mut ffb);
+        assert!(fb == ffb);
     }
 }

@@ -1,11 +1,10 @@
 /// Physical size of one art pixel.
 pub const ART_MM: f64 = 1.5;
-/// Leftmost columns that flick in the second swim frame (tail).
-pub const TAIL_COLS: usize = 3;
-
 pub struct Sprite {
     pub w: usize,
     pub h: usize,
+    /// Leftmost columns that flick in the second swim frame (tail).
+    pub tail_cols: usize,
     pub rows: &'static [&'static str],
     pub palette: &'static [(char, u32)],
 }
@@ -13,7 +12,7 @@ pub struct Sprite {
 impl Sprite {
     /// Colour of art pixel (x, y) for swim `frame` (0 or 1); facing right; None = transparent.
     pub fn pixel(&self, x: usize, y: usize, frame: usize) -> Option<u32> {
-        let sy = if frame == 1 && x < TAIL_COLS {
+        let sy = if frame == 1 && x < self.tail_cols {
             if y == 0 {
                 return None;
             }
@@ -70,11 +69,12 @@ pub static SPRITES: [Sprite; 3] = [
     Sprite {
         w: 12,
         h: 7,
+        tail_cols: 2,
         rows: &TETRA,
         palette: &[('b', 0x2a7fd4), ('r', 0xe0403a), ('w', 0xf2f2f2), ('e', 0x101010), ('t', 0x8fc4f0)],
     },
-    Sprite { w: 16, h: 10, rows: &CLOWN, palette: &[('o', 0xf07a1a), ('w', 0xf7f7f7), ('e', 0x101010)] },
-    Sprite { w: 22, h: 13, rows: &ANGEL, palette: &[('y', 0xf2c230), ('s', 0x3050a0), ('e', 0x101010)] },
+    Sprite { w: 16, h: 10, tail_cols: 3, rows: &CLOWN, palette: &[('o', 0xf07a1a), ('w', 0xf7f7f7), ('e', 0x101010)] },
+    Sprite { w: 22, h: 13, tail_cols: 3, rows: &ANGEL, palette: &[('y', 0xf2c230), ('s', 0x3050a0), ('e', 0x101010)] },
 ];
 
 #[cfg(test)]
@@ -102,5 +102,12 @@ mod tests {
         assert_eq!(s.pixel(0, 0, 1), None);
         assert_eq!(s.pixel(0, 2, 1), s.pixel(0, 1, 0));
         assert_eq!(s.pixel(5, 2, 1), s.pixel(5, 2, 0));
+        for (i, s) in SPRITES.iter().enumerate() {
+            for y in 0..s.h {
+                for x in s.tail_cols..s.w {
+                    assert_eq!(s.pixel(x, y, 0), s.pixel(x, y, 1), "sprite {i} ({x},{y})");
+                }
+            }
+        }
     }
 }

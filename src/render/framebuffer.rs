@@ -22,6 +22,7 @@ impl Framebuffer {
         RectPx::new(0, 0, self.w, self.h)
     }
     pub fn get(&self, x: i32, y: i32) -> u32 {
+        debug_assert!(x >= 0 && y >= 0 && x < self.w && y < self.h);
         self.px[(y * self.w + x) as usize]
     }
     pub fn fill_rect(&mut self, r: RectPx, c: u32) {
