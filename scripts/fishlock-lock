@@ -1,0 +1,35 @@
+#!/bin/sh
+# Lock the screen with xsecurelock, using fishlock as the per-monitor saver.
+# Every saver inherits the same epoch and seed, so all monitors show one tank.
+set -eu
+
+FISHLOCK_BIN="${FISHLOCK_BIN:-$HOME/.cargo/bin/fishlock}"
+
+on_ac() {
+  found=0
+  for d in /sys/class/power_supply/*; do
+    [ "$(cat "$d/type" 2>/dev/null)" = Mains ] || continue
+    found=1
+    [ "$(cat "$d/online" 2>/dev/null)" = 1 ] && return 0
+  done
+  [ "$found" = 0 ]
+}
+
+if on_ac; then blank=600; else blank=120; fi
+
+FISHLOCK_EPOCH=$(date +%s%N)
+FISHLOCK_SEED=$(od -An -N8 -tu8 /dev/urandom | tr -d ' ')
+export FISHLOCK_EPOCH FISHLOCK_SEED
+export FISHLOCK_RENDERER="${FISHLOCK_RENDERER:-pixel}"
+
+export XSECURELOCK_SAVER="$FISHLOCK_BIN"
+export XSECURELOCK_BLANK_TIMEOUT="$blank"
+export XSECURELOCK_BLANK_DPMS_STATE=off
+export XSECURELOCK_SAVER_STOP_ON_BLANK=1
+export XSECURELOCK_SAVER_RESET_ON_AUTH_CLOSE=0
+export XSECURELOCK_AUTH_BACKGROUND_COLOR="#06202e"
+export XSECURELOCK_AUTH_FOREGROUND_COLOR="#cfe8f2"
+export XSECURELOCK_SHOW_DATETIME=1
+
+# exec (no subshell): xss-lock's --transfer-sleep-lock FD must reach xsecurelock.
+exec xsecurelock "$@"
