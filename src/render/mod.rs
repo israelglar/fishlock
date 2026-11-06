@@ -1,5 +1,6 @@
 pub mod damage;
 pub mod framebuffer;
+pub mod pixel;
 pub mod viewport;
 
 pub use framebuffer::Framebuffer;
