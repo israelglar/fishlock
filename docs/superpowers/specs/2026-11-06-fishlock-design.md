@@ -304,10 +304,13 @@ trait Renderer {
 
 ## Rollout
 
-0. User instruction: "Only start testing when I give you the go ahead."
-   Until then nothing is executed — no `cargo test`, benchmarks, preview
-   windows or lock runs. (Scope to be confirmed with the user before the
-   implementation plan.)
+0. **Go-ahead rule (user, 2026-11-06)**: anything that runs while the user
+   keeps using the computer is free to run at any time — `cargo test`,
+   offscreen renderer snapshots, the fast-forward budget benchmark, offscreen
+   per-renderer timing. Anything that needs the screen locked or takes over
+   the displays waits for the user's explicit go-ahead: lock runs, the manual
+   lock checklist, `fishlock preview`/`calibrate` fullscreen windows, and the
+   on-display DisplayLink benchmark.
 1. Build and test fishlock without touching the live lock path.
 2. Keep betterlockscreen as the active locker until the manual checklist passes.
 3. Point `$mod+Escape` and xss-lock at `fishlock-lock`. This also fixes the
