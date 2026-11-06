@@ -334,7 +334,7 @@ mod tests {
 
 - [ ] **Step 4: Run tests**
 
-Run: `cargo test --lib geom rng`
+Run: `cargo test --lib -- geom rng`
 Expected: 5 tests pass. (Writing tests and code together is fine here: these are leaf utilities.)
 
 - [ ] **Step 5: Commit**
@@ -2385,7 +2385,7 @@ pub fn query(conn: &impl Connection, root: Window) -> anyhow::Result<Vec<Monitor
 }
 ```
 
-- [ ] **Step 2: In `src/cli.rs` replace `live_layout` and add `monitors` + `print_layout`**
+- [ ] **Step 2: In `src/cli.rs` add `use x11rb::connection::Connection as _;` to the imports (needed for `conn.setup()`), then replace `live_layout` and add `monitors` + `print_layout`**
 
 ```rust
 fn live_layout() -> Result<(Vec<MonitorInfo>, Config)> {
@@ -2799,6 +2799,9 @@ use anyhow::{Context, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{ChangeWindowAttributesAux, ConnectionExt as _, EventMask};
+use x11rb::protocol::Event;
 
 pub struct Params {
     pub epoch_ns: u64,
@@ -2867,11 +2870,23 @@ pub fn run(window: u32) -> Result<()> {
     renderer.prepare(&world, &vp);
     let mut fb = Framebuffer::new(target.rect.w, target.rect.h);
     let mut presenter = Presenter::new(&conn, &target)?;
+    // With picom running, xsecurelock's windows live in the composite overlay and are not
+    // redirected: covered areas (auth dialog) lose their contents. Repaint fully on expose/map.
+    conn.change_window_attributes(
+        window,
+        &ChangeWindowAttributesAux::new().event_mask(EventMask::EXPOSURE | EventMask::STRUCTURE_NOTIFY),
+    )?;
+    conn.flush()?;
     let mut sim = Sim::new(world, params.seed, step_index(params.epoch_ns, now_ns()));
     let mut power = PowerWatch::new();
 
     while !term.load(Ordering::Relaxed) {
         let frame_start = Instant::now();
+        while let Some(ev) = conn.poll_for_event()? {
+            if matches!(ev, Event::Expose(_) | Event::MapNotify(_)) {
+                renderer.invalidate();
+            }
+        }
         let mode = power.poll(&conn);
         if mode == Mode::Paused {
             renderer.invalidate();
@@ -3021,7 +3036,7 @@ mod tests {
 
 - [ ] **Step 2: Register it in `src/render/mod.rs`** — add `pub mod calibrate;` and the match arm `"calibrate" => Box::new(calibrate::CalibrateRenderer::default()),` in `make()`.
 
-- [ ] **Step 3: Run** `cargo test --lib calibrate` — Expected: 1 pass. Then (offscreen, allowed) `cargo run --release -- render-png --fixture docked --renderer calibrate --out target/render-cal` and inspect `overview.png`: grid lines should line up across screens once the bezel gaps are accounted for.
+- [ ] **Step 3: Run** `cargo test --lib calibrate` — Expected: 1 pass. Then (offscreen, allowed) `cargo run --release -- render-png --fixture docked --renderer calibrate --out target/render-cal` and inspect `screen0.png`..`screen2.png` (not `overview.png`: its 4× downsampling drops the 1-px grid lines): grid lines should line up across screens once the bezel gaps are accounted for, and the red floor line should sit 25 mm above each ground-bearing bottom edge.
 
 - [ ] **Step 4: Add `preview` to `src/cli.rs`**
 
@@ -3210,10 +3225,11 @@ Write `~/.config/fishlock/layout.toml` from the draft with those numbers. Show i
   2. `pkill -KILL -f '\.cargo/bin/fishlock$'` → brief black on the monitors, savers respawn, fish stay in sync, the screen never unlocks.
   3. `pkill -STOP -f ...` → the monitors freeze, still locked; `pkill -CONT -f ...` resumes.
   4. Unplug and replug the dock while locked → savers respawn for the new layout.
+  4b. Type a wrong password, then dismiss the auth prompt (Escape / timeout) → the area under the prompt repaints fully (backdrop, not just fish), confirming the Expose handling.
   5. Wait for blank (10 min on AC / 2 min on battery) → displays off; press a key → fish resume within about 0.3 s.
   Record the results (pass/fail plus a note for each) in `docs/manual-checklist.md` and commit it.
 
-- [ ] **Step 5 (GO-AHEAD, separate): rollout** — only if Step 4 fully passed. Edit `~/.config/i3/config`:
-  - line 138 becomes `bindsym $mod+Escape exec --no-startup-id ~/.local/bin/fishlock-lock`;
-  - line 13 becomes `exec --no-startup-id xss-lock --transfer-sleep-lock -- ~/.local/bin/fishlock-lock`.
+- [ ] **Step 5 (GO-AHEAD, separate): rollout** — only if Step 4 fully passed. Edit `~/.config/i3/config` by matching line content (line numbers drift):
+  - `bindsym $mod+Escape exec --no-startup-id betterlockscreen -l` becomes `bindsym $mod+Escape exec --no-startup-id ~/.local/bin/fishlock-lock`;
+  - `exec --no-startup-id xss-lock --transfer-sleep-lock -- betterlockscreen -w dim` becomes `exec --no-startup-id xss-lock --transfer-sleep-lock -- ~/.local/bin/fishlock-lock`.
   Run `i3 -C -c ~/.config/i3/config`, then `i3-msg reload`. Note that `xss-lock` only picks up the change after an i3 restart or re-login. Tell the user.
