@@ -43,9 +43,9 @@ fn size_or(mm: f64, px: i32, scale: f64) -> f64 {
     if mm > 0.0 { mm } else { px as f64 * scale }
 }
 
-/// Config entry per monitor (monitors sorted left-to-right).
-fn assign<'a>(ms: &[MonitorInfo], cfg: &'a Config) -> Vec<Option<&'a ScreenCfg>> {
-    let mut out: Vec<Option<&ScreenCfg>> = vec![None; ms.len()];
+/// Index into `cfg.screen` per monitor (monitors sorted left-to-right).
+fn assign_idx(ms: &[MonitorInfo], cfg: &Config) -> Vec<Option<usize>> {
+    let mut out: Vec<Option<usize>> = vec![None; ms.len()];
     let mut keys: Vec<&str> = Vec::new();
     for m in ms {
         if let Some(k) = m.edid.as_deref() {
@@ -56,31 +56,36 @@ fn assign<'a>(ms: &[MonitorInfo], cfg: &'a Config) -> Vec<Option<&'a ScreenCfg>>
     }
     for key in keys {
         let idx: Vec<usize> = (0..ms.len()).filter(|&i| ms[i].edid.as_deref() == Some(key)).collect();
-        let entries: Vec<&ScreenCfg> = cfg.screen.iter().filter(|c| c.matcher.edid == key).collect();
+        let entries: Vec<usize> = (0..cfg.screen.len()).filter(|&e| cfg.screen[e].matcher.edid == key).collect();
         let mut free = idx.clone();
-        for e in entries.iter().filter(|e| e.matcher.x_order.is_some()) {
-            if let Some(&i) = idx.get(e.matcher.x_order.unwrap()) {
+        for &e in entries.iter().filter(|&&e| cfg.screen[e].matcher.x_order.is_some()) {
+            if let Some(&i) = idx.get(cfg.screen[e].matcher.x_order.unwrap()) {
                 if out[i].is_none() {
-                    out[i] = Some(*e);
+                    out[i] = Some(e);
                     free.retain(|&f| f != i);
                 }
             }
         }
         let mut rest = free.into_iter();
-        for e in entries.iter().filter(|e| e.matcher.x_order.is_none()) {
+        for &e in entries.iter().filter(|&&e| cfg.screen[e].matcher.x_order.is_none()) {
             if let Some(i) = rest.next() {
-                out[i] = Some(*e);
+                out[i] = Some(e);
             }
         }
     }
     out
 }
 
+/// Config entry per monitor (monitors sorted left-to-right).
+fn assign<'a>(ms: &[MonitorInfo], cfg: &'a Config) -> Vec<Option<&'a ScreenCfg>> {
+    assign_idx(ms, cfg).into_iter().map(|o| o.map(|e| &cfg.screen[e])).collect()
+}
+
 /// Human-readable problems with how `cfg` maps onto the live monitors.
 pub fn layout_warnings(monitors: &[MonitorInfo], cfg: &Config) -> Vec<String> {
     let mut ms = monitors.to_vec();
     ms.sort_by_key(|m| (m.x, m.y));
-    let assigned = assign(&ms, cfg);
+    let assigned = assign_idx(&ms, cfg);
     let mut out = Vec::new();
     if !cfg.screen.is_empty() {
         for (m, a) in ms.iter().zip(&assigned) {
@@ -94,15 +99,33 @@ pub fn layout_warnings(monitors: &[MonitorInfo], cfg: &Config) -> Vec<String> {
             }
         }
     }
-    for (i, c) in cfg.screen.iter().enumerate() {
-        if !assigned.iter().flatten().any(|u| std::ptr::eq(*u, c)) {
-            let order = c.matcher.x_order.map_or("unset".to_string(), |o| o.to_string());
-            out.push(format!(
-                "layout entry #{} (edid {}, x_order {}) matched no monitor",
-                i + 1,
-                c.matcher.edid,
-                order
-            ));
+    for (e, c) in cfg.screen.iter().enumerate() {
+        if assigned.contains(&Some(e)) {
+            continue;
+        }
+        let n = e + 1;
+        let key = c.matcher.edid.as_str();
+        let connected = ms.iter().filter(|m| m.edid.as_deref() == Some(key)).count();
+        if connected == 0 {
+            out.push(format!("layout entry #{n}: no connected monitor has EDID {key} (undocked?)"));
+            continue;
+        }
+        match c.matcher.x_order {
+            Some(k) if k >= connected => out.push(format!(
+                "layout entry #{n}: x_order {k} but only {connected} connected monitor(s) have EDID {key}"
+            )),
+            Some(k) => {
+                let j = assigned.iter().flatten().copied().find(|&j| {
+                    cfg.screen[j].matcher.edid == key && cfg.screen[j].matcher.x_order == Some(k)
+                });
+                match j {
+                    Some(j) => out.push(format!("layout entry #{n}: x_order {k} already used by entry #{}", j + 1)),
+                    None => out.push(format!("layout entry #{n} (edid {key}, x_order {k}) matched no monitor")),
+                }
+            }
+            None => out.push(format!(
+                "layout entry #{n}: more entries without x_order than connected monitors with EDID {key}"
+            )),
         }
     }
     out
@@ -418,7 +441,7 @@ origin_mm = [613, 0]
     }
 
     #[test]
-    fn warns_about_unused_entry() {
+    fn warns_about_duplicate_x_order() {
         let cfg = Config::parse(
             r#"
 [[screen]]
@@ -434,8 +457,39 @@ origin_mm = [740, 460]
         )
         .unwrap();
         let w = layout_warnings(&fixtures::docked(), &cfg);
-        let unused: Vec<_> = w.iter().filter(|s| s.contains("matched no monitor")).collect();
-        assert_eq!(unused.len(), 1, "{w:?}");
-        assert!(unused[0].contains("#2"));
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(w.iter().any(|s| s.contains("entry #2: x_order 0 already used by entry #1")), "{w:?}");
+        assert!(w.iter().any(|s| s.contains("monitor at +2560+0") && s.contains("no layout entry")), "{w:?}");
+    }
+
+    #[test]
+    fn warns_about_unknown_edid() {
+        let cfg = Config::parse(
+            r#"
+[[screen]]
+match = { edid = "NOP-0000-00000000" }
+origin_mm = [0, 0]
+"#,
+        )
+        .unwrap();
+        let w = layout_warnings(&fixtures::mobile(), &cfg);
+        assert!(w.iter().any(|s| s.contains("entry #1: no connected monitor has EDID NOP-0000-00000000 (undocked?)")), "{w:?}");
+    }
+
+    #[test]
+    fn warns_about_out_of_range_x_order() {
+        let cfg = Config::parse(
+            r#"
+[[screen]]
+match = { edid = "EXT-2700-00000001", x_order = 5 }
+origin_mm = [0, 0]
+"#,
+        )
+        .unwrap();
+        let w = layout_warnings(&fixtures::docked(), &cfg);
+        assert!(
+            w.iter().any(|s| s.contains("entry #1: x_order 5 but only 2 connected monitor(s) have EDID EXT-2700-00000001")),
+            "{w:?}"
+        );
     }
 }

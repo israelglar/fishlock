@@ -10,6 +10,7 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// Target frame rate. `Paused` never renders: the saver sleeps at this rate and only polls state.
     pub fn fps(self) -> u32 {
         match self {
             Mode::Full => 30,
@@ -106,11 +107,27 @@ mod tests {
         std::fs::write(d.join("online"), format!("{online}\n")).unwrap();
     }
 
-    fn tmp(name: &str) -> PathBuf {
+    /// Temp dir removed on drop, even when an assertion fails.
+    struct Tmp(PathBuf);
+
+    impl std::ops::Deref for Tmp {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tmp(name: &str) -> Tmp {
         let d = std::env::temp_dir().join(format!("fishlock-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        Tmp(d)
     }
 
     #[test]
@@ -118,6 +135,7 @@ mod tests {
         assert_eq!(decide(true, true), Mode::Full);
         assert_eq!(decide(false, true), Mode::Low);
         assert_eq!(decide(true, false), Mode::Paused);
+        assert_eq!(decide(false, false), Mode::Paused);
         assert_eq!(Mode::Full.fps(), 30);
         assert_eq!(Mode::Low.fps(), 10);
     }
