@@ -61,3 +61,20 @@ pub fn by_name(name: &str) -> Option<(Vec<MonitorInfo>, Config)> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::World;
+
+    #[test]
+    fn docked_fixture_is_consistent() {
+        let (ms, cfg) = by_name("docked").unwrap();
+        assert_eq!(ms.len(), 3);
+        assert_eq!(World::build(&ms, &cfg).screens.len(), 3);
+        let edids: Vec<&str> = ms.iter().map(|m| m.edid.as_deref().unwrap()).collect();
+        assert_eq!(edids, vec![EXT, EXT, LAP]);
+        let cfg_edids: Vec<&str> = cfg.screen.iter().map(|c| c.matcher.edid.as_str()).collect();
+        assert_eq!(cfg_edids, vec![EXT, EXT, LAP]);
+    }
+}

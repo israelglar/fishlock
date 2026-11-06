@@ -9,6 +9,7 @@ pub struct Config {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScreenCfg {
     #[serde(rename = "match")]
     pub matcher: Matcher,
@@ -22,6 +23,7 @@ pub struct ScreenCfg {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Matcher {
     pub edid: String,
     /// Left-to-right rank among monitors with this same EDID.
@@ -48,6 +50,27 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_unknown_keys() {
+        let r = Config::parse(
+            r#"
+            [[screen]]
+            match = { edid = "AAA-0001-00000001" }
+            origin_mm = [0, 0]
+            bezels_mm = [8, 8, 8, 8]
+            "#,
+        );
+        assert!(r.is_err());
+        let r = Config::parse(
+            r#"
+            [[screen]]
+            match = { edid = "AAA-0001-00000001", xorder = 1 }
+            origin_mm = [0, 0]
+            "#,
+        );
+        assert!(r.is_err());
+    }
 
     #[test]
     fn parses_screens_with_integers_and_x_order() {
