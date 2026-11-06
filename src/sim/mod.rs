@@ -191,4 +191,11 @@ mod tests {
         let (m, c) = fixtures::by_name("mobile").unwrap();
         assert_eq!(Sim::new(World::build(&m, &c), 1, 0).state.fish.len(), 4);
     }
+
+    #[test]
+    fn empty_world_makes_empty_scene() {
+        let s = Sim::new(World::build(&[], &crate::config::Config::default()), 1, 100);
+        assert_eq!(s.state.fish.len(), 0);
+        assert!(s.state.plants.is_empty() && s.state.vents.is_empty());
+    }
 }

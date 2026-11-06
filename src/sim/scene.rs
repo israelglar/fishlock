@@ -46,6 +46,9 @@ fn random_water_point(world: &World, rng: &mut Rng, margin: f64) -> V2 {
 
 pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
     let mut rng = Rng::new(mix(seed, segment));
+    if world.screens.is_empty() {
+        return State { segment, local_step: 0, fish: Vec::new(), bubbles: Vec::new(), plants: Vec::new(), vents: Vec::new(), rng };
+    }
     let area_m2 = world.water_area_mm2() / 1e6;
     let n = ((area_m2 * 24.0).round() as usize).clamp(4, 12);
     let mut fish = Vec::with_capacity(n);
