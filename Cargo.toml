@@ -15,5 +15,6 @@ anyhow = "1"
 [profile.release]
 debug = 1
 
+# per-pixel render tests take ~65 s at opt-level 0; debug assertions stay on
 [profile.test]
 opt-level = 2

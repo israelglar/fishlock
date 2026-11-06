@@ -318,9 +318,9 @@ mod tests {
         let mut fb = Framebuffer::new(vp.w, vp.h);
         let mut sim = Sim::new(world.clone(), 3, 0);
         r.draw(&sim.state, &mut fb);
-        sim.advance_to(crate::sim::SEGMENT_STEPS + 5);
+        sim.advance_to(crate::sim::SEGMENT_STEPS);
         assert_eq!(sim.state.segment, 1);
-        r.draw(&sim.state, &mut fb);
+        assert_eq!(r.draw(&sim.state, &mut fb), vec![fb.bounds()]);
         let mut full = PixelRenderer::default();
         full.prepare(&world, &vp);
         let mut ffb = Framebuffer::new(vp.w, vp.h);

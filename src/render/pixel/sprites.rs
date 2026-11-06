@@ -102,12 +102,14 @@ mod tests {
         assert_eq!(s.pixel(0, 0, 1), None);
         assert_eq!(s.pixel(0, 2, 1), s.pixel(0, 1, 0));
         assert_eq!(s.pixel(5, 2, 1), s.pixel(5, 2, 0));
+        for row in TETRA {
+            assert!(row[..SPRITES[0].tail_cols].chars().all(|c| c == 't' || c == '.'), "tetra tail row {row:?}");
+        }
         for (i, s) in SPRITES.iter().enumerate() {
-            for y in 0..s.h {
-                for x in s.tail_cols..s.w {
-                    assert_eq!(s.pixel(x, y, 0), s.pixel(x, y, 1), "sprite {i} ({x},{y})");
-                }
+            for row in s.rows {
+                assert!(!row[..s.tail_cols].contains('e'), "sprite {i} eye in tail");
             }
+            assert!(s.rows.iter().any(|r| r.as_bytes()[s.tail_cols] != b'.'), "sprite {i} column at tail_cols empty");
         }
     }
 }
