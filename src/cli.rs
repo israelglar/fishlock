@@ -6,6 +6,7 @@ use crate::render::{self, Framebuffer, Viewport};
 use crate::sim::{Sim, STEP_HZ};
 use crate::world::World;
 use anyhow::{anyhow, Result};
+use x11rb::connection::Connection as _;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "usage:
@@ -25,11 +26,6 @@ fn layout(args: &[String]) -> Result<(Vec<MonitorInfo>, Config)> {
         Some(n) => fixtures::by_name(&n).ok_or_else(|| anyhow!("unknown fixture {n}")),
         None => live_layout(),
     }
-}
-
-/// Read-only RandR query of the running X server (replaced in Task 13).
-fn live_layout() -> Result<(Vec<MonitorInfo>, Config)> {
-    Err(anyhow!("live monitors not implemented yet; pass --fixture"))
 }
 
 pub fn render_png(args: &[String]) -> Result<()> {
@@ -62,5 +58,47 @@ pub fn state_hash(args: &[String]) -> Result<()> {
     let seed: u64 = opt(args, "--seed").ok_or_else(|| anyhow!("--seed required"))?.parse()?;
     let step: u64 = opt(args, "--step").ok_or_else(|| anyhow!("--step required"))?.parse()?;
     println!("{:016x}", Sim::new(World::build(&m, &c), seed, step).state.hash());
+    Ok(())
+}
+
+fn live_layout() -> Result<(Vec<MonitorInfo>, Config)> {
+    let (conn, screen) = x11rb::connect(None)?;
+    let root = conn.setup().roots[screen].root;
+    Ok((crate::monitors::query(&conn, root)?, Config::load_default()?))
+}
+
+pub fn print_layout(monitors: &[MonitorInfo], world: &World) {
+    println!("# Monitors (root px, EDID mm, EDID key):");
+    let mut sorted = monitors.to_vec();
+    sorted.sort_by_key(|m| (m.x, m.y));
+    for m in &sorted {
+        println!(
+            "#   {}x{}+{}+{}  {}x{} mm  {}",
+            m.w_px, m.h_px, m.x, m.y, m.w_mm, m.h_mm, m.edid.as_deref().unwrap_or("<no EDID>")
+        );
+    }
+    println!("# Resolved layout; paste into ~/.config/fishlock/layout.toml and edit:");
+    for (i, (m, s)) in sorted.iter().zip(&world.screens).enumerate() {
+        let rank = sorted[..i].iter().filter(|o| o.edid == m.edid).count();
+        let b = [
+            s.visible.x - s.outer.x,
+            s.outer.right() - s.visible.right(),
+            s.visible.y - s.outer.y,
+            s.outer.bottom() - s.visible.bottom(),
+        ];
+        println!("\n[[screen]]");
+        match &m.edid {
+            Some(k) => println!("match = {{ edid = \"{k}\", x_order = {rank} }}"),
+            None => println!("# no EDID: cannot be matched, uses fallback"),
+        }
+        println!("origin_mm = [{:.1}, {:.1}]", s.visible.x, s.visible.y);
+        println!("size_mm = [{:.1}, {:.1}]", s.visible.w, s.visible.h);
+        println!("bezel_mm = [{:.1}, {:.1}, {:.1}, {:.1}]", b[0], b[1], b[2], b[3]);
+    }
+}
+
+pub fn monitors() -> Result<()> {
+    let (m, cfg) = live_layout()?;
+    print_layout(&m, &World::build(&m, &cfg));
     Ok(())
 }
