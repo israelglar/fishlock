@@ -72,8 +72,25 @@ fishlock-lock  (shell wrapper; invoked by i3 $mod+Escape and by xss-lock)
 
 All saver instances inherit the same epoch and seed, so each independently
 computes identical tank state for any wall-clock time. No IPC, no shared files.
-A restarted instance fast-forwards from the epoch (8 h at 30 Hz ≈ 864k steps;
-target < 1 s).
+
+**Instances start often, not once.** xsecurelock stops savers on blank
+(`XSECURELOCK_SAVER_STOP_ON_BLANK=1`, the default, kept on purpose so a
+blanked lock uses no CPU), respawns them on unblank, respawns a crashed one,
+and kills/respawns all of them on any monitor change. So "fast-forward from
+the epoch to now" happens on every process start and must be cheap:
+
+- Step index = `floor((now - epoch) / dt)`, dt = 1/30 s.
+- Budget: one sim step ≤ 5 µs (12 fish, O(n²) boids is ~150 pair checks), so
+  72 h (≈7.8M steps) fast-forwards in < 0.5 s. A unit benchmark enforces it.
+- Hard cap: if `now - epoch` exceeds 7 days, the sim uses segment
+  `k = floor((now - epoch) / 7 d)` with seed `hash(seed, k)` starting at
+  `epoch + k·7d`. All instances compute the same k, so they stay in sync; the
+  only cost is one visible scene change per week of continuous lock.
+
+**Determinism rules for `sim`** (cross-instance sync depends on them): no
+`HashMap`/`HashSet` iteration (random per-process hasher), no fast-math, no
+threads or parallel reductions, RNG only from the seed (e.g. `ChaCha8Rng`),
+same binary for all instances.
 
 ### Crate modules
 
@@ -83,7 +100,7 @@ target < 1 s).
 | `sim` | Pure deterministic tank: `step(&mut State, dt)` at fixed 30 Hz. Fish (boids: cohesion, alignment, separation, obstacle/wall avoidance), bubbles, plant sway phase | `world` geometry, seed. **No X, no clock, no global RNG** |
 | `render::pixel` | Indexed-colour sprite renderer, nearest-neighbour, art-pixel-grid snapping | `sim::State`, viewport |
 | `render::vector` | `tiny-skia` paths, gradients, anti-aliasing | `sim::State`, viewport |
-| `present` | Read `XSCREENSAVER_WINDOW`, find which monitor it covers, upload dirty rects via XShm (fallback `PutImage`) | x11rb |
+| `present` | Read `XSCREENSAVER_WINDOW`, translate its geometry to root coordinates (it is a child of xsecurelock's window, so use `TranslateCoordinates`), match it to a RandR CRTC, upload dirty rects via XShm (fallback `PutImage`). Exit promptly on SIGTERM | x11rb |
 | `power` | AC/battery (sysfs) + DPMS state (X DPMS ext) → `Mode::{Full, Low, Paused}` | sysfs, x11rb |
 | `bench` | Preview windows + metrics collection + report | all |
 
@@ -116,15 +133,33 @@ trait Renderer {
   ```
 
 - Monitors matched by EDID (manufacturer/model/serial from the RandR `EDID`
-  property), never by connector name.
-- **Tank shape**: union of the screens' outer (bezel-inclusive) rects, plus the
-  gap regions between adjacent screens, forming the L. Everything inside is
-  water (fish pass through bezels/gaps unseen, at normal speed).
-- **Rock**: the region below the left monitor (the dead zone). The left
-  monitor renders a rock ledge along its bottom edge; fish avoid it.
-- **Surface**: top edge of the externals; bubbles pop there.
-- **Floor**: bottom of the laptop screen — sand, plants rooted there and on the
-  ledge.
+  property), never by connector name. **Tie-break**: the two externals here
+  have byte-identical EDIDs (`D27QP`, serial `0x00000001`), so a match entry
+  may add `x_order = N` (0-based left-to-right rank among monitors with that
+  same EDID, by X root position). Identical EDIDs without `x_order` are
+  assigned config entries in left-to-right X order.
+- **Tank shape (general rule, no role names like "left monitor")**: every
+  screen's *outer rect* = visible rect grown by its bezels.
+  - **Surface** = the highest outer-rect top across all screens.
+  - **Seabed** is a height field over x: `seabed(x)` = the lowest outer-rect
+    bottom among screens whose outer rect spans x. Where no screen spans x
+    (horizontal gaps between screens), `seabed(x)` linearly interpolates
+    between the neighbouring columns' values.
+  - **Water** = everything with x inside the screens' combined x-extent and
+    `surface ≤ y < seabed(x)` (y grows downward). Fish pass through bezels and
+    any part of that region no screen shows, unseen, at normal speed.
+  - **Rock/sand** = everything below `seabed(x)`. Side walls = left and right
+    ends of the combined x-extent.
+  - On this layout that gives: the left external's bottom edge is a raised
+    ledge; the laptop's columns form a deeper trench whose floor is the
+    laptop's bottom edge; columns under the right external but beside the
+    laptop step back up to that external's bottom (cliff walls either side of
+    the trench).
+  - **Visible ground**: each screen whose bottom edge equals its seabed
+    renders the top 25 mm of ground (sand + rock texture) inside its visible
+    area; this strip is solid for fish. Plants root on that strip.
+- All instances build the `World` from the same inputs (RandR + EDID +
+  config), so their worlds are identical; a test asserts this from fixtures.
 - **Fallbacks**: an unconfigured monitor uses EDID size, zero bezel, and its X
   position scaled to mm. Single-monitor (mobile) = tank is that screen alone;
   fish count scales with tank area (clamped to ≥ 4).
@@ -136,21 +171,26 @@ trait Renderer {
 
 ### Shared damage pipeline
 
-1. On start (and after wake/hotplug): render this monitor's static backdrop
-   (water gradient, rock, sand) at native resolution.
+1. On process start (which is also what wake and hotplug cause, see
+   Architecture): render this monitor's static backdrop (water gradient,
+   ground) at native resolution, then push one full frame.
 2. Each frame: advance sim to `now`; collect old ∪ new bounding boxes of every
    moving entity overlapping this viewport.
 3. In those boxes: restore backdrop, then draw every entity that intersects.
 4. Merge rects; push via XShm. If dirty area > ~40 % of the screen, push the
    full frame instead.
-5. Plants redraw at 10 Hz; fish/bubbles at the frame rate.
+5. Plants redraw at 10 Hz; fish/bubbles at the frame rate. Plant sway phase
+   is always quantised to the 10 Hz tick, including when a plant is redrawn
+   inside a fish's dirty rect, so partial and full redraws agree.
 
 ### `render::pixel`
 
 - Sprites as small indexed-colour arrays in source (~16×10 art px), 2–4 swim
   frames, mirrored for direction.
-- One art pixel = fixed physical size (~1.5 mm) → ≈6 device px on externals,
-  ≈11 on the laptop. Positions snap to the art-pixel grid.
+- One art pixel ≈ 1.5 mm, rounded per screen to a whole number of device px
+  (6 on the externals ≈ 1.40 mm, 11 on the laptop ≈ 1.47 mm) so every art
+  pixel is square and uniform. Sprite positions are computed in mm, then
+  snapped to that screen's art-pixel grid.
 - Bubbles 1–2 art px.
 
 ### `render::vector`
@@ -170,18 +210,29 @@ trait Renderer {
 |---|---|
 | AC | 30 fps |
 | Battery | 10 fps |
-| DPMS off / blanked | stop rendering; on wake, fast-forward sim and do one full redraw |
+| Blanked by xsecurelock | saver process is stopped (not running); on wake xsecurelock respawns it, it fast-forwards and does one full redraw |
+| DPMS off by the X server | saver keeps running but skips rendering until DPMS is on again |
 
-- Blanking uses xsecurelock's built-ins, set by the wrapper:
+- **Primary blanking = xsecurelock**, set by the wrapper:
   `XSECURELOCK_BLANK_TIMEOUT` (600 s on AC, 120 s on battery, decided at lock
-  time) and `XSECURELOCK_BLANK_DPMS_STATE=off`.
-- Saver polls DPMS state every 1 s and AC state every 5 s.
+  time), `XSECURELOCK_BLANK_DPMS_STATE=off`,
+  `XSECURELOCK_SAVER_STOP_ON_BLANK=1`.
+- **Secondary = X server DPMS** (`xset q` shows `Off: 600`, configured outside
+  fishlock). The saver polls DPMS every 1 s to cover that path, and AC state
+  every 5 s.
+- `XSECURELOCK_SAVER_RESET_ON_AUTH_CLOSE` stays off (default); the saver
+  ignores SIGUSR1.
 
 ## Security and failure behaviour
 
 - The saver is display-only; xsecurelock owns input grabs and authentication.
-- If the saver crashes, hangs, or fails to start, xsecurelock shows black and
-  remains locked. fishlock must never be on the authentication path.
+- If the saver crashes, the screen stays locked; xsecurelock shows black and
+  respawns it within ~0.1 s (it watches children at 10 Hz). If the saver
+  hangs, the last frame freezes and the screen stays locked. fishlock must
+  never be on the authentication path.
+- The wrapper keeps `exec xsecurelock` (no subshell) so xss-lock's
+  `--transfer-sleep-lock` FD reaches xsecurelock, which closes it only once
+  the lock is visible; that is what makes suspend wait for the lock.
 - Auth prompt is xsecurelock's `auth_x11`, styled via env vars in the wrapper.
 
 ## Testing
@@ -189,11 +240,14 @@ trait Renderer {
 ### Automated
 
 - **Determinism**: same seed + time → identical state hash; fast-forward to T
-  equals continuous stepping to T.
+  equals continuous stepping to T; two separate processes produce the same
+  hash; 7-day segment boundary gives the same result in every instance.
+- **Fast-forward budget**: 72 h of steps in < 0.5 s (release build).
 - **Sim invariants** (1 h simulated): no fish inside rock, none outside tank,
   schools remain cohesive.
 - **World mapping**: fixtures from the real `docked` and `mobile` profiles →
-  expected mm rects; EDID matching; unconfigured-monitor fallback.
+  expected mm rects and seabed profile; EDID matching including the
+  identical-EDID `x_order` tie-break; unconfigured-monitor fallback.
 - **Renderers**: golden-image snapshots per renderer; dirty-rect output is
   pixel-identical to a full redraw.
 - **Power**: state machine with mocked AC/DPMS inputs.
@@ -203,20 +257,35 @@ trait Renderer {
 - `fishlock preview`: one fullscreen window per monitor using the same saver
   code path (so DisplayLink cost is real).
 - `fishlock bench --renderer pixel|vector --power ac|battery --secs 120`
-  records: saver CPU %, Xorg CPU % (DisplayLink/evdi cost), frame-time p50/p99,
-  pixels pushed/s, package power via Intel RAPL (`/sys/class/powercap`, may need
-  read permission) with `upower` discharge rate as fallback.
+  records: saver CPU %, Xorg CPU %, **`DisplayLinkManager` CPU %** (the
+  userspace daemon that does the DisplayLink compression; the main cost
+  signal), frame-time p50/p99, pixels pushed/s, and power. Power default is
+  the `upower` discharge rate (run on battery); Intel RAPL `energy_uj` is
+  root-only here, so it is used only if readable — no udev rule or setcap
+  without the user's approval.
 - Output: CSV + markdown comparison table.
 
 ### Manual lock checklist
 
 - Lock/unlock via xsecurelock works.
-- `kill -9` the saver → screen stays locked (black).
-- Hotplug dock while locked.
+- `kill -9` a saver → brief black on that monitor, saver respawns, fish
+  continue in sync with the other monitors; screen never unlocks.
+- `kill -STOP` a saver → that monitor freezes; screen stays locked;
+  `kill -CONT` resumes.
+- Hotplug dock while locked → savers respawn for the new layout.
 - Blank after timeout; wake on input.
+
+## Delivery phases
+
+1. **Phase 1**: `world` + `sim` + `render::pixel` + `present` + `power` +
+   wrapper, working as a real xsecurelock saver; `fishlock preview` and
+   `calibrate`.
+2. **Phase 2**: `render::vector` + `bench` + comparison report; pick the
+   default renderer.
 
 ## Rollout
 
+0. No tests, benchmarks or lock runs without the user's explicit go-ahead.
 1. Build and test fishlock without touching the live lock path.
 2. Keep betterlockscreen as the active locker until the manual checklist passes.
 3. Point `$mod+Escape` and xss-lock at `fishlock-lock`. This also fixes the
