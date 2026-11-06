@@ -134,3 +134,61 @@ impl Sim {
         reset
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures;
+
+    fn docked() -> World {
+        let (m, c) = fixtures::by_name("docked").unwrap();
+        World::build(&m, &c)
+    }
+
+    #[test]
+    fn step_index_math() {
+        assert_eq!(step_index(0, 1_000_000_000), 30);
+        assert_eq!(step_index(5, 0), 0);
+        assert_eq!(step_index(1_000, 1_000 + 33_333_334), 1);
+    }
+
+    #[test]
+    fn same_seed_same_state() {
+        let w = docked();
+        assert_eq!(Sim::new(w.clone(), 42, 5000).state.hash(), Sim::new(w, 42, 5000).state.hash());
+    }
+
+    #[test]
+    fn different_seed_differs() {
+        let w = docked();
+        assert_ne!(Sim::new(w.clone(), 1, 100).state.hash(), Sim::new(w, 2, 100).state.hash());
+    }
+
+    #[test]
+    fn fast_forward_equals_stepping_across_a_segment_boundary() {
+        // Continuous stepping also switches to the new segment's scene at the boundary.
+        let w = docked();
+        let target = SEGMENT_STEPS + 300;
+        let jumped = Sim::new(w.clone(), 9, target);
+        let mut walked = Sim::new(w, 9, 0);
+        for s in 1..=target {
+            walked.advance_to(s);
+        }
+        assert_eq!(jumped.state.hash(), walked.state.hash());
+    }
+
+    #[test]
+    fn segment_boundary_resets_scene() {
+        let mut s = Sim::new(docked(), 1, SEGMENT_STEPS - 1);
+        assert!(!s.advance_to(SEGMENT_STEPS - 1));
+        assert!(s.advance_to(SEGMENT_STEPS));
+        assert_eq!(s.state.segment, 1);
+        assert_eq!(s.state.local_step, 0);
+    }
+
+    #[test]
+    fn fish_count_scales_with_area() {
+        assert_eq!(Sim::new(docked(), 1, 0).state.fish.len(), 12);
+        let (m, c) = fixtures::by_name("mobile").unwrap();
+        assert_eq!(Sim::new(World::build(&m, &c), 1, 0).state.fish.len(), 4);
+    }
+}
