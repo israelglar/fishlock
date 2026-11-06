@@ -6,6 +6,13 @@ fn main() -> anyhow::Result<()> {
         Some("monitors") => cli::monitors(),
         Some("render-png") => cli::render_png(&args[1..]),
         Some("state-hash") => cli::state_hash(&args[1..]),
+        None => match std::env::var("XSCREENSAVER_WINDOW") {
+            Ok(w) => fishlock::saver::run(fishlock::saver::parse_window(&w)?),
+            Err(_) => {
+                eprintln!("{}", cli::USAGE);
+                std::process::exit(2);
+            }
+        },
         _ => {
             eprintln!("{}", cli::USAGE);
             std::process::exit(2);
