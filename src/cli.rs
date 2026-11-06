@@ -67,7 +67,10 @@ fn live_layout() -> Result<(Vec<MonitorInfo>, Config)> {
     Ok((crate::monitors::query(&conn, root)?, Config::load_default()?))
 }
 
-pub fn print_layout(monitors: &[MonitorInfo], world: &World) {
+pub fn print_layout(monitors: &[MonitorInfo], world: &World, cfg: &Config) {
+    for w in crate::world::layout_warnings(monitors, cfg) {
+        println!("# WARNING: {w}");
+    }
     println!("# Monitors (root px, EDID mm, EDID key):");
     let mut sorted = monitors.to_vec();
     sorted.sort_by_key(|m| (m.x, m.y));
@@ -99,6 +102,6 @@ pub fn print_layout(monitors: &[MonitorInfo], world: &World) {
 
 pub fn monitors() -> Result<()> {
     let (m, cfg) = live_layout()?;
-    print_layout(&m, &World::build(&m, &cfg));
+    print_layout(&m, &World::build(&m, &cfg), &cfg);
     Ok(())
 }

@@ -76,6 +76,38 @@ fn assign<'a>(ms: &[MonitorInfo], cfg: &'a Config) -> Vec<Option<&'a ScreenCfg>>
     out
 }
 
+/// Human-readable problems with how `cfg` maps onto the live monitors.
+pub fn layout_warnings(monitors: &[MonitorInfo], cfg: &Config) -> Vec<String> {
+    let mut ms = monitors.to_vec();
+    ms.sort_by_key(|m| (m.x, m.y));
+    let assigned = assign(&ms, cfg);
+    let mut out = Vec::new();
+    if !cfg.screen.is_empty() {
+        for (m, a) in ms.iter().zip(&assigned) {
+            if a.is_none() {
+                out.push(format!(
+                    "monitor at +{}+{} (EDID {}) has no layout entry; using fallback position (it will not line up with configured screens)",
+                    m.x,
+                    m.y,
+                    m.edid.as_deref().unwrap_or("none")
+                ));
+            }
+        }
+    }
+    for (i, c) in cfg.screen.iter().enumerate() {
+        if !assigned.iter().flatten().any(|u| std::ptr::eq(*u, c)) {
+            let order = c.matcher.x_order.map_or("unset".to_string(), |o| o.to_string());
+            out.push(format!(
+                "layout entry #{} (edid {}, x_order {}) matched no monitor",
+                i + 1,
+                c.matcher.edid,
+                order
+            ));
+        }
+    }
+    out
+}
+
 impl World {
     pub fn build(monitors: &[MonitorInfo], cfg: &Config) -> World {
         let mut ms = monitors.to_vec();
@@ -359,5 +391,51 @@ mod tests {
         let m2 = MonitorInfo { x: 0, y: 1000, w_px: 1000, h_px: 1000, w_mm: 100.0, h_mm: 300.0, edid: None };
         let w = World::build(&[m, m2], &Config::default());
         assert!(w.screens[0].visible.bottom() <= w.screens[1].visible.y);
+    }
+
+    #[test]
+    fn warnings_none_when_everything_matches() {
+        assert!(layout_warnings(&fixtures::docked(), &fixtures::docked_config()).is_empty());
+        assert!(layout_warnings(&fixtures::docked(), &Config::default()).is_empty());
+    }
+
+    #[test]
+    fn warns_about_monitor_without_entry() {
+        let cfg = Config::parse(
+            r#"
+[[screen]]
+match = { edid = "EXT-2700-00000001", x_order = 0 }
+origin_mm = [0, 0]
+[[screen]]
+match = { edid = "EXT-2700-00000001", x_order = 1 }
+origin_mm = [613, 0]
+"#,
+        )
+        .unwrap();
+        let w = layout_warnings(&fixtures::docked(), &cfg);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].contains("+2560+1440") && w[0].contains("LAP-0001-00000000") && w[0].contains("no layout entry"));
+    }
+
+    #[test]
+    fn warns_about_unused_entry() {
+        let cfg = Config::parse(
+            r#"
+[[screen]]
+match = { edid = "EXT-2700-00000001", x_order = 0 }
+origin_mm = [0, 0]
+[[screen]]
+match = { edid = "EXT-2700-00000001", x_order = 0 }
+origin_mm = [613, 0]
+[[screen]]
+match = { edid = "LAP-0001-00000000" }
+origin_mm = [740, 460]
+"#,
+        )
+        .unwrap();
+        let w = layout_warnings(&fixtures::docked(), &cfg);
+        let unused: Vec<_> = w.iter().filter(|s| s.contains("matched no monitor")).collect();
+        assert_eq!(unused.len(), 1, "{w:?}");
+        assert!(unused[0].contains("#2"));
     }
 }
