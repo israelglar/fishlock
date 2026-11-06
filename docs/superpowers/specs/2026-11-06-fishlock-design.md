@@ -13,8 +13,8 @@ time, and appear the same physical size on every screen regardless of DPI.
 The desktop wallpaper stays static (feh). Only the lock screen changes.
 
 Two renderers — **pixel art** and **smooth vector** — are built on one shared
-simulation and benchmarked against each other (CPU, Xorg/DisplayLink cost,
-frame time, power) before picking a default.
+simulation and benchmarked against each other (CPU, DisplayLinkManager and
+Xorg cost, frame time, power) before picking a default.
 
 ## Context and constraints
 
@@ -80,12 +80,15 @@ and kills/respawns all of them on any monitor change. So "fast-forward from
 the epoch to now" happens on every process start and must be cheap:
 
 - Step index = `floor((now - epoch) / dt)`, dt = 1/30 s.
-- Budget: one sim step ≤ 5 µs (12 fish, O(n²) boids is ~150 pair checks), so
-  72 h (≈7.8M steps) fast-forwards in < 0.5 s. A unit benchmark enforces it.
-- Hard cap: if `now - epoch` exceeds 7 days, the sim uses segment
-  `k = floor((now - epoch) / 7 d)` with seed `hash(seed, k)` starting at
-  `epoch + k·7d`. All instances compute the same k, so they stay in sync; the
-  only cost is one visible scene change per week of continuous lock.
+- Budget: one sim step ≤ 5 µs (12 fish, O(n²) boids is ~150 pair checks).
+- **Segments bound the fast-forward**: the sim runs in 30-minute segments.
+  Segment `k = floor((now - epoch) / 30 min)` starts at `epoch + k·30min`
+  from a fresh scene seeded with `hash(seed, k)`. An instance only replays
+  from its segment's start: at most 54,000 steps ≈ 0.27 s at the budget,
+  regardless of how long the lock has lasted. All instances compute the same
+  k, so they stay in sync.
+- Cost: a scene change every 30 min of *visible* animation. In practice the
+  screen blanks after 10 min (AC) or 2 min (battery), so it is rarely seen.
 
 **Determinism rules for `sim`** (cross-instance sync depends on them): no
 `HashMap`/`HashSet` iteration (random per-process hasher), no fast-math, no
@@ -137,7 +140,10 @@ trait Renderer {
   have byte-identical EDIDs (`D27QP`, serial `0x00000001`), so a match entry
   may add `x_order = N` (0-based left-to-right rank among monitors with that
   same EDID, by X root position). Identical EDIDs without `x_order` are
-  assigned config entries in left-to-right X order.
+  assigned config entries in left-to-right X order. X order is the only
+  signal (autorandr can't tell these two apart either), so after a re-plug
+  the X order may not match the desk; `fishlock calibrate` shows it, and the
+  fix is swapping `x_order` values or the autorandr layout.
 - **Tank shape (general rule, no role names like "left monitor")**: every
   screen's *outer rect* = visible rect grown by its bezels.
   - **Surface** = the highest outer-rect top across all screens.
@@ -145,23 +151,32 @@ trait Renderer {
     bottom among screens whose outer rect spans x. Where no screen spans x
     (horizontal gaps between screens), `seabed(x)` linearly interpolates
     between the neighbouring columns' values.
+  - **Floor (the one solid boundary)**: `floor(x) = seabed(x) - G` at columns
+    where the screen whose outer bottom defines `seabed(x)` also shows that
+    column (its visible x-range contains x), and `floor(x) = seabed(x)`
+    elsewhere. `G` = that screen's bottom bezel + 25 mm, so the ground's top
+    edge sits 25 mm above the visible bottom edge. `floor(x)` is used
+    everywhere: sim collisions, invariants and renderers.
   - **Water** = everything with x inside the screens' combined x-extent and
-    `surface ≤ y < seabed(x)` (y grows downward). Fish pass through bezels and
+    `surface ≤ y < floor(x)` (y grows downward). Fish pass through bezels and
     any part of that region no screen shows, unseen, at normal speed.
-  - **Rock/sand** = everything below `seabed(x)`. Side walls = left and right
-    ends of the combined x-extent.
+  - **Ground** = everything at or below `floor(x)`. Side walls = left and
+    right ends of the combined x-extent.
   - On this layout that gives: the left external's bottom edge is a raised
     ledge; the laptop's columns form a deeper trench whose floor is the
     laptop's bottom edge; columns under the right external but beside the
     laptop step back up to that external's bottom (cliff walls either side of
     the trench).
-  - **Visible ground**: each screen whose bottom edge equals its seabed
-    renders the top 25 mm of ground (sand + rock texture) inside its visible
-    area; this strip is solid for fish. Plants root on that strip.
+  - **Visible ground**: rendered per column. Wherever ground (`y ≥ floor(x)`)
+    falls inside a screen's visible area, that screen draws it (sand + rock
+    texture). On this layout: a 25 mm strip along the bottom of the left
+    external, the laptop's bottom, and the right external's bottom beside
+    the laptop. Plants root on `floor(x)`.
 - All instances build the `World` from the same inputs (RandR + EDID +
   config), so their worlds are identical; a test asserts this from fixtures.
-- **Fallbacks**: an unconfigured monitor uses EDID size, zero bezel, and its X
-  position scaled to mm. Single-monitor (mobile) = tank is that screen alone;
+- **Fallbacks**: an unconfigured monitor uses EDID size and zero bezel. Its
+  origin = its X root position × the px→mm scale of the monitor at the
+  lowest X position (one shared scale, so screens never overlap). Single-monitor (mobile) = tank is that screen alone;
   fish count scales with tank area (clamped to ≥ 4).
 - `fishlock calibrate`: draws alignment marks (horizontal lines that should look
   continuous across screens) to tune offsets by eye; prints values to paste
@@ -241,8 +256,9 @@ trait Renderer {
 
 - **Determinism**: same seed + time → identical state hash; fast-forward to T
   equals continuous stepping to T; two separate processes produce the same
-  hash; 7-day segment boundary gives the same result in every instance.
-- **Fast-forward budget**: 72 h of steps in < 0.5 s (release build).
+  hash; a segment boundary gives the same result in every instance.
+- **Fast-forward budget**: one full 30-min segment (54,000 steps) in < 0.5 s
+  (release build).
 - **Sim invariants** (1 h simulated): no fish inside rock, none outside tank,
   schools remain cohesive.
 - **World mapping**: fixtures from the real `docked` and `mobile` profiles →
@@ -285,7 +301,10 @@ trait Renderer {
 
 ## Rollout
 
-0. No tests, benchmarks or lock runs without the user's explicit go-ahead.
+0. User instruction: "Only start testing when I give you the go ahead."
+   Until then nothing is executed — no `cargo test`, benchmarks, preview
+   windows or lock runs. (Scope to be confirmed with the user before the
+   implementation plan.)
 1. Build and test fishlock without touching the live lock path.
 2. Keep betterlockscreen as the active locker until the manual checklist passes.
 3. Point `$mod+Escape` and xss-lock at `fishlock-lock`. This also fixes the
