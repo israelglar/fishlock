@@ -1,0 +1,19 @@
+pub mod damage;
+pub mod framebuffer;
+pub mod viewport;
+
+pub use framebuffer::Framebuffer;
+pub use viewport::Viewport;
+
+use crate::geom::RectPx;
+use crate::sim::State;
+use crate::world::World;
+
+pub trait Renderer {
+    /// Build the static backdrop for this screen; the next draw is a full frame.
+    fn prepare(&mut self, world: &World, vp: &Viewport);
+    /// Force the next draw to be a full frame (after wake / scene reset).
+    fn invalidate(&mut self);
+    /// Draw `state` into `fb`; returns the rects that changed.
+    fn draw(&mut self, state: &State, fb: &mut Framebuffer) -> Vec<RectPx>;
+}
