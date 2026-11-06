@@ -31,7 +31,12 @@ pub struct World {
 }
 
 fn mm_per_px(m: &MonitorInfo) -> f64 {
-    if m.w_mm > 0.0 && m.w_px > 0 { m.w_mm / m.w_px as f64 } else { 0.25 }
+    let ax = |mm: f64, px: i32| if mm > 0.0 && px > 0 { Some(mm / px as f64) } else { None };
+    match (ax(m.w_mm, m.w_px), ax(m.h_mm, m.h_px)) {
+        (Some(a), Some(b)) => a.max(b),
+        (Some(a), None) | (None, Some(a)) => a,
+        (None, None) => 0.25,
+    }
 }
 
 fn size_or(mm: f64, px: i32, scale: f64) -> f64 {
@@ -99,9 +104,15 @@ impl World {
                 }
             })
             .collect();
-        let surface = screens.iter().map(|s| s.outer.y).fold(f64::INFINITY, f64::min);
-        let x_min = screens.iter().map(|s| s.outer.x).fold(f64::INFINITY, f64::min);
-        let x_max = screens.iter().map(|s| s.outer.right()).fold(f64::NEG_INFINITY, f64::max);
+        let (surface, x_min, x_max) = if screens.is_empty() {
+            (0.0, 0.0, 0.0)
+        } else {
+            (
+                screens.iter().map(|s| s.outer.y).fold(f64::INFINITY, f64::min),
+                screens.iter().map(|s| s.outer.x).fold(f64::INFINITY, f64::min),
+                screens.iter().map(|s| s.outer.right()).fold(f64::NEG_INFINITY, f64::max),
+            )
+        };
         World { screens, surface, x_min, x_max }
     }
 
@@ -110,7 +121,10 @@ impl World {
         let mut best: Option<&Screen> = None;
         for s in self.screens.iter().filter(|s| s.outer.contains_x(x)) {
             match best {
-                Some(b) if b.outer.bottom() >= s.outer.bottom() => {}
+                Some(b) if b.outer.bottom() > s.outer.bottom() => {}
+                Some(b)
+                    if b.outer.bottom() == s.outer.bottom()
+                        && (b.visible.contains_x(x) || !s.visible.contains_x(x)) => {}
                 _ => best = Some(s),
             }
         }
@@ -118,6 +132,9 @@ impl World {
     }
 
     fn clamp_x(&self, x: f64) -> f64 {
+        if self.x_max <= self.x_min {
+            return self.x_min;
+        }
         x.clamp(self.x_min, self.x_max - 1e-9)
     }
 
@@ -281,5 +298,56 @@ mod tests {
         assert_eq!(w.floor(100.0), 190.0);
         assert!(w.shown(100.0));
         assert!((w.water_area_mm2() - 344.0 * 190.0).abs() < 400.0);
+    }
+
+    #[test]
+    fn empty_world_does_not_panic() {
+        let w = World::build(&[], &Config::default());
+        assert!(w.screens.is_empty());
+        assert!(w.surface.is_finite() && w.x_min.is_finite() && w.x_max.is_finite());
+        let _ = w.floor(0.0);
+        let _ = w.seabed(0.0);
+        assert!(!w.shown(0.0));
+        assert_eq!(w.water_area_mm2(), 0.0);
+    }
+
+    #[test]
+    fn zero_width_monitor_does_not_panic() {
+        let m = MonitorInfo { x: 0, y: 0, w_px: 0, h_px: 0, w_mm: 0.0, h_mm: 0.0, edid: None };
+        let w = World::build(&[m], &Config::default());
+        assert!(w.floor(0.0).is_finite());
+        assert!(w.seabed(5.0).is_finite());
+        assert!(w.water_area_mm2().is_finite());
+    }
+
+    #[test]
+    fn equal_bottom_tie_prefers_visible_screen() {
+        let cfg = Config::parse(
+            r#"
+            [[screen]]
+            match = { edid = "A" }
+            origin_mm = [0, 0]
+            size_mm = [100, 200]
+            bezel_mm = [0, 50, 0, 0]
+            [[screen]]
+            match = { edid = "B" }
+            origin_mm = [100, 0]
+            size_mm = [100, 200]
+            "#,
+        )
+        .unwrap();
+        let mk = |x, e: &str| MonitorInfo { x, y: 0, w_px: 100, h_px: 100, w_mm: 1.0, h_mm: 1.0, edid: Some(e.into()) };
+        let w = World::build(&[mk(0, "A"), mk(100, "B")], &cfg);
+        // x = 120 is in A's outer (bezel) and B's visible; both bottoms are 200.
+        assert_eq!(w.floor(120.0), 175.0);
+    }
+
+    #[test]
+    fn fallback_scale_uses_both_axes() {
+        // Tall-DPI mismatch: height has the coarser scale.
+        let m = MonitorInfo { x: 0, y: 0, w_px: 1000, h_px: 1000, w_mm: 100.0, h_mm: 300.0, edid: None };
+        let m2 = MonitorInfo { x: 0, y: 1000, w_px: 1000, h_px: 1000, w_mm: 100.0, h_mm: 300.0, edid: None };
+        let w = World::build(&[m, m2], &Config::default());
+        assert!(w.screens[0].visible.bottom() <= w.screens[1].visible.y);
     }
 }
