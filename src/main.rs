@@ -6,6 +6,8 @@ fn main() -> anyhow::Result<()> {
         Some("monitors") => cli::monitors(),
         Some("render-png") => cli::render_png(&args[1..]),
         Some("state-hash") => cli::state_hash(&args[1..]),
+        Some("preview") => cli::preview(&args[1..], false),
+        Some("calibrate") => cli::preview(&args[1..], true),
         None => match std::env::var("XSCREENSAVER_WINDOW") {
             Ok(w) => fishlock::saver::run(fishlock::saver::parse_window(&w)?),
             Err(_) => {

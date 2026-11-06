@@ -1,3 +1,4 @@
+pub mod calibrate;
 pub mod damage;
 pub mod framebuffer;
 pub mod pixel;
@@ -21,6 +22,7 @@ pub trait Renderer {
 pub fn make(name: &str) -> Box<dyn Renderer> {
     match name {
         "pixel" => Box::new(pixel::PixelRenderer::default()),
+        "calibrate" => Box::new(calibrate::CalibrateRenderer::default()),
         other => {
             eprintln!("fishlock: renderer '{other}' not available, using pixel");
             Box::new(pixel::PixelRenderer::default())

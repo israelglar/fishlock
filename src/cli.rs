@@ -145,6 +145,83 @@ pub fn monitors() -> Result<()> {
     Ok(())
 }
 
+/// Fullscreen override-redirect windows per monitor, each driven by a child `fishlock`
+/// in saver mode, exactly as xsecurelock would. TAKES OVER THE DISPLAYS: needs the user's go-ahead.
+pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
+
+    let secs: u64 = parse_opt(args, "--secs")?.unwrap_or(20);
+    let (conn, screen) = x11rb::connect(None)?;
+    let root = conn.setup().roots[screen].root;
+    let monitors = crate::monitors::query(&conn, root)?;
+    let cfg = Config::load_default()?;
+    let world = World::build(&monitors, &cfg);
+    if calibrate {
+        // print_layout starts with the layout warnings.
+        print_layout(&monitors, &world, &cfg);
+    } else {
+        for w in crate::world::layout_warnings(&monitors, &cfg) {
+            println!("# WARNING: {w}");
+        }
+    }
+    let epoch = crate::sim::now_ns();
+    let seed = epoch ^ 0x9E37_79B9_7F4A_7C15;
+    let exe = std::env::current_exe()?;
+    let mut wins = Vec::new();
+    for s in &world.screens {
+        let win = conn.generate_id()?;
+        conn.create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            win,
+            root,
+            s.px.x as i16,
+            s.px.y as i16,
+            s.px.w as u16,
+            s.px.h as u16,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            0,
+            &CreateWindowAux::new().override_redirect(1).background_pixel(0),
+        )?;
+        conn.map_window(win)?;
+        wins.push(win);
+    }
+    conn.get_input_focus()?.reply()?;
+    let mut kids = Vec::new();
+    for &win in &wins {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.env("XSCREENSAVER_WINDOW", win.to_string())
+            .env("FISHLOCK_EPOCH", epoch.to_string())
+            .env("FISHLOCK_SEED", seed.to_string());
+        if calibrate {
+            cmd.env("FISHLOCK_CALIBRATE", "1");
+        }
+        kids.push(cmd.spawn()?);
+    }
+    let term = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(signal_hook::consts::SIGINT, term.clone())?;
+    signal_hook::flag::register(signal_hook::consts::SIGTERM, term.clone())?;
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end && !term.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for k in &kids {
+        unsafe { libc::kill(k.id() as i32, libc::SIGTERM) };
+    }
+    for k in &mut kids {
+        k.wait()?;
+    }
+    for w in wins {
+        conn.destroy_window(w)?;
+    }
+    conn.flush()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
