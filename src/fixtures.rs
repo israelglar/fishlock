@@ -77,4 +77,12 @@ mod tests {
         let cfg_edids: Vec<&str> = cfg.screen.iter().map(|c| c.matcher.edid.as_str()).collect();
         assert_eq!(cfg_edids, vec![EXT, EXT, LAP]);
     }
+
+    #[test]
+    fn docked_config_with_laptop_only_gives_one_screen_tank() {
+        // Undocked: the same layout.toml must still work with only the laptop present.
+        let w = World::build(&mobile(), &docked_config());
+        assert_eq!(w.screens.len(), 1);
+        assert!(w.water_area_mm2() > 0.0);
+    }
 }
