@@ -19,6 +19,7 @@ on_ac() {
 }
 
 if on_ac; then blank=600; else blank=120; fi
+blank="${FISHLOCK_BLANK_TIMEOUT:-$blank}"  # override for testing
 
 # Fall back to fixed values if date/od are missing or print something unexpected.
 FISHLOCK_EPOCH=$(date +%s%N 2>/dev/null) || FISHLOCK_EPOCH=

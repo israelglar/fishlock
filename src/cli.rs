@@ -10,12 +10,18 @@ use std::path::PathBuf;
 use x11rb::connection::Connection as _;
 
 pub const USAGE: &str = "usage:
-  fishlock                      (saver mode; needs XSCREENSAVER_WINDOW)
+  fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
   fishlock monitors             print monitors, EDID keys and a layout.toml draft
   fishlock render-png [--fixture docked|mobile|tiny] [--seed N] [--secs S] [--renderer pixel|calibrate] [--out DIR]
   fishlock state-hash --fixture NAME --seed N --step S
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
   fishlock calibrate [--secs N] alignment grid on every monitor (takes over displays)";
+
+/// True when invoked as a screen saver: no arguments, or the xscreensaver-style
+/// `-root` that xsecurelock's saver_multiplex passes.
+pub fn is_saver_invocation(args: &[String]) -> bool {
+    matches!(args, []) || matches!(args, [a] if a == "-root")
+}
 
 /// Value of `--name VALUE`; an error if the flag is the last argument or followed by another flag.
 pub fn opt(args: &[String], name: &str) -> Result<Option<String>> {
@@ -33,13 +39,17 @@ where
     T: std::str::FromStr,
     T::Err: std::error::Error + Send + Sync + 'static,
 {
-    opt(args, name)?.map(|s| s.parse::<T>().with_context(|| format!("{name} {s}"))).transpose()
+    opt(args, name)?
+        .map(|s| s.parse::<T>().with_context(|| format!("{name} {s}")))
+        .transpose()
 }
 
 fn parse_secs(args: &[String], default: f64) -> Result<f64> {
     let secs = parse_opt::<f64>(args, "--secs")?.unwrap_or(default);
     if !secs.is_finite() || secs < 0.0 {
-        return Err(anyhow!("--secs {secs}: must be a finite, non-negative number"));
+        return Err(anyhow!(
+            "--secs {secs}: must be a finite, non-negative number"
+        ));
     }
     Ok(secs)
 }
@@ -71,7 +81,11 @@ pub fn render_png(args: &[String]) -> Result<()> {
         frames.push((s.px, fb));
     }
     write_png(&out.join("overview.png"), &overview(&frames, 4))?;
-    println!("wrote {} screens + overview.png to {}", frames.len(), out.display());
+    println!(
+        "wrote {} screens + overview.png to {}",
+        frames.len(),
+        out.display()
+    );
     Ok(())
 }
 
@@ -80,14 +94,20 @@ pub fn state_hash(args: &[String]) -> Result<()> {
     let (m, c) = fixtures::by_name(&name).ok_or_else(|| anyhow!("unknown fixture {name}"))?;
     let seed: u64 = parse_opt(args, "--seed")?.ok_or_else(|| anyhow!("--seed required"))?;
     let step: u64 = parse_opt(args, "--step")?.ok_or_else(|| anyhow!("--step required"))?;
-    println!("{:016x}", Sim::new(World::build(&m, &c), seed, step).state.hash());
+    println!(
+        "{:016x}",
+        Sim::new(World::build(&m, &c), seed, step).state.hash()
+    );
     Ok(())
 }
 
 fn live_layout() -> Result<(Vec<MonitorInfo>, Config)> {
     let (conn, screen) = x11rb::connect(None)?;
     let root = conn.setup().roots[screen].root;
-    Ok((crate::monitors::query(&conn, root)?, Config::load_default()?))
+    Ok((
+        crate::monitors::query(&conn, root)?,
+        Config::load_default()?,
+    ))
 }
 
 pub fn print_layout(monitors: &[MonitorInfo], world: &World, cfg: &Config) {
@@ -100,7 +120,13 @@ pub fn print_layout(monitors: &[MonitorInfo], world: &World, cfg: &Config) {
     for m in &sorted {
         println!(
             "#   {}x{}+{}+{}  {}x{} mm  {}",
-            m.w_px, m.h_px, m.x, m.y, m.w_mm, m.h_mm, m.edid.as_deref().unwrap_or("<no EDID>")
+            m.w_px,
+            m.h_px,
+            m.x,
+            m.y,
+            m.w_mm,
+            m.h_mm,
+            m.edid.as_deref().unwrap_or("<no EDID>")
         );
     }
     println!("# Resolved layout; paste into ~/.config/fishlock/layout.toml and edit:");
@@ -125,7 +151,10 @@ pub fn print_layout(monitors: &[MonitorInfo], world: &World, cfg: &Config) {
         }
         println!("{p}origin_mm = [{:.1}, {:.1}]", s.visible.x, s.visible.y);
         println!("{p}size_mm = [{:.1}, {:.1}]", s.visible.w, s.visible.h);
-        println!("{p}bezel_mm = [{:.1}, {:.1}, {:.1}, {:.1}]", b[0], b[1], b[2], b[3]);
+        println!(
+            "{p}bezel_mm = [{:.1}, {:.1}, {:.1}, {:.1}]",
+            b[0], b[1], b[2], b[3]
+        );
     }
 }
 
@@ -136,7 +165,10 @@ pub fn monitors() -> Result<()> {
     let cfg = match Config::load_default() {
         Ok(c) => c,
         Err(e) => {
-            let msg = format!("{e:#}").split_whitespace().collect::<Vec<_>>().join(" ");
+            let msg = format!("{e:#}")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
             println!("# WARNING: layout.toml: {msg}; showing fallback layout");
             Config::default()
         }
@@ -192,7 +224,9 @@ pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
                 0,
                 WindowClass::INPUT_OUTPUT,
                 0,
-                &CreateWindowAux::new().override_redirect(1).background_pixel(0),
+                &CreateWindowAux::new()
+                    .override_redirect(1)
+                    .background_pixel(0),
             )?;
             wins.push(win);
             conn.map_window(win)?;
@@ -206,7 +240,9 @@ pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
             if calibrate {
                 cmd.env("FISHLOCK_CALIBRATE", "1");
             }
-            let child = cmd.spawn().with_context(|| format!("spawn saver for window 0x{win:x}"))?;
+            let child = cmd
+                .spawn()
+                .with_context(|| format!("spawn saver for window 0x{win:x}"))?;
             kids.push((win, child));
         }
         let end = Instant::now() + secs;
@@ -218,7 +254,9 @@ pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
                     if term.load(Ordering::Relaxed) {
                         return Ok(());
                     }
-                    return Err(anyhow!("saver for window 0x{win:x} exited early ({status}); stopping preview"));
+                    return Err(anyhow!(
+                        "saver for window 0x{win:x} exited early ({status}); stopping preview"
+                    ));
                 }
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -248,8 +286,20 @@ mod tests {
     }
 
     #[test]
+    fn saver_mode_accepts_xscreensaver_root_flag() {
+        // xsecurelock's saver_multiplex runs the saver as `fishlock -root`.
+        assert!(is_saver_invocation(&a(&[])));
+        assert!(is_saver_invocation(&a(&["-root"])));
+        assert!(!is_saver_invocation(&a(&["preview"])));
+        assert!(!is_saver_invocation(&a(&["-root", "extra"])));
+    }
+
+    #[test]
     fn opt_reads_values_and_rejects_missing_ones() {
-        assert_eq!(opt(&a(&["--seed", "3"]), "--seed").unwrap(), Some("3".into()));
+        assert_eq!(
+            opt(&a(&["--seed", "3"]), "--seed").unwrap(),
+            Some("3".into())
+        );
         assert_eq!(opt(&a(&[]), "--seed").unwrap(), None);
         assert!(opt(&a(&["--seed"]), "--seed").is_err());
         assert!(opt(&a(&["--seed", "--secs", "1"]), "--seed").is_err());
