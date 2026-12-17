@@ -33,7 +33,7 @@ Install first with `scripts/install.sh`. Fill in the Result column.
 | R5 | Wrong password, then Escape | Lock, type a wrong password, press Escape | The prompt area repaints with water, no leftover box | |
 | R6 | Blank and wake | `FISHLOCK_BLANK_TIMEOUT=45 ~/.local/bin/fishlock-lock` | Screens blank after 45 s; a key wakes them and the tank is back | |
 | R7 | `DisplayLinkManager` CPU | Before locking, see below | Compare the idle rows with the rows during the lock | |
-| R8 | Whale and turtle | Lock and watch | Each shows once on the real screens. The first comes 20-90 s into a lock, then every 4-8 min (whales need a tank of 800 mm or more) | |
+| R8 | Whale and turtle | `FISHLOCK_BLANK_TIMEOUT=3600 ~/.local/bin/fishlock-lock` (else the screen blanks after 10 min, 2 on battery) | The first visitor comes 20-90 s into a lock, then one every 4-8 min. In tanks of 800 mm or more 60% are whales, in smaller ones all are turtles, so seeing both may take a few locks | |
 
 R7: the screen is locked while it runs, so log to a file. `pgrep -x` cannot match `DisplayLinkManager`
 (18 characters, the limit is 15), so read the command line from `top` instead. 24 samples every 5 s is 2 minutes:
@@ -47,7 +47,10 @@ before the lock. Empty file: no such process; check `ps -eo comm | grep -i displ
 
 ### Save a profile if the bottoms do not line up
 
-1. `fishlock monitors`, and add its `[[layout]]` block at the end of `~/.config/fishlock/layout.toml` (keep what is there).
+1. `fishlock monitors`. If the `# Layout:` line names a profile already in use, edit that one (`default` is the
+   top-level `[[screen]]` list): the first profile that matches wins, so a new block would be ignored.
+   If it says `automatic`, add the printed `[[layout]]` block at the end of `~/.config/fishlock/layout.toml`,
+   keep what is there, and give it its own `name`.
 2. Change `origin_mm = [x, y]`: the second number moves that screen vertically (more is lower).
 3. Check on the real screens (this takes them over): `fishlock calibrate --secs 30`.
 4. Run `fishlock monitors` again; the `# Layout:` line should now say `profile "<name>"`.

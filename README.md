@@ -121,6 +121,8 @@ cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bi
 - EDID sizes can be wrong or unrotated; `layout::sane_size` swaps or discards them. Identical EDIDs need `x_order`.
 - `pgrep -f fishlock` also matches xss-lock and the locker wrapper. Never `pkill` by that name.
 - The `render-png` overview is downscaled: zoom into `screenN.png` before calling something a bug.
+- A clock that jumps back past the moment of the lock leaves the tank still until it catches up (the step stops at 0).
+  Back by up to 1 s the saver just waits; back by more it replays the segment.
 - Timings drift between runs (0.22 s and 0.33 s, same replay). Compare with `fishlock.prev` before blaming a change.
 - DisplayLink CPU is not measured yet. `smoke` uses invisible windows, so it leaves out DisplayLink and the compositor.
   See `docs/manual-checklist.md`.
