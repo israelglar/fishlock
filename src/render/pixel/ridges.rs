@@ -87,7 +87,7 @@ impl Ridges {
 }
 
 /// Paints all four layers. `row_water[cy]` is the water colour of row `cy`.
-pub fn paint(canvas: &mut super::canvas::Canvas, f: &Frame, light: &Light, ridges: &Ridges, row_water: &[[f32; 3]]) {
+pub fn paint(canvas: &mut super::canvas::Canvas, f: &Frame, light: &Light, ridges: &Ridges, row_water: &[[f32; 3]], dither: bool) {
     let span = f.depth_span;
     for (layer, &(k, fade)) in SPECS.iter().enumerate() {
         for cx in 0..f.w {
@@ -100,7 +100,7 @@ pub fn paint(canvas: &mut super::canvas::Canvas, f: &Frame, light: &Light, ridge
                 if a <= 0.0 {
                     break;
                 }
-                if a >= bayer(cx, cy) * 0.98 {
+                if a >= if dither { bayer(cx, cy) } else { 0.5 } * 0.98 {
                     let t = f.t(y);
                     let mut c = mix(mul(row_water[cy as usize], k), light.water(t - 90.0 / span), 0.12);
                     if cy == crest {

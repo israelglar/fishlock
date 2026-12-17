@@ -40,17 +40,43 @@ pub fn depth_t(terrain: &Terrain, y_mm: f64) -> f64 {
     (y_mm - terrain.surface) / terrain.depth_span.max(1.0)
 }
 
+/// Which parts of the backdrop get painted. Production paints everything; tests leave stages out
+/// to read one of them from the pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct Paint {
+    pub shafts: bool,
+    /// Bayer dither on gradients and ridge fades; off = the 50% threshold everywhere.
+    pub dither: bool,
+    pub ridges: bool,
+    pub kelp: bool,
+    pub ground: bool,
+}
+
+impl Paint {
+    pub const ALL: Paint = Paint { shafts: true, dither: true, ridges: true, kelp: true, ground: true };
+}
+
 /// Canvas of `ceil(vp.w / art) x ceil(vp.h / art)` cells.
 pub fn build(terrain: &Terrain, scene_seed: u64, vp: &Viewport, art: i32, light: &Light) -> Canvas {
+    build_with(terrain, scene_seed, vp, art, light, Paint::ALL)
+}
+
+pub fn build_with(terrain: &Terrain, scene_seed: u64, vp: &Viewport, art: i32, light: &Light, paint: Paint) -> Canvas {
     let Some(f) = Frame::new(terrain, scene_seed, vp, art) else {
         return Canvas::new(if art > 0 { (vp.w + art - 1) / art } else { 0 }, if art > 0 { (vp.h + art - 1) / art } else { 0 });
     };
     let mut canvas = Canvas::new(f.w, f.h);
     let row_water: Vec<Rgb> = (0..f.h).map(|cy| light.water(f.t(f.row_y(cy)))).collect();
-    water(&mut canvas, &f, light, scene_seed);
-    ridges::paint(&mut canvas, &f, light, &Ridges::new(terrain, &f), &row_water);
-    kelp(&mut canvas, &f, terrain, scene_seed, &row_water);
-    ground::paint(&mut canvas, &f, light, terrain);
+    water(&mut canvas, &f, light, scene_seed, paint);
+    if paint.ridges {
+        ridges::paint(&mut canvas, &f, light, &Ridges::new(terrain, &f), &row_water, paint.dither);
+    }
+    if paint.kelp {
+        kelp(&mut canvas, &f, terrain, scene_seed, &row_water);
+    }
+    if paint.ground {
+        ground::paint(&mut canvas, &f, light, terrain);
+    }
     canvas
 }
 
@@ -76,10 +102,11 @@ fn shafts(terrain_w: f64, scene_seed: u64) -> Vec<Shaft> {
 }
 
 /// Gradient, shafts and waterline.
-fn water(canvas: &mut Canvas, f: &Frame, light: &Light, scene_seed: u64) {
+fn water(canvas: &mut Canvas, f: &Frame, light: &Light, scene_seed: u64, paint: Paint) {
+    let bay = |x: i32, y: i32| if paint.dither { bayer(x, y) } else { 0.5 };
     let levels: Vec<Rgb> = (0..=LEVELS).map(|k| light.water(k as f64 / LEVELS as f64)).collect();
     let tank_w = (f.x_max_mm() - f.x_min).max(0.0);
-    let rays = shafts(tank_w, scene_seed);
+    let rays = if paint.shafts { shafts(tank_w, scene_seed) } else { Vec::new() };
     let shaft_col = [255.0, 250.0, 225.0].iter().enumerate().map(|(i, v)| v * (1.0 + (f64::from(light.tint[i]) - 1.0) * 0.7) as f32).collect::<Vec<f32>>();
     let shaft_col: Rgb = [shaft_col[0], shaft_col[1], shaft_col[2]];
     let foam = mix(light.top, [255.0, 255.0, 245.0], 0.75);
@@ -108,11 +135,11 @@ fn water(canvas: &mut Canvas, f: &Frame, light: &Light, scene_seed: u64) {
         }
         let ym = ry / PX;
         for cx in 0..f.w {
-            let k = ((t * LEVELS as f64 + bayer(cx, cy)).floor().clamp(0.0, LEVELS as f64)) as usize;
+            let k = ((t * LEVELS as f64 + bay(cx, cy)).floor().clamp(0.0, LEVELS as f64)) as usize;
             let mut c = levels[k];
             let l = accum[cx as usize];
             if l > 0.0 {
-                let q = (f64::from(l.min(1.4)) * 5.0 + bayer(cx + 3, cy + 1)).floor() / 5.0 * f64::from(light.shaft) * 0.24;
+                let q = (f64::from(l.min(1.4)) * 5.0 + bay(cx + 3, cy + 1)).floor() / 5.0 * f64::from(light.shaft) * 0.24;
                 if q > 0.0 {
                     c = mix(c, shaft_col, q);
                 }
@@ -276,9 +303,11 @@ mod tests {
         let _ = build(&t, 2, &vp, 0, &Light::at(3.0));
     }
 
-    /// The same visible rect through two viewports with different art pixels.
+    /// The same visible rect through two viewports with different art pixels (6 and 11). The test
+    /// reads both BUILT canvases, one stage at a time, and compares them in mm.
     #[test]
-    fn two_screens_showing_the_same_mm_agree_on_ridges_ground_and_depth() {
+    fn two_screens_showing_the_same_mm_agree_on_ridges_ground_shafts_and_depth() {
+        use super::super::light::pack;
         let vis = RectMm { x: 40.0, y: 0.0, w: 600.0, h: 336.0 };
         let (world, sa) = one_screen(vis, 2560, 1440); // art 6
         let (_, sb) = one_screen(vis, 4380, 2453); // art 11
@@ -288,33 +317,107 @@ mod tests {
         let (aa, ab) = (art_px(&va), art_px(&vb));
         assert_eq!((aa, ab), (6, 11));
         let (fa, fb) = (Frame::new(&terrain, 9, &va, aa).unwrap(), Frame::new(&terrain, 9, &vb, ab).unwrap());
-        let (ca, cb) = (build(&terrain, 9, &va, aa, &light), build(&terrain, 9, &vb, ab, &light));
-        let tol = fa.ky.max(fb.ky);
-        let ridges = Ridges::new(&terrain, &fa);
+        let both = |paint: Paint| (build_with(&terrain, 9, &va, aa, &light, paint), build_with(&terrain, 9, &vb, ab, &light, paint));
+        let bare = Paint { shafts: false, dither: false, ridges: false, kelp: false, ground: false };
+        // One art pixel of the larger screen, in mm (cells are square in mm to within a few %).
+        let art_mm = fa.kx.max(fb.kx).max(fa.ky).max(fb.ky);
+
+        // Ground: first near row of the column holding x, as mm.
+        let (full_a, full_b) = both(Paint::ALL);
         let mut x = 60.0;
         while x < 620.0 {
-            // Ground line: first near row of the column holding x, as mm.
             let ground_mm = |c: &Canvas, f: &Frame| {
                 let cx = f.u(x).floor() as i32;
                 let row = (0..c.h).find(|&cy| c.is_near(cx, cy)).expect("ground on screen");
                 f.oy + (f64::from(row) + 0.5) * f.ky
             };
-            let (ga, gb) = (ground_mm(&ca, &fa), ground_mm(&cb, &fb));
-            assert!((ga - gb).abs() <= tol + 0.5, "ground at {x}: {ga} vs {gb} (tol {tol})");
-            // Ridge crest rows, converted back to mm, sit within one cell of the same top.
-            for layer in 0..2 {
-                let top = ridges.top(layer, x).unwrap();
-                for f in [&fa, &fb] {
-                    let y = f.row_y(f.first_row(top));
-                    assert!(y >= top && y - top < f.ky + 1e-9, "crest row of layer {layer} at {x}");
-                }
-            }
+            let (ga, gb) = (ground_mm(&full_a, &fa), ground_mm(&full_b, &fb));
+            assert!((ga - gb).abs() <= art_mm + 0.5, "ground at {x}: {ga} vs {gb}");
             x += 7.3;
         }
-        // Undithered water: same mm, same depth, same colour.
+
+        // (a) Ridge crests, found from the pixels: first row of a column that differs from the same
+        // canvas painted without ridges (undithered, no shafts, kelp or ground).
+        let (ra, rb) = both(Paint { ridges: true, ..bare });
+        let (wa, wb) = both(bare);
+        let crest = |on: &Canvas, off: &Canvas, f: &Frame, cx: i32| -> Option<f64> {
+            (0..on.h).find(|&cy| on.get(cx, cy) != off.get(cx, cy)).map(|cy| f.row_y(cy))
+        };
+        let ridges = Ridges::new(&terrain, &fa);
+        let (mut cols, mut agree, mut true_top) = (0, 0, 0);
+        for cx in 0..ra.w {
+            let x = fa.col_x(cx);
+            if !(60.0..620.0).contains(&x) {
+                continue;
+            }
+            cols += 1;
+            let ca = crest(&ra, &wa, &fa, cx);
+            let cxb = (fb.u(x) - 0.5).round() as i32;
+            // Steep flanks: the other canvas may be one column over.
+            agree += usize::from((cxb - 1..=cxb + 1).any(|k| match (ca, crest(&rb, &wb, &fb, k)) {
+                (Some(p), Some(q)) => (p - q).abs() <= art_mm,
+                (None, None) => true,
+                _ => false,
+            }));
+            // And the crest is where the ridge model says, within one row.
+            let top = (0..2).filter_map(|l| ridges.top(l, x)).fold(f64::INFINITY, f64::min);
+            true_top += usize::from(ca.is_some_and(|p| p >= top - 1e-9 && p - top < fa.ky + 1e-9));
+        }
+        assert!(cols > 50);
+        assert!(agree * 100 >= cols * 90, "ridge crests agree in {agree}/{cols} columns");
+        assert!(true_top * 100 >= cols * 90, "crest rows match the ridge model in {true_top}/{cols} columns");
+
+        // (b) Light shafts: strength (how far the pixel moved from the shaft-free one) as a function
+        // of mm. Each canvas's value must lie in the range of the other's within 1.5 art px.
+        let (sha, shb) = both(Paint { shafts: true, ..bare });
+        let chan = |v: u32, s: u32| ((v >> s) & 255) as i32;
+        let strength = |on: &Canvas, off: &Canvas, cx: i32, cy: i32| -> i32 {
+            let (p, q) = (on.get(cx, cy), off.get(cx, cy));
+            [16, 8, 0].iter().map(|&s| (chan(p, s) - chan(q, s)).abs()).sum()
+        };
+        let range = |on: &Canvas, off: &Canvas, f: &Frame, x: f64, y: f64| -> (i32, i32) {
+            let (cx0, cy0) = (f.u(x).floor() as i32, f.first_row(y));
+            let (rx, ry) = ((1.5 * art_mm / f.kx).ceil() as i32, 1);
+            let vals: Vec<i32> = (cx0 - rx..=cx0 + rx)
+                .flat_map(|cx| (cy0 - ry..=cy0 + ry).map(move |cy| (cx, cy)))
+                .filter(|&(cx, cy)| cx >= 0 && cy >= 0 && cx < on.w && cy < on.h)
+                .map(|(cx, cy)| strength(on, off, cx, cy))
+                .collect();
+            (*vals.iter().min().unwrap(), *vals.iter().max().unwrap())
+        };
+        let (mut lit, mut bad) = (0, Vec::new());
+        let mut y = 40.0;
+        while y < 260.0 {
+            let mut x = 60.0;
+            while x < 620.0 {
+                let (la, ha) = range(&sha, &wa, &fa, x, y);
+                let (lb, hb) = range(&shb, &wb, &fb, x, y);
+                lit += usize::from(ha > 0 || hb > 0);
+                // The two ranges must overlap (with a little slack for colour rounding).
+                if la > hb + 3 || lb > ha + 3 {
+                    bad.push((x, y, (la, ha), (lb, hb)));
+                }
+                x += 3.7;
+            }
+            y += 23.0;
+        }
+        assert!(lit > 100, "too few lit samples: {lit}");
+        assert!(bad.is_empty(), "{} shaft samples disagree, e.g. {:?}", bad.len(), &bad[..bad.len().min(4)]);
+
+        // (c) Water colour: with no dither a pixel is the level colour of its mm depth. The depth
+        // is absolute (surface .. depth_span), not a fraction of the screen.
+        for (c, f) in [(&wa, &fa), (&wb, &fb)] {
+            let cx = c.w / 2;
+            for y in (60..330).step_by(9) {
+                let cy = f.first_row(f64::from(y)).clamp(0, c.h - 1);
+                let got = c.get(cx, cy);
+                let ym = f.row_y(cy);
+                let ks = ((depth_t(&terrain, ym - art_mm) * LEVELS as f64 + 0.5).floor() as i64)..=((depth_t(&terrain, ym + art_mm) * LEVELS as f64 + 0.5).floor() as i64);
+                assert!(ks.clone().any(|k| pack(light.water(k.clamp(0, LEVELS as i64) as f64 / LEVELS as f64)) == got), "water at {ym} mm has the wrong depth colour");
+            }
+        }
         for y in [10.0, 90.0, 180.0, 300.0] {
-            assert_eq!(depth_t(&terrain, y), (fa.t(y)), "depth at {y}");
-            assert_eq!(light.water(fa.t(y)), light.water(fb.t(y)));
+            assert_eq!(depth_t(&terrain, y), fa.t(y), "depth at {y}");
         }
     }
 
