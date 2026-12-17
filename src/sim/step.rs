@@ -120,10 +120,16 @@ fn move_fish(t: &Terrain, w: &Water, fish: &mut [Fish], rng: &mut Rng) {
         let prev = f.pos;
         f.vel = f.vel + (f.force + wander) * DT;
         f.vel.y *= 1.0 - VY_DAMP * DT;
-        let v = f.vel.len();
-        f.vel = if v > 1e-9 { f.vel * (v.clamp(f.cruise * MIN_SPEED, f.cruise * MAX_SPEED * boost) / v) } else { V2::new(f.cruise * MIN_SPEED, 0.0) };
+        // Climb rate first, then the speed limits on what is left of the speed: clamping the
+        // climb afterwards would leave a fish that swims mostly up or down with a sideways speed
+        // near zero, flipping left and right with every nudge. A fish hurrying back turns round at
+        // once when its force is against it: the speed floor would otherwise hold it to its way.
         let max_vy = MAX_VY * f.cruise * boost;
         f.vel.y = f.vel.y.clamp(-max_vy, max_vy);
+        let want = f.vel.len().clamp(f.cruise * MIN_SPEED, f.cruise * MAX_SPEED * boost);
+        let vx = (want * want - f.vel.y * f.vel.y).max(0.0).sqrt();
+        let dir = if boost > 1.0 && f.vel.x.abs() < 0.5 * want && f.force.x.abs() > 1.0 { f.force.x } else if f.vel.x != 0.0 { f.vel.x } else { f.facing };
+        f.vel.x = vx.copysign(dir);
         f.pos = f.pos + f.vel * DT;
         confine(t, w, f, prev);
         let want = if f.vel.x < 0.0 { -1.0 } else { 1.0 };

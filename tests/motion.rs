@@ -164,3 +164,64 @@ fn schools_spend_time_in_the_upper_part_of_the_water() {
         assert!(share >= 0.15, "{name}: schools in the upper 40% of the water only {:.1}% of the time", share * 100.0);
     }
 }
+
+/// Both clownfish of one anemone, as index pairs (fish sharing a roomy home box).
+fn clown_pairs(sim: &Sim) -> Vec<(usize, usize)> {
+    let f = &sim.state.fish;
+    let mut v = Vec::new();
+    for i in 0..f.len() {
+        for j in i + 1..f.len() {
+            // A box under 60 mm wide (rock beside the anemone) cannot hold two apart: left out.
+            if f[i].species == Species::Clown && f[j].species == Species::Clown && f[i].home == f[j].home && f[i].home.w >= 60.0 {
+                v.push((i, j));
+            }
+        }
+    }
+    v
+}
+
+/// Two clownfish of one anemone used to lie on top of each other 40% of the time and read as one
+/// striped blob. Overlap is closer than 24 mm sideways and 12 mm vertically (they are about 31 x
+/// 18 mm). They still bob over the anemone, so they must not flutter, and must stay in their box.
+#[test]
+fn the_two_clownfish_of_an_anemone_keep_apart_without_fluttering() {
+    let (mut overlap, mut samples, mut windows, mut fluttering) = (0u32, 0u32, 0u32, 0u32);
+    for name in ["docked", "wide-right", "row3"] {
+        for seed in 1..=3u64 {
+            let mut sim = Sim::new(world_of(name), seed, 0);
+            let pairs = clown_pairs(&sim);
+            assert!(!pairs.is_empty(), "{name}: no clownfish pair");
+            let mut flips = vec![0u32; sim.state.fish.len()];
+            let mut last: Vec<f64> = sim.state.fish.iter().map(|f| f.vel.x).collect();
+            for step in 1..=18_000u64 {
+                sim.advance_to(step);
+                let fish = &sim.state.fish;
+                for &(i, j) in &pairs {
+                    samples += 1;
+                    overlap += u32::from((fish[i].pos.x - fish[j].pos.x).abs() < 24.0 && (fish[i].pos.y - fish[j].pos.y).abs() < 12.0);
+                }
+                for &(i, j) in &pairs {
+                    for k in [i, j] {
+                        flips[k] += u32::from(fish[k].vel.x * last[k] < 0.0);
+                        last[k] = fish[k].vel.x;
+                        let (h, p) = (fish[k].home, fish[k].pos);
+                        assert!(p.x >= h.x && p.x <= h.right() && p.y >= h.y && p.y <= h.bottom(), "{name} seed {seed}: clownfish left its box at {p:?}");
+                    }
+                }
+                if step % 300 == 0 {
+                    for &(i, j) in &pairs {
+                        for k in [i, j] {
+                            windows += 1;
+                            fluttering += u32::from(flips[k] > 4);
+                            flips[k] = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let share = f64::from(overlap) / f64::from(samples);
+    assert!(share < 0.10, "clownfish pairs overlap {:.1}% of the time", share * 100.0);
+    let flutter = f64::from(fluttering) / f64::from(windows);
+    assert!(flutter < 0.005, "{:.2}% of 10 s windows flip direction more than 4 times", flutter * 100.0);
+}

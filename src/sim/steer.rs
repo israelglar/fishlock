@@ -26,6 +26,16 @@ const APART_K: f64 = 4.0;
 /// Loners keep this far from every fish but a clownfish, and shove away at this strength.
 const SPACE: f64 = 45.0;
 const SPACE_K: V2 = V2 { x: 21.0, y: 27.0 };
+/// The two clownfish of an anemone (they share a home box) keep this far apart, as an ellipse
+/// (fish are about 31 mm long and 18 mm tall), and shove away at this strength, so they read as
+/// a pair bobbing over the anemone and not as one striped blob.
+const PAIR_SPACE: V2 = V2 { x: 32.0, y: 16.0 };
+const PAIR_K: V2 = V2 { x: 30.0, y: 40.0 };
+/// Each of the pair also leans toward its own lane in the box (the lower index the upper one),
+/// at this many mm/s^2 per mm off it: two lanes are 18 mm apart, so the fish pass instead of
+/// overlapping.
+const LANE_GAIN: f64 = 6.0;
+const LANES: (f64, f64) = (0.2, 0.8);
 /// Home edges: the push starts this far in (at most a quarter of the region) and is this strong.
 const EDGE: f64 = 30.0;
 /// The side push starts this far inside the shown water: a fast fish carries on a while.
@@ -112,16 +122,35 @@ fn school(g: &mut [Fish]) {
     }
 }
 
-/// A loner's personal space against everyone but the clownfish.
+fn home_lane(f: &Fish, upper: bool) -> f64 {
+    f.home.y + f.home.h * if upper { LANES.0 } else { LANES.1 }
+}
+
+/// A loner's personal space against everyone but the clownfish, which only keep their own
+/// anemone's other clownfish at a distance.
 fn space(fish: &[Fish], i: usize) -> V2 {
-    let p = fish[i].pos;
+    let (me, p) = (&fish[i], fish[i].pos);
     let mut a = V2::ZERO;
     for (j, o) in fish.iter().enumerate() {
         let d = o.pos - p;
         let dist2 = d.x * d.x + d.y * d.y;
-        if j != i && o.species != Species::Clown && dist2 < SPACE * SPACE {
+        if j == i {
+            continue;
+        }
+        if o.species != Species::Clown && dist2 < SPACE * SPACE {
             let dist = dist2.sqrt() + 0.01;
             a = a - V2::new(d.x / dist * SPACE_K.x, d.y / dist * SPACE_K.y);
+        } else if me.species == Species::Clown && o.species == Species::Clown && o.home == me.home {
+            let lane = home_lane(me, i < j);
+            a.y -= LANE_GAIN * (p.y - lane);
+            // On top of each other, the lower index goes left.
+            let e = if d.len() < 1e-6 { V2::new(if i < j { 0.01 } else { -0.01 }, 0.0) } else { d };
+            let e = V2::new(e.x / PAIR_SPACE.x, e.y / PAIR_SPACE.y);
+            let r = e.len();
+            if r < 1.0 {
+                let k = (1.0 - r) / r;
+                a = a - V2::new(e.x * k * PAIR_K.x, e.y * k * PAIR_K.y);
+            }
         }
     }
     a
