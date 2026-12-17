@@ -176,7 +176,7 @@ each step avoiding what is already placed unless it says otherwise:
 |---|---|
 | Anglerfish (one per deep zone) | Its deep zone, below the neighbouring floor |
 | Clownfish | 70 × 30 mm box over their anemone |
-| Longer than 45 mm | Visible areas of screens at least 250 mm tall; whole tank if there are none, but then at most one such fish |
+| Longer than 45 mm | Bounding rectangle of one run of side-by-side screens at least 250 mm tall, bezels between them included, so they swim from screen to screen; whole tank if there is no such screen, but then at most one such fish |
 | All others | Whole tank |
 
 Fish spawn only in water that some screen shows.
@@ -190,11 +190,11 @@ idol, parrotfish, pufferfish, anglerfish.
   extension, jellyfish, crab, visitors. All of it is in `State::hash`.
 - Pair forces (schooling, separation) are computed every 3rd step (10 Hz) and held in
   between; the held force is part of `State` and its hash. Movement stays at 30 Hz.
-  The 0.5 s fast-forward test runs with a **forced maximum population** (60 swimming
-  fish plus 6 clownfish and an anglerfish) on `row3`. If it fails, pair forces drop
+  The 0.5 s fast-forward test runs with a **forced maximum population** (67 fish)
+  on `row3` and `docked`, measured early in stage 3. If it fails, pair forces drop
   to 6 Hz.
-- **Home regions:** a soft push starts 30 mm from the edge, and the edge itself is a
-  hard limit.
+- **Home regions:** a soft push starts 30 mm from the edge (at most a quarter of the
+  region's size), and the edge itself is a hard limit.
 - **Hidden water:** a fish that no screen has shown for 4 s steers to the nearest
   visible water **inside its home region**. This matters above a short laptop beside a tall screen.
 - Eels retract within 30 mm of a fish and come back slowly.
