@@ -1,0 +1,134 @@
+# fishlock
+
+An animated lock screen: one pixel-art aquarium that runs across all your monitors.
+It is a Rust saver for `xsecurelock`. A new scene is generated for every lock and every 30 minutes.
+The light follows the local clock (night, sunrise, day, sunset).
+
+## How it fits together
+
+```
+i3 $mod+Escape / xss-lock
+  -> ~/.local/bin/fishlock-lock      (copy of scripts/fishlock-lock; sets epoch, seed, blank timeout)
+    -> xsecurelock
+      -> one `fishlock` saver per monitor (saver_multiplex, passes `-root`)
+```
+
+`fishlock-lock` exports `FISHLOCK_EPOCH` and `FISHLOCK_SEED`. Every saver inherits both, so all
+monitors compute the same tank and show one continuous picture. The sim is deterministic: same
+epoch, seed and layout give the same state on every screen.
+
+Other variables: `FISHLOCK_HOUR` (force the light, 0-24), `FISHLOCK_CONFIG` (layout file path),
+`FISHLOCK_BLANK_TIMEOUT` and `FISHLOCK_BIN` (lock script only).
+
+## Setups and layouts
+
+By default fishlock places the screens by itself:
+
+- The screen with the largest physical area goes first, at the origin.
+- Neighbours are placed by how they touch in X. Side by side: the bottoms of the visible areas align.
+  Above or below: the child sits at the same fraction of the parent's width as in X.
+- Every screen has an 8 mm bezel on each side. Sizes come from EDID, else pixels at a shared scale.
+
+Optional profiles in `~/.config/fishlock/layout.toml` fine-tune a setup (real bezels, a gap, a lower laptop):
+
+```toml
+[[layout]]
+name = "desk-docked"
+
+[[layout.screen]]
+match = { edid = "XYZ-2700-00000001", x_order = 0 }
+origin_mm = [0.0, 0.0]
+size_mm = [597.0, 336.0]
+bezel_mm = [7.0, 7.0, 7.0, 18.0]     # left, right, top, bottom
+
+[[layout.screen]]
+match = { edid = "ABC-1615-00000000", x_order = 0 }
+origin_mm = [432.0, 422.0]           # visible top-left; this moves a screen vertically
+size_mm = [344.0, 215.0]
+bezel_mm = [6.0, 6.0, 8.0, 20.0]
+```
+
+A profile is used only if its screens match the connected monitors one to one (EDID plus `x_order`)
+and its arrangement shares a relation (left, right, above, below) with the one in X. The first
+profile that passes wins; otherwise automatic placement is used. That is normal, not an error.
+Old top-level `[[screen]]` entries still work (a profile named `default`).
+
+`fishlock monitors` prints each monitor with its EDID key, which source was used (`automatic` or the
+profile name), why each profile was rejected, and a ready-to-paste `[[layout]]` block with the
+resolved values. The block is commented out when no profile could ever match (a monitor without
+EDID, or a mirrored screen).
+
+## Commands
+
+| Command | Does | Safe while you work? |
+|---|---|---|
+| `fishlock monitors` | Monitors, EDID keys, layout source, profile draft | yes |
+| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--visitor whale\|turtle [--progress P]] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
+| `fishlock render-png --sheet [--out DIR]` | Every fish species, frame and facing as `sheet.png` | yes |
+| `fishlock state-hash --fixture NAME --seed N --step S` | Hash of the sim state (determinism, fast-forward time) | yes |
+| `fishlock smoke [--secs N]` | Savers on invisible windows; prints CPU and memory; fails on a dead or frozen saver | yes |
+| `fishlock preview [--secs N]` | Fullscreen windows on every monitor | **no, takes over the displays** |
+| `fishlock calibrate [--secs N]` | Alignment grid on every monitor | **no, takes over the displays** |
+
+Fixtures: `docked`, `mobile`, `tiny`, `wide-right`, `wide-left`, `row3`, `wide-only`.
+There is no Xvfb here: use `smoke` for anything that needs an X server.
+
+## Install and rollback
+
+```
+scripts/install.sh
+```
+
+It runs `cargo test`, `cargo build --release`, `cargo test --release` and `smoke --secs 10`; a failure
+installs nothing. Then it copies the binary to `~/.cargo/bin/fishlock` through
+a temp name and a rename, so it is safe while a saver runs. It keeps `fishlock.prev` (the binary before
+the last different install) and `fishlock.v1` (the pre-project binary, never overwritten). Same binary
+twice: it does nothing. Try it safely with `FISHLOCK_BIN_DIR=/some/scratch/dir scripts/install.sh`.
+
+Rollback (atomic):
+
+```
+cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bin/.fishlock.new ~/.cargo/bin/fishlock
+```
+
+`install.sh` does **not** install `scripts/fishlock-lock`. That wrapper lives at
+`~/.local/bin/fishlock-lock` and is changed by hand.
+
+## Tests
+
+- `cargo test`: unit and integration tests.
+- `cargo test --release`: also runs the timing tests, which are ignored in debug: fast-forward of a full
+  segment with 67 fish under 0.5 s (`budget`), backdrop build under 100 ms per screen (`backdrop_budget`),
+  and the damage gates (`cost`).
+- Cost numbers: `cargo test --release --test cost -- --nocapture`. Gates: changed area at most 8% on
+  externals and 14% on the laptop (docked, no visitor).
+- Snapshots (`tests/snapshots/pixel.txt`): after a change you meant to make, look at
+  `render-png --fixture docked --seed 7 --secs 30 --hour 12`, then re-bless with
+  `UPDATE_SNAPSHOTS=1 cargo test --test snapshot`.
+
+## Known landmines
+
+- picom drops the area under the password box. The saver must redraw fully after every Expose/MapNotify (it does: `invalidate()`).
+- xsecurelock restarts savers on wake and on monitor changes. Start-up time is a black screen:
+  one segment of fast-forward is about 0.2-0.34 s docked (limit 0.5 s), backdrop build 7-15 ms per screen (limit 100 ms).
+- The damage budget is tight: the worst external is 7.49% of its 8% limit. Fish cost most (about 3 points), then kelp (2-3).
+  A whale visit exceeds the limit (9.2% mean on externals), so gates run without visitors.
+- RNG lanes must be unique, or two features get tied together. A test scans `src` for duplicates.
+- Determinism code (`world`, `layout`, `terrain`, `sim/**`): no `HashMap`, threads, clock reads or `rand`; only `crate::rng::Rng`.
+  A new `State` field needs a line in `State::hash` and in its test.
+- Docked screens hide water between them: about 124 mm between an external and the laptop below it.
+  Anything that must stay in sight must not range over the whole hull.
+- EDID sizes can be wrong or unrotated; `layout::sane_size` swaps or discards them. Identical EDIDs need `x_order`.
+- `pgrep -f fishlock` also matches xss-lock and the locker wrapper. Never `pkill` by that name.
+- The `render-png` overview is downscaled: zoom into `screenN.png` before calling something a bug.
+- Timings drift between runs (0.22 s and 0.33 s, same replay). Compare with `fishlock.prev` before blaming a change.
+- DisplayLink CPU is not measured yet. `smoke` uses invisible windows, so it leaves out DisplayLink and the compositor.
+  See `docs/manual-checklist.md`.
+
+## Documents
+
+- Design: `docs/superpowers/specs/2026-11-06-fishlock-design.md`, extended by `docs/superpowers/specs/2026-12-17-rich-tank-design.md`
+- Plan: `docs/superpowers/plans/2026-12-17-rich-tank/00-index.md` (and `2026-11-06-fishlock-phase1.md`)
+- Progress and facts: `docs/superpowers/progress/2026-12-17-rich-tank.md`, `docs/superpowers/progress/FACTS.md`
+- Visual reference (open in a browser): `docs/superpowers/mockups/2026-12-17-rich-tank.html`
+- Manual lock checks: `docs/manual-checklist.md`
