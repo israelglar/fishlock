@@ -4,6 +4,7 @@ pub mod creatures;
 pub mod fish;
 pub mod frame;
 pub mod ground;
+pub mod jelly;
 pub mod light;
 pub mod plants;
 pub mod props;
@@ -106,6 +107,7 @@ impl PixelRenderer {
         if let Some(frame) = frame::Frame::new(&state.terrain, state.scene_seed, vp, art) {
             let env = plants::Env { f: &frame, light, terrain: &state.terrain, t: state.plant_time() };
             creatures::far_fish(&mut cur, &env, &self.shoals);
+            jelly::jellies(&mut cur, &env, &state.jellies);
             plants::broad_leaves(&mut cur, &env, &state.plants);
             plants::kelps(&mut cur, &env, &state.plants);
             creatures::eels(&mut cur, &env, &state.eels);

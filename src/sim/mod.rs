@@ -2,6 +2,7 @@
 mod bottom;
 mod depth;
 mod floor_plan;
+mod jelly;
 mod place;
 mod plants;
 mod population;
@@ -14,6 +15,7 @@ mod water;
 
 pub use bottom::{Crab, Eel};
 pub use floor_plan::FloorPlan;
+pub use jelly::Jelly;
 pub use place::{Piece, PieceKind, Scene};
 pub use plants::{Plant, PlantKind, SWAY};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
@@ -91,6 +93,8 @@ pub struct State {
     /// The eels of the colony, in `Scene::eels` order.
     pub eels: Vec<Eel>,
     pub crab: Option<Crab>,
+    /// Jellyfish, moved on the 10 Hz plant tick.
+    pub jellies: Vec<Jelly>,
     /// What the steering rules look up: visible rects and the open-water table.
     water: Arc<Water>,
     /// Set pieces, reef and bottom animals: fixed for the whole segment, built once in `new_scene`.
@@ -170,6 +174,13 @@ impl State {
             fnv(&mut h, c.dir.to_bits());
             fnv(&mut h, u64::from(c.walking));
         }
+        for j in &self.jellies {
+            for v in [j.pos.x, j.pos.y, j.phase, j.xc, j.top, j.bottom] {
+                fnv(&mut h, v.to_bits());
+            }
+            fnv(&mut h, u64::from(j.palette));
+            fnv(&mut h, u64::from(j.deep));
+        }
         self.scene.hash_into(&mut h);
         h
     }
@@ -237,7 +248,7 @@ mod tests {
     #[test]
     fn every_field_of_the_state_is_in_the_hash() {
         let mut base = Sim::new(docked(), 1, 300).state;
-        assert!(!base.fish.is_empty() && !base.bubbles.is_empty() && !base.plants.is_empty() && !base.eels.is_empty());
+        assert!(!base.fish.is_empty() && !base.bubbles.is_empty() && !base.plants.is_empty() && !base.eels.is_empty() && !base.jellies.is_empty());
         base.crab = Some(Crab { x: 100.0, dir: 1.0, walking: false });
         let h0 = base.hash();
         let mut changes: Vec<(&str, Box<dyn Fn(&mut State)>)> = Vec::new();
@@ -284,6 +295,14 @@ mod tests {
         field!("crab.x", |s| s.crab.as_mut().unwrap().x += 1.0);
         field!("crab.dir", |s| s.crab.as_mut().unwrap().dir = -1.0);
         field!("crab.walking", |s| s.crab.as_mut().unwrap().walking = true);
+        field!("jelly.pos.x", |s| s.jellies[0].pos.x += 1.0);
+        field!("jelly.pos.y", |s| s.jellies[0].pos.y += 1.0);
+        field!("jelly.phase", |s| s.jellies[0].phase += 1.0);
+        field!("jelly.palette", |s| s.jellies[0].palette += 1);
+        field!("jelly.deep", |s| s.jellies[0].deep ^= true);
+        field!("jelly.xc", |s| s.jellies[0].xc += 1.0);
+        field!("jelly.top", |s| s.jellies[0].top += 1.0);
+        field!("jelly.bottom", |s| s.jellies[0].bottom += 1.0);
         for (name, change) in &changes {
             let mut s = base.clone();
             change(&mut s);

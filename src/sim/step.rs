@@ -1,4 +1,4 @@
-use super::bottom;
+use super::{bottom, jelly};
 use super::species::{MAX_SPEED, MIN_SPEED};
 use super::steer::{hold_forces, HIDDEN_AFTER, HIDDEN_BOOST};
 use super::water::Water;
@@ -41,6 +41,11 @@ pub fn step(s: &mut State) {
     let terrain = s.terrain.clone();
     step_bubbles(&terrain, s);
     s.local_step += 1;
+    // On the plant tick, with the plants: position and pulse change on the same frame.
+    if s.local_step % super::PLANT_DIV == 0 {
+        let t = s.plant_time();
+        jelly::step(&mut s.jellies, t);
+    }
 }
 
 /// No ground or wall at, just below, or 2 mm to either side of the point.

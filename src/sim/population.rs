@@ -157,17 +157,25 @@ fn clown_box(t: &Terrain, anemone_x: f64) -> Option<RectMm> {
     (r - l >= CLOWN_MIN_W).then_some(RectMm { x: l, y: top, w: r - l, h: CLOWN_H })
 }
 
+/// Where a deep zone's water starts: the level of the (deeper) higher neighbour's floor, or 150 mm
+/// over its own floor with none; never above the surface. Anglers and jellyfish live below it.
+pub(super) fn trench_top(terrain: &Terrain, i: usize) -> f64 {
+    let zones = terrain.zones();
+    let Some(z) = zones.get(i) else { return terrain.surface };
+    let neighbours = [i.checked_sub(1), i.checked_add(1)].into_iter().flatten().filter_map(|j| zones.get(j)).map(|n| n.floor_y);
+    let top = neighbours.filter(|&f| f < z.floor_y).fold(f64::NEG_INFINITY, f64::max);
+    let top = if top.is_finite() { top } else { z.floor_y - 150.0 };
+    top.max(terrain.surface)
+}
+
 /// An angler's range: its deep zone from the (deeper) higher neighbour's floor down to its own,
 /// cut to what the screens show.
 fn angler_home(cx: &Cx, i: usize) -> Option<RectMm> {
-    let zones = cx.terrain.zones();
-    let z = &zones[i];
+    let z = cx.terrain.zones().get(i)?;
     if !z.deep {
         return None;
     }
-    let neighbours = [i.checked_sub(1), i.checked_add(1)].into_iter().flatten().filter_map(|j| zones.get(j)).map(|n| n.floor_y);
-    let top = neighbours.filter(|&f| f < z.floor_y).fold(f64::NEG_INFINITY, f64::max);
-    let top = if top.is_finite() { top } else { z.floor_y - 150.0 }.max(cx.terrain.surface);
+    let top = trench_top(cx.terrain, i);
     let zone = RectMm { x: z.x0, y: top, w: z.x1 - z.x0, h: z.floor_y - top };
     RectMm::hull(cx.views.iter().filter_map(|v| v.intersect(&zone)))
 }

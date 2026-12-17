@@ -1,7 +1,7 @@
 use super::place::build_scene;
 use super::plants;
 use super::water::Water;
-use super::bottom;
+use super::{bottom, jelly};
 use super::{population, Scene, State};
 use crate::rng::{mix, Rng};
 use crate::terrain::Terrain;
@@ -39,6 +39,7 @@ pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option
             plants: Vec::new(),
             eels: Vec::new(),
             crab: None,
+            jellies: Vec::new(),
             water: Arc::new(Water::new(world, &terrain)),
             scene: Arc::new(Scene::default()),
             terrain,
@@ -52,8 +53,9 @@ pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option
     let fish = population::spawn(world, &terrain, &scene, scene_seed, population);
     let plants = plants::place_plants(world, &terrain, &scene, scene_seed);
     let (eels, crab) = bottom::spawn(&terrain, &scene.eels, scene.crab, scene_seed);
+    let jellies = jelly::spawn(world, &terrain, scene_seed);
     let water = Arc::new(Water::new(world, &terrain));
-    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, eels, crab, water, scene, terrain, scene_seed, rng }
+    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, eels, crab, jellies, water, scene, terrain, scene_seed, rng }
 }
 
 #[cfg(test)]
