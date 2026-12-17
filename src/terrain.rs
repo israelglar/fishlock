@@ -28,7 +28,7 @@ const DUNE_MIN: f64 = 3.0;
 const DUNE_MAX: f64 = 20.0;
 /// Wall thickness limits, mm.
 const WALL_MIN: f64 = 6.0;
-const WALL_MAX: f64 = 45.0;
+pub const WALL_MAX: f64 = 45.0;
 /// Width of the eased shoulder on each side of a flattened footprint, mm.
 pub const FLAT_SHOULDER: f64 = 24.0;
 /// Wider than this is treated as a broken world, not a tank, mm.

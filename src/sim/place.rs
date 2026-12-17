@@ -70,6 +70,7 @@ const SCENE_LANE: u64 = 0x5CE1_0001;
 const PIECE_GAP: f64 = 20.0;
 /// Pieces keep this far from a cliff, mm.
 const CLIFF_CLEAR: f64 = 45.0;
+const _: () = assert!(CLIFF_CLEAR >= crate::terrain::WALL_MAX);
 /// Ground may vary this much under a footprint before it counts as a slope, mm. Levelling
 /// then moves the ground by at most half of it.
 const MAX_VARIATION: f64 = 17.0;
@@ -77,7 +78,8 @@ const MAX_VARIATION: f64 = 17.0;
 const MAX_STEP: f64 = 3.0;
 
 /// Everything about a footprint that decides whether a piece may stand there; Some(level) is the
-/// y the ground will be levelled to.
+/// y the ground will be levelled to. There is no wall scan: a rock wall never reaches further than
+/// `WALL_MAX` from its cliff, and the cliff clearance is at least that.
 fn fit(world: &World, terrain: &Terrain, flats: &[Flat], kind: PieceKind, screen: usize, deep_only: bool, x0: f64, x1: f64) -> Option<f64> {
     let (_, h) = kind.footprint();
     let v = world.screens.get(screen)?.visible;
@@ -107,9 +109,6 @@ fn fit(world: &World, terrain: &Terrain, flats: &[Flat], kind: PieceKind, screen
         }
     }
     if level - h < v.y || level > v.bottom() {
-        return None;
-    }
-    if !wall_free(terrain, x0, x1, h, &|_| level) {
         return None;
     }
     Some(level)
@@ -242,12 +241,16 @@ const PER_VENT: f64 = 600.0;
 /// Most glowing corals in one tank.
 const MAX_GLOWS: usize = 6;
 
-/// No rock wall within `height` mm above `ground(x)` anywhere in [x0, x1], scanned 5 mm apart.
-/// `fit` checks against the level a piece will be flattened to, `open_ground` against the ground.
-fn wall_free(terrain: &Terrain, x0: f64, x1: f64, height: f64, ground: &dyn Fn(f64) -> f64) -> bool {
+/// Floor in [x0, x1] where something `height` mm tall can stand: ground varies at most `max_var`,
+/// no cliff within a few mm, and no rock wall overhangs it.
+pub(super) fn open_ground(terrain: &Terrain, x0: f64, x1: f64, height: f64, max_var: f64) -> bool {
+    let Some((lo, hi)) = terrain.ground_range(x0, x1) else { return false };
+    if hi - lo > max_var || terrain.cliffs().iter().any(|c| c.x > x0 - CLIFF_NEAR && c.x < x1 + CLIFF_NEAR) {
+        return false;
+    }
     let mut x = x0;
     loop {
-        let g = ground(x);
+        let g = terrain.ground(x);
         let mut y = g - height;
         while y <= g {
             if terrain.wall(x, y).is_some() {
@@ -260,16 +263,6 @@ fn wall_free(terrain: &Terrain, x0: f64, x1: f64, height: f64, ground: &dyn Fn(f
         }
         x = (x + 5.0).min(x1);
     }
-}
-
-/// Floor in [x0, x1] where something `height` mm tall can stand: ground varies at most `max_var`,
-/// no cliff within a few mm, and no rock wall overhangs it.
-pub(super) fn open_ground(terrain: &Terrain, x0: f64, x1: f64, height: f64, max_var: f64) -> bool {
-    let Some((lo, hi)) = terrain.ground_range(x0, x1) else { return false };
-    if hi - lo > max_var || terrain.cliffs().iter().any(|c| c.x > x0 - CLIFF_NEAR && c.x < x1 + CLIFF_NEAR) {
-        return false;
-    }
-    wall_free(terrain, x0, x1, height, &|x| terrain.ground(x))
 }
 
 /// Takes one slot of `width` on the screen that has the fewest of `counts` so far (random among
@@ -506,7 +499,7 @@ mod tests {
 
     #[test]
     fn count_is_reached_almost_always() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             let mut full = 0;
             for seed in 0..50u64 {
@@ -522,7 +515,7 @@ mod tests {
 
     #[test]
     fn whole_footprint_is_on_one_screen_that_owns_the_floor() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             for seed in 0..50u64 {
                 let (sc, t) = scene_of(&w, seed);
@@ -550,7 +543,7 @@ mod tests {
 
     #[test]
     fn no_overlap_no_duplicates_zone_and_cliff_rules() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             for seed in 0..50u64 {
                 let (sc, t) = scene_of(&w, seed);
@@ -592,7 +585,7 @@ mod tests {
 
     #[test]
     fn ground_under_a_piece_is_level_and_stays_in_the_dune_band() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             for seed in 0..50u64 {
                 let (sc, t) = scene_of(&w, seed);
@@ -691,6 +684,178 @@ mod tests {
         }
     }
 
+    /// The odd desks: what the rules imply for each, over 50 seeds.
+    const ODD_SEEDS: u64 = 50;
+
+    #[test]
+    fn under_the_seam_the_laptop_trench_holds_the_chest_and_the_externals_the_rest() {
+        let w = world_of("under-seam");
+        for seed in 0..ODD_SEEDS {
+            let (sc, t) = scene_of(&w, seed);
+            assert!(t.zones().iter().any(|z| z.deep), "s{seed}: no trench under the seam");
+            assert_eq!(sc.pieces.len(), 3, "s{seed}: {:?}", sc.pieces);
+            let chest = sc.pieces.iter().find(|p| p.kind == PieceKind::Chest).unwrap_or_else(|| panic!("s{seed}: no chest"));
+            assert!(t.zone_at(chest.x).unwrap().deep, "s{seed}: chest outside the trench");
+            let others = sc.pieces.iter().filter(|p| p.kind != PieceKind::Chest);
+            for p in others {
+                assert!(!t.zone_at(p.x).unwrap().deep, "s{seed}: {p:?} in the trench");
+            }
+            assert!(!sc.anemones.is_empty() && sc.crab.is_some() && !sc.eels.is_empty(), "s{seed}: bare floor");
+        }
+    }
+
+    #[test]
+    fn below_one_screen_the_chest_is_in_the_trench() {
+        let w = world_of("below-one");
+        for seed in 0..ODD_SEEDS {
+            let (sc, t) = scene_of(&w, seed);
+            assert!(!sc.pieces.is_empty() && sc.pieces.len() <= wanted(&w), "s{seed}: {:?}", sc.pieces);
+            let chest = sc.pieces.iter().find(|p| p.kind == PieceKind::Chest).unwrap_or_else(|| panic!("s{seed}: no chest"));
+            assert!(t.zone_at(chest.x).unwrap().deep, "s{seed}");
+        }
+    }
+
+    #[test]
+    fn mirrored_monitors_make_the_scene_of_one() {
+        // The mirror adds no floor, no piece and no reef: the scene is the lone screen's.
+        let (m, c) = fixtures::by_name("mirrored").unwrap();
+        let mirrored = World::build(&m, &c);
+        assert!(mirrored.screens.iter().any(|s| s.mirror));
+        let alone = World::build(&m[..1], &c);
+        for seed in 0..ODD_SEEDS {
+            assert_eq!(new_scene(&mirrored, seed, 0).scene, new_scene(&alone, seed, 0).scene, "s{seed}");
+        }
+        let t = Terrain::new(&mirrored, 1);
+        let plan = FloorPlan::new(&mirrored, &t);
+        assert_eq!(plan.screens().len(), 1);
+        assert!((plan.free_width() - mirrored.screens.iter().find(|s| !s.mirror).unwrap().visible.w).abs() < 2.0);
+    }
+
+    #[test]
+    fn a_120_mm_screen_gets_just_the_chest() {
+        // Nothing else of the set pieces is narrower than the screen.
+        let w = world_of("small");
+        for seed in 0..ODD_SEEDS {
+            let (sc, _) = scene_of(&w, seed);
+            assert_eq!(sc.pieces.iter().map(|p| p.kind).collect::<Vec<_>>(), vec![PieceKind::Chest], "s{seed}");
+            assert!(sc.anemones.len() == 1, "s{seed}: {:?}", sc.anemones);
+        }
+    }
+
+    /// A footprint of `kind` standing on screen `s` between x0 and x1, with nothing else placed.
+    fn fits_alone(w: &World, t: &Terrain, kind: PieceKind, x0: f64, x1: f64) -> bool {
+        (0..w.screens.len()).any(|s| !w.screens[s].mirror && fit(w, t, &[], kind, s, false, x0, x1).is_some())
+    }
+
+    #[test]
+    fn a_footprint_keeps_45_mm_of_clear_floor_from_a_cliff_on_both_sides() {
+        let (mut clear, mut refused) = (0, 0);
+        for name in ["docked", "under-seam", "below-one"] {
+            let w = world_of(name);
+            for seed in 0..6u64 {
+                let t = Terrain::new(&w, seed);
+                for c in t.cliffs() {
+                    for side in [-1.0, 1.0] {
+                        let at = |d: f64| if side > 0.0 { (c.x + d, c.x + d + 50.0) } else { (c.x - d - 50.0, c.x - d) };
+                        for d in [1.0, 20.0, 30.0, 40.0, 44.0] {
+                            let (x0, x1) = at(d);
+                            assert!(!fits_alone(&w, &t, PieceKind::Chest, x0, x1), "{name} s{seed}: a chest {d} mm from the cliff at {}", c.x);
+                            refused += 1;
+                        }
+                        // The same footprint a little further off is fine on some cliff: not refused for another reason.
+                        clear += (46..60).step_by(2).any(|d| {
+                            let (x0, x1) = at(d as f64);
+                            fits_alone(&w, &t, PieceKind::Chest, x0, x1)
+                        }) as usize;
+                    }
+                }
+            }
+        }
+        assert!(refused > 40 && clear >= 10, "{refused} refused, {clear} clear sides");
+    }
+
+    #[test]
+    fn rock_walls_never_reach_further_than_the_clear_floor_a_piece_keeps() {
+        // The reason `fit` has no wall scan of its own: a wall lies within WALL_MAX of its cliff,
+        // and a footprint is never nearer to a cliff than CLIFF_CLEAR.
+        let mut walls = 0;
+        for name in ["docked", "under-seam", "below-one", "stacked"] {
+            let w = world_of(name);
+            for seed in 0..4u64 {
+                let t = Terrain::new(&w, seed);
+                let mut x = w.x_min;
+                while x < w.x_max {
+                    let mut y = w.surface;
+                    while y < w.surface + 900.0 {
+                        if t.wall(x, y).is_some() {
+                            walls += 1;
+                            assert!(t.cliffs().iter().any(|c| (x - c.x).abs() < CLIFF_CLEAR), "{name} s{seed}: a wall at {x},{y} far from every cliff");
+                        }
+                        y += 6.0;
+                    }
+                    x += 2.0;
+                }
+            }
+        }
+        assert!(walls > 1000, "{walls}");
+    }
+
+    fn trench_world() -> World {
+        // Two externals side by side and a third one below the left: a 597 mm wide deep zone.
+        let ms = vec![
+            crate::monitors::MonitorInfo { x: 0, y: 0, w_px: 2560, h_px: 1440, w_mm: 597.0, h_mm: 336.0, edid: Some("E".into()) },
+            crate::monitors::MonitorInfo { x: 0, y: 1440, w_px: 2560, h_px: 1440, w_mm: 597.0, h_mm: 336.0, edid: Some("E".into()) },
+            crate::monitors::MonitorInfo { x: 2560, y: 0, w_px: 2560, h_px: 1440, w_mm: 597.0, h_mm: 336.0, edid: Some("E".into()) },
+        ];
+        World::build(&ms, &crate::config::Config::default())
+    }
+
+    #[test]
+    fn wrecks_and_temples_are_refused_in_a_deep_zone_but_arches_and_chests_are_not() {
+        let w = trench_world();
+        let t = Terrain::new(&w, 2);
+        let deep = t.zones().iter().find(|z| z.deep).expect("a deep zone");
+        let mid = (deep.x0 + deep.x1) / 2.0;
+        for (kind, ok) in [(PieceKind::Wreck, false), (PieceKind::Temple, false), (PieceKind::Arch, true), (PieceKind::Chest, true)] {
+            let half = kind.footprint().0 / 2.0;
+            assert_eq!(fits_alone(&w, &t, kind, mid - half, mid + half), ok, "{kind:?} in the middle of the deep zone {deep:?}");
+        }
+        // And the first choice the chest has: `deep_only` refuses a footprint outside a deep zone.
+        let shallow = t.zones().iter().find(|z| !z.deep && z.x1 - z.x0 > 200.0).unwrap();
+        let sm = (shallow.x0 + shallow.x1) / 2.0;
+        let screens: Vec<usize> = (0..w.screens.len()).filter(|&s| !w.screens[s].mirror).collect();
+        let any = |deep_only: bool, c: f64| screens.iter().any(|&s| fit(&w, &t, &[], PieceKind::Chest, s, deep_only, c - 25.0, c + 25.0).is_some());
+        assert!(any(false, sm) && !any(true, sm));
+        assert!(any(true, mid));
+    }
+
+    #[test]
+    fn a_neighbour_at_another_level_is_refused_unless_there_is_room_to_ease() {
+        let w = world_of("docked");
+        let t = Terrain::new(&w, 3);
+        // A spot on the first external where two 150 mm arches fit side by side.
+        let v = w.screens[0].visible;
+        let mut x = v.x + 60.0;
+        let (mut a0, mut found) = (0.0, false);
+        while x < v.right() - 400.0 && !found {
+            let b = x + 150.0 + 5.0;
+            if fit(&w, &t, &[], PieceKind::Arch, 0, false, x, x + 150.0).is_some() && fit(&w, &t, &[], PieceKind::Arch, 0, false, b, b + 150.0).is_some() {
+                (a0, found) = (x, true);
+            }
+            x += 7.0;
+        }
+        assert!(found, "no spot for two arches");
+        let (b0, b1) = (a0 + 155.0, a0 + 305.0);
+        let (lo, hi) = t.ground_range(b0, b1).unwrap();
+        let near = |level: f64| [Flat { x0: a0, x1: a0 + 150.0, level }];
+        // Same height as the ground there: shares it. Far above or below: a step with no room to ease.
+        assert!(fit(&w, &t, &near((lo + hi) / 2.0), PieceKind::Arch, 0, false, b0, b1).is_some());
+        assert!(fit(&w, &t, &near(hi + 40.0), PieceKind::Arch, 0, false, b0, b1).is_none());
+        assert!(fit(&w, &t, &near(lo - 40.0), PieceKind::Arch, 0, false, b0, b1).is_none());
+        // Far enough away (beyond two shoulders) nothing is checked.
+        assert!(fit(&w, &t, &[Flat { x0: a0 - 400.0, x1: a0 - 250.0, level: hi + 40.0 }], PieceKind::Arch, 0, false, b0, b1).is_some());
+    }
+
     const BIG: [&str; 3] = ["docked", "wide-right", "row3"];
 
     fn overlaps(a: (f64, f64), b: (f64, f64)) -> bool {
@@ -730,7 +895,7 @@ mod tests {
 
     #[test]
     fn eels_and_crab_stand_before_a_big_piece_when_there_is_one() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             let (mut eels, mut crabs, mut bows, mut wrecks) = (0, 0, 0, 0);
             let mut with_big = 0;
@@ -837,7 +1002,7 @@ mod tests {
 
     #[test]
     fn nothing_overlaps_what_it_may_not() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             for seed in 0..50u64 {
                 let sc = scene_of(&w, seed).0;
@@ -872,7 +1037,7 @@ mod tests {
 
     #[test]
     fn animals_and_anemones_stand_on_open_level_floor() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             for seed in 0..50u64 {
                 let (sc, t) = scene_of(&w, seed);
@@ -900,7 +1065,7 @@ mod tests {
 
     #[test]
     fn everything_stands_on_shown_floor_inside_the_world() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             for seed in 0..50u64 {
                 let (sc, t) = scene_of(&w, seed);
@@ -924,7 +1089,7 @@ mod tests {
 
     #[test]
     fn reef_takes_at_most_60_percent_and_on_big_layouts_at_least_40_on_average() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             let mut sum = 0.0;
             for seed in 0..50u64 {
@@ -942,7 +1107,7 @@ mod tests {
 
     #[test]
     fn a_chest_has_a_vent_and_the_other_vents_stand_on_free_floor() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             for seed in 0..50u64 {
                 let sc = scene_of(&w, seed).0;
@@ -960,7 +1125,7 @@ mod tests {
 
     #[test]
     fn same_inputs_same_scene_everywhere_and_the_hash_covers_the_new_lists() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             for seed in [1u64, 2, 3] {
                 assert_eq!(new_scene(&w, seed, 0).scene, new_scene(&w, seed, 0).scene, "{name} s{seed}");
@@ -969,7 +1134,10 @@ mod tests {
         let w = world_of("row3");
         let base = new_scene(&w, 5, 0);
         assert!(!base.scene.corals.is_empty() && !base.scene.boulders.is_empty() && !base.scene.anemones.is_empty() && !base.scene.eels.is_empty() && base.scene.crab.is_some());
-        let edits: [(&str, fn(&mut Scene)); 8] = [
+        let edits: [(&str, fn(&mut Scene)); 11] = [
+            ("piece seed", |s| s.pieces[0].seed ^= 1),
+            ("piece flip", |s| s.pieces[0].flip = !s.pieces[0].flip),
+            ("piece kind", |s| s.pieces[0].kind = if s.pieces[0].kind == PieceKind::Chest { PieceKind::Arch } else { PieceKind::Chest }),
             ("coral", |s| s.corals[0].x += 1.0),
             ("glow", |s| s.corals[0].glows = !s.corals[0].glows),
             ("boulder", |s| s.boulders[0].rx += 1.0),

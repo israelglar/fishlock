@@ -544,7 +544,7 @@ mod tests {
 
     #[test]
     fn clusters_have_the_spec_shape() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = testkit::world_of(name);
             for seed in 0..50u64 {
                 let s = new_scene(&w, seed, 0);
@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn bounds_stay_inside_the_cluster_and_under_the_screen_top() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = testkit::world_of(name);
             for seed in 0..50u64 {
                 let sc = new_scene(&w, seed, 0).scene;
@@ -614,7 +614,7 @@ mod tests {
     #[test]
     fn corals_are_rooted_on_sand_or_inside_their_boulder() {
         let (mut sand, mut rock) = (0, 0);
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = testkit::world_of(name);
             for seed in 0..50u64 {
                 let s = new_scene(&w, seed, 0);
@@ -672,7 +672,7 @@ mod tests {
     fn glows_are_few_and_only_on_tubes_and_fans() {
         let w = testkit::world_of("row3");
         let mut seen = 0;
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = testkit::world_of(name);
             for seed in 0..50u64 {
                 let sc = new_scene(&w, seed, 0).scene;
@@ -704,7 +704,7 @@ mod tests {
 
     #[test]
     fn the_big_layouts_get_a_dense_reef() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let (clusters, boulders, corals, share) = averages(name);
             println!("{name}: {clusters:.1} clusters, {boulders:.1} boulders, {corals:.1} corals, {:.0}% of the free floor", 100.0 * share);
         }

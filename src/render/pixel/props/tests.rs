@@ -475,7 +475,7 @@ fn starfish_lie_on_shown_sand_inside_one_screen() {
 #[test]
 fn starfish_are_few_apart_and_at_different_depths() {
     let mut depths = std::collections::BTreeSet::new();
-    for name in fixtures::ALL {
+    for name in fixtures::scene_worlds() {
         for seed in 1..=30u64 {
             let (_, _, stars) = all_stars(name, seed);
             for (i, a) in stars.iter().enumerate() {
@@ -492,7 +492,7 @@ fn starfish_are_few_apart_and_at_different_depths() {
 
 #[test]
 fn whole_scenes_draw_without_panic_and_leave_the_rest_alone() {
-    for name in fixtures::ALL {
+    for name in fixtures::scene_worlds() {
         let (m, c) = fixtures::by_name(name).unwrap();
         let world = World::build(&m, &c);
         for seed in 1..=3u64 {

@@ -8,6 +8,15 @@ pub const WIDE: &str = "WID-3400-00000001";
 
 pub const ALL: [&str; 7] = ["docked", "mobile", "tiny", "wide-right", "wide-left", "row3", "wide-only"];
 
+/// Odd desks the scene tests also run on. Kept apart from `ALL`, which the render fixtures and the
+/// snapshots iterate.
+pub const EXTRA: [&str; 5] = ["under-seam", "below-one", "stacked", "mirrored", "small"];
+
+/// Every world the placement tests run over: `ALL` then `EXTRA`.
+pub fn scene_worlds() -> impl Iterator<Item = &'static str> {
+    ALL.into_iter().chain(EXTRA)
+}
+
 fn mon(x: i32, y: i32, w_px: i32, h_px: i32, w_mm: f64, h_mm: f64, edid: &str) -> MonitorInfo {
     MonitorInfo { x, y, w_px, h_px, w_mm, h_mm, edid: Some(edid.to_string()) }
 }
@@ -85,6 +94,35 @@ pub fn wide_only() -> Vec<MonitorInfo> {
     vec![mon(0, 0, 3440, 1440, 797.0, 333.0, WIDE)]
 }
 
+/// Israel's real desk: two externals side by side, the laptop centred under their seam.
+pub fn under_seam() -> Vec<MonitorInfo> {
+    vec![
+        mon(0, 0, 2560, 1440, 597.0, 336.0, EXT),
+        mon(2560, 0, 2560, 1440, 597.0, 336.0, EXT),
+        mon(1280, 1440, 2560, 1600, 344.0, 215.0, LAP),
+    ]
+}
+
+/// One external with the laptop centred under it.
+pub fn below_one() -> Vec<MonitorInfo> {
+    vec![mon(0, 0, 2560, 1440, 597.0, 336.0, EXT), mon(0, 1440, 2560, 1600, 344.0, 215.0, LAP)]
+}
+
+/// Two externals one above the other: only the lower one has floor.
+pub fn stacked() -> Vec<MonitorInfo> {
+    vec![mon(0, 0, 2560, 1440, 597.0, 336.0, EXT), mon(0, 1440, 2560, 1440, 597.0, 336.0, EXT)]
+}
+
+/// Two monitors showing the same X rect (mirrored): one tank, the larger screen.
+pub fn mirrored() -> Vec<MonitorInfo> {
+    vec![mon(0, 0, 1920, 1080, 597.0, 336.0, EXT), mon(0, 0, 1920, 1080, 344.0, 215.0, LAP)]
+}
+
+/// A 120 x 90 mm screen: the smallest tank anyone plausibly has.
+pub fn small() -> Vec<MonitorInfo> {
+    vec![mon(0, 0, 800, 600, 120.0, 90.0, "SML-0001-00000000")]
+}
+
 pub fn by_name(name: &str) -> Option<(Vec<MonitorInfo>, Config)> {
     match name {
         "docked" => Some((docked(), docked_config())),
@@ -94,6 +132,11 @@ pub fn by_name(name: &str) -> Option<(Vec<MonitorInfo>, Config)> {
         "wide-left" => Some((wide_left(), Config::default())),
         "row3" => Some((row3(), Config::default())),
         "wide-only" => Some((wide_only(), Config::default())),
+        "under-seam" => Some((under_seam(), Config::default())),
+        "below-one" => Some((below_one(), Config::default())),
+        "stacked" => Some((stacked(), Config::default())),
+        "mirrored" => Some((mirrored(), Config::default())),
+        "small" => Some((small(), Config::default())),
         _ => None,
     }
 }
@@ -119,6 +162,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn extra_fixtures_resolve_and_build_the_shapes_they_name() {
+        for name in EXTRA {
+            let (ms, cfg) = by_name(name).unwrap_or_else(|| panic!("{name} missing"));
+            assert!(!ms.is_empty(), "{name}");
+            let w = World::build(&ms, &cfg);
+            assert_eq!(w.screens.len(), ms.len(), "{name}");
+        }
+        let owned = |n: &str| {
+            let (ms, c) = by_name(n).unwrap();
+            let w = World::build(&ms, &c);
+            w.screens.iter().filter(|s| !s.mirror).map(|s| s.visible).collect::<Vec<_>>()
+        };
+        // Stacked: the same x, the lower one lower. Mirrored: only one screen counts.
+        let st = owned("stacked");
+        assert!((st[0].x - st[1].x).abs() < 1e-6 && st[1].y > st[0].bottom() - 1e-6, "{st:?}");
+        assert_eq!(owned("mirrored").len(), 1);
+        // Under the seam: the laptop's centre is within a few mm of the externals' shared edge.
+        let us = owned("under-seam");
+        assert_eq!(us.len(), 3);
+        let (lap, ext): (Vec<crate::geom::RectMm>, Vec<crate::geom::RectMm>) = us.iter().partition(|r| r.w < 400.0);
+        let seam = (ext[0].right() + ext[1].x) / 2.0;
+        assert!((lap[0].x + lap[0].w / 2.0 - seam).abs() < 10.0, "{us:?}");
+        assert!(lap[0].y > ext[0].bottom());
+        // Below one: under the first external only.
+        let bo = owned("below-one");
+        assert!((bo[1].x + bo[1].w / 2.0 - (bo[0].x + bo[0].w / 2.0)).abs() < 10.0, "{bo:?}");
+        assert!(bo[1].y > bo[0].bottom());
+        assert_eq!(owned("small")[0].w, 120.0);
     }
 
     #[test]
