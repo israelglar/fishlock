@@ -1,5 +1,4 @@
 pub mod calibrate;
-pub mod damage;
 pub mod framebuffer;
 pub mod pixel;
 pub mod viewport;

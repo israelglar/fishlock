@@ -32,7 +32,6 @@ fn pixel_snapshots() {
     if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(&path, &got).unwrap();
-        let _ = std::fs::remove_file(format!("{dir}/pixel_docked.txt"));
         return;
     }
     let want = std::fs::read_to_string(&path).expect(

@@ -1,7 +1,7 @@
 //! The scene's props drawn onto the static backdrop: set pieces (wreck, temple, arch, chest),
 //! reef boulders, corals and starfish. Ports the mockup's one-line drawing functions in art
 //! pixels around an anchor cell computed from the item's mm position; one mockup pixel is one
-//! canvas cell. Every prop is `put_near`, so fish and bubbles pass behind it.
+//! canvas cell. Every prop is `put_near`, so the whale and far fish pass behind it.
 //!
 //! Mockup randomness (`R()` / `rr()`) becomes `Rng::new(item.seed)`: an item looks the same on
 //! every screen and every rebuild.

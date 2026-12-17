@@ -169,12 +169,7 @@ impl FloorPlan {
         if good.is_empty() { slots } else { good }
     }
 
-    /// Picks one slot by seed and reserves it. Returns the footprint centre.
-    pub fn take(&mut self, width: f64, gap: f64, screen: Option<usize>, rng: &mut Rng, ok: &dyn Fn(f64, f64) -> bool) -> Option<f64> {
-        let slots = self.slots(width, gap, screen, ok);
-        self.take_from(&slots, width, rng)
-    }
-
+    /// Picks one of `slots` by seed and reserves it. Returns the footprint centre.
     pub(super) fn take_from(&mut self, slots: &[f64], width: f64, rng: &mut Rng) -> Option<f64> {
         if slots.is_empty() {
             return None;
@@ -184,7 +179,7 @@ impl FloorPlan {
         Some(x0 + width / 2.0)
     }
 
-    /// Like `take`, but only among the slots flush against a stretch end or a reserved span (the
+    /// Like `take_from` over every slot, but only among the slots flush against a stretch end or a reserved span (the
     /// seed still picks which), so small things never split the floor the reef needs.
     pub fn take_packed(&mut self, width: f64, gap: f64, screen: Option<usize>, rng: &mut Rng, ok: &dyn Fn(f64, f64) -> bool) -> Option<f64> {
         let slots = self.slots(width, gap, screen, ok);
@@ -220,13 +215,15 @@ mod tests {
         let before = plan.free_width();
         assert!(before > 1000.0);
         let mut rng = Rng::new(3);
-        let c = plan.take(100.0, 0.0, Some(0), &mut rng, &|_, _| true).unwrap();
+        let slots = plan.slots(100.0, 0.0, Some(0), &|_, _| true);
+        let c = plan.take_from(&slots, 100.0, &mut rng).unwrap();
         assert!((plan.free_width() - (before - 100.0)).abs() < 1e-6);
         // The reserved span is never offered again, and a gap keeps clear of it.
         for x in plan.slots(50.0, 10.0, Some(0), &|_, _| true) {
             assert!(x + 50.0 + 10.0 <= c - 50.0 || x - 10.0 >= c + 50.0, "{x} vs {c}");
         }
-        assert!(plan.take(100.0, 0.0, Some(0), &mut rng, &|_, _| false).is_none());
+        let none = plan.slots(100.0, 0.0, Some(0), &|_, _| false);
+        assert!(plan.take_from(&none, 100.0, &mut rng).is_none());
         plan.reserve(f64::NAN, 5.0);
         assert!((plan.free_width() - (before - 100.0)).abs() < 1e-6);
     }

@@ -29,6 +29,7 @@ const MAX_STRANDS: usize = 4000;
 
 /// First canvas row of the solid ground in column `cx`: the row every highlight line and every
 /// plant root is counted from. May be off canvas.
+#[cfg(test)]
 pub fn first_solid_row(terrain: &Terrain, vp: &Viewport, art: i32, cx: i32) -> i32 {
     match Frame::new(terrain, 0, vp, art) {
         Some(f) => f.first_row(terrain.ground(f.col_x(cx))),
@@ -37,6 +38,7 @@ pub fn first_solid_row(terrain: &Terrain, vp: &Viewport, art: i32, cx: i32) -> i
 }
 
 /// Undithered depth of mm `y`: the same on every screen showing that mm.
+#[cfg(test)]
 pub fn depth_t(terrain: &Terrain, y_mm: f64) -> f64 {
     (y_mm - terrain.surface) / terrain.depth_span.max(1.0)
 }
@@ -116,7 +118,7 @@ fn shafts(terrain_w: f64, scene_seed: u64) -> Vec<Shaft> {
 fn water(canvas: &mut Canvas, f: &Frame, light: &Light, scene_seed: u64, paint: Paint) {
     let bay = |x: i32, y: i32| if paint.dither { bayer(x, y) } else { 0.5 };
     let levels: Vec<Rgb> = (0..=LEVELS).map(|k| light.water(k as f64 / LEVELS as f64)).collect();
-    let tank_w = (f.x_max_mm() - f.x_min).max(0.0);
+    let tank_w = (f.x_max - f.x_min).max(0.0);
     let rays = if paint.shafts { shafts(tank_w, scene_seed) } else { Vec::new() };
     let shaft_col = [255.0, 250.0, 225.0].iter().enumerate().map(|(i, v)| v * (1.0 + (f64::from(light.tint[i]) - 1.0) * 0.7) as f32).collect::<Vec<f32>>();
     let shaft_col: Rgb = [shaft_col[0], shaft_col[1], shaft_col[2]];
@@ -176,7 +178,7 @@ fn water(canvas: &mut Canvas, f: &Frame, light: &Light, scene_seed: u64, paint: 
 
 /// Dark strands standing on the ground, in front of the ridges and behind the terrain.
 fn kelp(canvas: &mut Canvas, f: &Frame, terrain: &Terrain, scene_seed: u64, row_water: &[Rgb]) {
-    let tank_w = f.x_max_mm() - f.x_min;
+    let tank_w = f.x_max - f.x_min;
     if !(tank_w > 0.0) {
         return;
     }

@@ -58,10 +58,6 @@ impl Frame {
         })
     }
 
-    pub fn x_max_mm(&self) -> f64 {
-        self.x_max
-    }
-
     /// mm x of the centre of canvas column `cx`.
     pub fn col_x(&self, cx: i32) -> f64 {
         self.ox + (f64::from(cx) + 0.5) * self.kx

@@ -15,14 +15,14 @@ mod visitors;
 mod water;
 
 pub use bottom::{Crab, Eel};
-pub use floor_plan::FloorPlan;
 pub use jelly::Jelly;
 pub use place::{Piece, PieceKind, Scene};
 pub use plants::{Plant, PlantKind, SWAY};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
-pub use scene::{new_scene, new_scene_with};
-pub use species::{Species, SpeciesSpec};
-pub use visitors::{crossing_steps, forced as forced_visit, visitor_at, Extent, Visit, VisitorKind};
+pub use scene::new_scene;
+use scene::new_scene_with;
+pub use species::Species;
+pub use visitors::{forced as forced_visit, visitor_at, VisitorKind};
 
 use crate::geom::{RectMm, V2};
 use crate::rng::Rng;

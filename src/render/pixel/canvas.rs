@@ -1,7 +1,7 @@
 //! Art-resolution canvas. The pixel renderer composes each frame here, one cell per art pixel
 //! (6 device px on external screens, 11 on the laptop), compares it with the previous frame in
 //! 4x4 tiles and scales up only the tiles that changed. Damage is therefore exact instead of
-//! guessed from bounding boxes. Ports the mockup's `put`, `blend`, `glow`, `poly` and `line`;
+//! guessed from bounding boxes. Ports the mockup's `put`, `blend`, `glow` and `line`;
 //! the mockup's `onlyFar`/`marking` globals become the separate `_far` / `_near` methods.
 
 use crate::geom::RectPx;
@@ -12,9 +12,6 @@ use crate::render::Framebuffer;
 /// Edge of a diff tile, art px.
 pub const TILE: i32 = 4;
 
-/// `poly` ignores anything beyond this many art px from the origin: no canvas is that big, and
-/// it keeps a corrupt polygon from running millions of callbacks.
-const POLY_LIMIT: f64 = 4096.0;
 /// Most steps and widest stroke a single `line` will take.
 const LINE_MAX_STEPS: f64 = 20_000.0;
 const LINE_MAX_WIDTH: i32 = 512;
@@ -27,7 +24,7 @@ pub struct Canvas {
     pub h: i32,
     /// `0x00RRGGBB`, row-major.
     px: Vec<u32>,
-    /// Static scenery that far things (fish, bubbles) pass behind.
+    /// Static scenery that the whale and far fish pass behind.
     near: Vec<bool>,
 }
 
@@ -47,10 +44,12 @@ impl Canvas {
         }
     }
 
+    #[cfg(test)]
     pub fn get(&self, x: i32, y: i32) -> u32 {
         self.idx(x, y).map_or(0, |i| self.px[i])
     }
 
+    #[cfg(test)]
     pub fn is_near(&self, x: i32, y: i32) -> bool {
         self.idx(x, y).is_some_and(|i| self.near[i])
     }
@@ -83,15 +82,6 @@ impl Canvas {
     pub fn blend(&mut self, x: i32, y: i32, c: Rgb, a: f32) {
         if let Some(i) = self.idx(x, y) {
             self.blend_at(i, c, a);
-        }
-    }
-
-    /// `blend` only where the near mask is clear.
-    pub fn blend_far(&mut self, x: i32, y: i32, c: Rgb, a: f32) {
-        if let Some(i) = self.idx(x, y) {
-            if !self.near[i] {
-                self.blend_at(i, c, a);
-            }
         }
     }
 
@@ -237,40 +227,6 @@ impl Canvas {
 /// JS `Math.round`: halves go up.
 pub(crate) fn round_half_up(v: f64) -> f64 {
     (v + 0.5).floor()
-}
-
-/// Scanline polygon fill, the mockup's `poly`: even-odd rule sampled at pixel centres, calling
-/// `f(x, y)` for every covered cell. Non-finite points draw nothing; coordinates are clamped to
-/// +-4096 so the work is bounded.
-pub fn poly(pts: &[(f64, f64)], mut f: impl FnMut(i32, i32)) {
-    if pts.len() < 3 || pts.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
-        return;
-    }
-    let y0 = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min).floor().max(-POLY_LIMIT);
-    let y1 = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max).min(POLY_LIMIT);
-    let mut xs: Vec<f64> = Vec::with_capacity(pts.len());
-    let mut y = y0 as i32;
-    while f64::from(y) <= y1 {
-        let yc = f64::from(y) + 0.5;
-        xs.clear();
-        for i in 0..pts.len() {
-            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-            if (a.1 <= yc) != (b.1 <= yc) {
-                xs.push(a.0 + (yc - a.1) / (b.1 - a.1) * (b.0 - a.0));
-            }
-        }
-        xs.sort_by(f64::total_cmp);
-        for pair in xs.chunks_exact(2) {
-            let from = round_half_up(pair[0]).max(-POLY_LIMIT);
-            let to = pair[1].min(POLY_LIMIT);
-            let mut x = from as i32;
-            while f64::from(x) < to {
-                f(x, y);
-                x += 1;
-            }
-        }
-        y += 1;
-    }
 }
 
 /// Thick line, the mockup's `line`: a horizontal stroke `w` cells wide stamped along the path.
@@ -490,8 +446,6 @@ mod tests {
         assert!(c.is_near(1, 1));
         c.put_far(1, 1, GREEN);
         assert_eq!(c.get(1, 1), 0xff0000);
-        c.blend_far(1, 1, GREEN, 1.0);
-        assert_eq!(c.get(1, 1), 0xff0000);
         c.blend(1, 1, GREEN, 1.0);
         assert_eq!(c.get(1, 1), 0x00ff00);
         assert!(c.is_near(1, 1));
@@ -500,7 +454,7 @@ mod tests {
         c.put_far(2, 2, GREEN);
         assert_eq!(c.get(2, 2), 0x00ff00);
         assert!(!c.is_near(2, 2));
-        c.blend_far(2, 2, RED, 0.5);
+        c.blend(2, 2, RED, 0.5);
         assert_eq!(c.get(2, 2), 0x808000);
     }
 
@@ -553,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn hostile_line_and_poly_inputs_return_quickly() {
+    fn hostile_line_inputs_return_quickly() {
         let t = Instant::now();
         let mut n = 0u64;
         let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300, 1e18];
@@ -561,12 +515,7 @@ mod tests {
             line(0.0, 0.0, v, v, 3, |_, _, _| n += 1);
             line(v, 0.0, 5.0, 5.0, 1_000_000, |_, _, _| n += 1);
             line(0.0, 0.0, 5.0, 5.0, i32::MAX, |_, _, _| n += 1);
-            poly(&[(0.0, 0.0), (v, 0.0), (0.0, 5.0)], |_, _| n += 1);
-            poly(&[(0.0, 0.0), (v, v), (v, -v), (0.0, 5.0)], |_, _| n += 1);
         }
-        poly(&[(-1e9, -1e9), (1e9, -1e9), (1e9, 1e9), (-1e9, 1e9)], |_, _| n += 1);
-        poly(&[], |_, _| n += 1);
-        poly(&[(1.0, 1.0)], |_, _| n += 1);
         assert!(n < 200_000_000, "{n}");
         assert!(t.elapsed().as_secs_f64() < 10.0, "took {:?}", t.elapsed());
     }
@@ -586,17 +535,6 @@ mod tests {
     }
 
     #[test]
-    fn poly_fills_a_rectangle_with_the_mockup_rule() {
-        let mut got = std::collections::BTreeSet::new();
-        poly(&[(2.0, 2.0), (6.0, 2.0), (6.0, 5.0), (2.0, 5.0)], |x, y| {
-            assert!(got.insert((x, y)), "twice {x},{y}");
-        });
-        let want: std::collections::BTreeSet<(i32, i32)> =
-            (2..5).flat_map(|y| (2..6).map(move |x| (x, y))).collect();
-        assert_eq!(got, want);
-    }
-
-    #[test]
     fn empty_canvas_is_a_no_op() {
         for (w, h) in [(0, 5), (5, 0), (-3, 4), (4, -1)] {
             let mut c = Canvas::new(w, h);
@@ -605,7 +543,6 @@ mod tests {
             c.put_near(0, 0, RED);
             c.put_far(0, 0, RED);
             c.blend(0, 0, RED, 1.0);
-            c.blend_far(0, 0, RED, 1.0);
             c.glow(0, 0, 3, RED, 1.0);
             assert_eq!(c.get(0, 0), 0);
             assert!(!c.is_near(0, 0));

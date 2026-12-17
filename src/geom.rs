@@ -122,17 +122,6 @@ impl RectPx {
         let b = self.bottom().min(o.bottom());
         if r > x && b > y { Some(RectPx::new(x, y, r - x, b - y)) } else { None }
     }
-    pub fn union(&self, o: &RectPx) -> RectPx {
-        let x = self.x.min(o.x);
-        let y = self.y.min(o.y);
-        let r = self.right().max(o.right());
-        let b = self.bottom().max(o.bottom());
-        RectPx::new(x, y, r - x, b - y)
-    }
-    /// Overlapping or sharing an edge.
-    pub fn touches(&self, o: &RectPx) -> bool {
-        self.x <= o.right() && o.x <= self.right() && self.y <= o.bottom() && o.y <= self.bottom()
-    }
 }
 
 #[cfg(test)]
@@ -140,14 +129,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rect_px_intersect_and_union() {
+    fn rect_px_intersect() {
         let a = RectPx::new(0, 0, 10, 10);
         let b = RectPx::new(5, 5, 10, 10);
         assert_eq!(a.intersect(&b), Some(RectPx::new(5, 5, 5, 5)));
-        assert_eq!(a.union(&b), RectPx::new(0, 0, 15, 15));
         assert_eq!(a.intersect(&RectPx::new(10, 0, 5, 5)), None);
-        assert!(a.touches(&RectPx::new(10, 0, 5, 5)));
-        assert!(!a.touches(&RectPx::new(11, 0, 5, 5)));
     }
 
     #[test]

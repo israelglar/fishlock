@@ -72,12 +72,6 @@ impl SpeciesSpec {
     pub fn len(&self) -> f64 {
         (self.body + self.tail) * ART_MM
     }
-    pub fn min_speed(&self) -> f64 {
-        self.speed * MIN_SPEED
-    }
-    pub fn max_speed(&self) -> f64 {
-        self.speed * MAX_SPEED
-    }
 }
 
 #[cfg(test)]
@@ -99,6 +93,6 @@ mod tests {
         assert_eq!(Species::Tetra.spec().speed, 34.5);
         assert_eq!(Species::Angler.spec().speed, 9.0);
         let t = Species::Clown.spec();
-        assert!((t.min_speed() - 0.65 * 13.5).abs() < 1e-9 && (t.max_speed() - 1.35 * 13.5).abs() < 1e-9);
+        assert!((t.speed * MIN_SPEED - 0.65 * 13.5).abs() < 1e-9 && (t.speed * MAX_SPEED - 1.35 * 13.5).abs() < 1e-9);
     }
 }

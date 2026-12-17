@@ -20,10 +20,12 @@ use self::backdrop::{art_px, build};
 use self::canvas::Canvas;
 use self::light::Light;
 use crate::geom::RectPx;
-use crate::render::damage::FULL_FRAME_RATIO;
 use crate::render::{Framebuffer, Renderer, Viewport};
 use crate::sim::{visitor_at, State, VisitorKind, DT};
 use crate::world::World;
+
+/// Above this share of the screen, push the whole frame instead of rects.
+const FULL_FRAME_RATIO: f64 = 0.4;
 
 #[derive(Default)]
 pub struct PixelRenderer {

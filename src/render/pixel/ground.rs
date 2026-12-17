@@ -1,6 +1,6 @@
 //! Near terrain: banded rippled sand with a bright top edge, cobbled blue-violet rock around
 //! cliffs, and trench walls with moss on their top faces. Everything here is `put_near`, so
-//! fish and bubbles pass behind it. Rows below the ground line are counted in ART ROWS from
+//! the whale and far fish pass behind it. Rows below the ground line are counted in ART ROWS from
 //! the column's first solid row (also when that row is off canvas), so the highlight lines
 //! have an even thickness on every screen.
 
