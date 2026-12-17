@@ -21,3 +21,8 @@
   source, not tested on a rotated screen; `layout::sane_size` handles both cases.
 - xsecurelock can be running while a phase works (Israel's screen was locked overnight). `smoke` and `install.sh` are fine then.
 - `pgrep -f fishlock` also matches xss-lock, the locker wrapper and the orchestrator itself: never `pkill` by that name.
+- Mockup lengths quoted in the spec can be art pixels labelled as mm (far ridges were). When a spec size looks far from the
+  mockup, check whether × 1.5 explains it, and follow the mockup.
+- `render-png --fixture F --seed N --hour H --out DIR` writes `overview.png` plus `screenN.png`. The overview is downscaled: thin
+  stems can look cut off in it, so zoom into `screenN.png` before calling something a bug.
+- The monitor set changes while phases run (the wide screen was unplugged mid-phase on 2026-12-17), so `smoke` may report one saver or two.
