@@ -14,7 +14,14 @@ fn check_world(name: &str) {
         for f in &sim.state.fish {
             assert!(f.pos.x > world.x_min && f.pos.x < world.x_max, "{name} step {step}: x out {f:?}");
             assert!(f.pos.y > world.surface, "{name} step {step}: above surface {f:?}");
-            assert!(f.pos.y < world.floor(f.pos.x), "{name} step {step}: in ground {f:?}");
+            assert!(f.pos.x.is_finite() && f.pos.y.is_finite(), "{name} step {step}: NaN {f:?}");
+            assert!(!sim.state.terrain.solid(f.pos.x, f.pos.y), "{name} step {step}: in solid {f:?}");
+        }
+        if step % 300 == 0 {
+            for p in &sim.state.plants {
+                assert_eq!(p.base_y, sim.state.terrain.ground(p.x), "{name} step {step}: plant not rooted {p:?}");
+                assert!(!sim.state.terrain.solid(p.x, p.base_y - 1.0), "{name} step {step}: plant in wall {p:?}");
+            }
         }
         if step % 300 == 0 {
             let school: Vec<_> = sim.state.fish.iter().filter(|f| f.school == 0).collect();
@@ -34,6 +41,11 @@ fn check_world(name: &str) {
 #[test]
 fn docked_fish_stay_in_water_and_school() {
     check_world("docked");
+}
+
+#[test]
+fn wide_right_fish_stay_in_water_and_school() {
+    check_world("wide-right");
 }
 
 #[test]

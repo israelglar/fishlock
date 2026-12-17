@@ -1,6 +1,7 @@
 use super::sprites::ART_MM;
 use crate::geom::RectPx;
 use crate::render::{Framebuffer, Viewport};
+use crate::terrain::Terrain;
 use crate::world::World;
 
 pub const WATER: [u32; 8] = [0x2b8cae, 0x2581a3, 0x1f7697, 0x1a6a8a, 0x155e7c, 0x11526d, 0x0d465e, 0x0a3a4f];
@@ -31,8 +32,9 @@ fn ground_color(depth_mm: f64, gx: i32, gy: i32) -> u32 {
     }
 }
 
-/// Static per-screen background: banded water gradient + ground below floor(x).
-pub fn backdrop(world: &World, vp: &Viewport, art: i32) -> Framebuffer {
+/// Static per-screen background: banded water gradient + every solid pixel of the terrain
+/// (ground below `ground(x)`, rock for cliff walls).
+pub fn backdrop(world: &World, terrain: &Terrain, vp: &Viewport, art: i32) -> Framebuffer {
     let mut fb = Framebuffer::new(vp.w, vp.h);
     let deepest = world.screens.iter().map(|s| s.visible.bottom()).fold(world.surface, f64::max);
     let half = art as f64 / 2.0;
@@ -41,9 +43,10 @@ pub fn backdrop(world: &World, vp: &Viewport, art: i32) -> Framebuffer {
         let mut bx = 0;
         while bx < vp.w {
             let c = vp.to_mm(bx as f64 + half, by as f64 + half);
-            let fl = world.floor(c.x);
-            let color = if c.y >= fl {
-                ground_color(c.y - fl, bx / art, by / art)
+            let color = if terrain.wall(c.x, c.y).is_some() {
+                ROCK
+            } else if terrain.solid(c.x, c.y) {
+                ground_color(c.y - terrain.ground(c.x), bx / art, by / art)
             } else {
                 let t = ((c.y - world.surface) / (deepest - world.surface)).clamp(0.0, 0.999);
                 WATER[(t * WATER.len() as f64) as usize]

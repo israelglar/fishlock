@@ -6,7 +6,9 @@ pub use scene::{new_scene, Species, SPECIES};
 
 use crate::geom::V2;
 use crate::rng::Rng;
+use crate::terrain::Terrain;
 use crate::world::World;
+use std::sync::Arc;
 
 pub const STEP_HZ: u64 = 30;
 pub const DT: f64 = 1.0 / STEP_HZ as f64;
@@ -47,6 +49,10 @@ pub struct State {
     pub bubbles: Vec<Bubble>,
     pub plants: Vec<Plant>,
     pub vents: Vec<f64>,
+    /// Solid boundary of this scene. Built once in `new_scene`, never rebuilt while stepping.
+    pub terrain: Arc<Terrain>,
+    /// Seed the terrain was built from: `mix(seed, segment)`.
+    pub scene_seed: u64,
     rng: Rng,
 }
 
@@ -72,6 +78,7 @@ impl State {
     pub fn hash(&self) -> u64 {
         let mut h = 0xcbf2_9ce4_8422_2325;
         fnv(&mut h, self.segment);
+        fnv(&mut h, self.scene_seed);
         fnv(&mut h, self.local_step);
         for f in &self.fish {
             for v in [f.pos.x, f.pos.y, f.vel.x, f.vel.y] {
@@ -125,7 +132,7 @@ impl Sim {
             reset = true;
         }
         while self.state.local_step < local {
-            step::step(&self.world, &mut self.state);
+            step::step(&mut self.state);
         }
         reset
     }

@@ -28,13 +28,15 @@ fn snap(v: f64, art: i32) -> i32 {
 
 #[derive(Default)]
 pub struct PixelRenderer {
+    world: Option<World>,
     vp: Option<Viewport>,
     art: i32,
     backdrop: Option<Framebuffer>,
     prev_dynamic: Vec<RectPx>,
     prev_plants: Vec<RectPx>,
     last_plant_tick: Option<u64>,
-    last_segment: Option<u64>,
+    /// (segment, scene_seed) the backdrop was built for.
+    last_scene: Option<(u64, u64)>,
     full: bool,
 }
 
@@ -45,7 +47,9 @@ impl PixelRenderer {
         let n = ((p.height * vp.ppm_y) / art as f64).round().max(1.0) as i32;
         let sway = state.plant_sway(p);
         let (bx, by) = vp.to_px(V2::new(p.x, p.base_y));
-        let base_y = ((by / art as f64) - 0.5).ceil() as i32 * art;
+        // One art pixel into the ground: the dune below a plant varies inside one art pixel,
+        // so a base exactly on `ground(x)` can leave a water gap under the stem.
+        let base_y = ((by / art as f64) - 0.5).ceil() as i32 * art + art;
         let mut out = Vec::new();
         for i in 0..n {
             let f = i as f64 / n as f64;
@@ -132,12 +136,14 @@ impl PixelRenderer {
 impl Renderer for PixelRenderer {
     fn prepare(&mut self, world: &World, vp: &Viewport) {
         self.art = art_px(vp);
-        self.backdrop = Some(backdrop(world, vp, self.art));
+        // The terrain lives in the State, which `prepare` does not see: `draw` builds the backdrop.
+        self.backdrop = None;
+        self.world = Some(world.clone());
         self.vp = Some(vp.clone());
         self.prev_dynamic.clear();
         self.prev_plants.clear();
         self.last_plant_tick = None;
-        self.last_segment = None;
+        self.last_scene = None;
         self.full = true;
     }
 
@@ -146,10 +152,13 @@ impl Renderer for PixelRenderer {
     }
 
     fn draw(&mut self, state: &State, fb: &mut Framebuffer) -> Vec<RectPx> {
-        if self.last_segment != Some(state.segment) {
+        if self.last_scene != Some((state.segment, state.scene_seed)) {
+            let world = self.world.as_ref().expect("prepare() first");
+            let vp = self.vp.as_ref().expect("prepare() first");
+            self.backdrop = Some(backdrop(world, &state.terrain, vp, self.art));
             self.full = true;
         }
-        self.last_segment = Some(state.segment);
+        self.last_scene = Some((state.segment, state.scene_seed));
         let bounds = fb.bounds();
         let items = self.items(state);
         let tick = state.plant_tick();
@@ -253,6 +262,8 @@ mod tests {
                 let mut r = PixelRenderer::default();
                 r.prepare(&world, &vp);
                 let sim = Sim::new(world.clone(), 3, 0);
+                // The backdrop is built from the scene's terrain on the first draw.
+                r.draw(&sim.state, &mut Framebuffer::new(vp.w, vp.h));
                 let bd = r.backdrop.as_ref().unwrap();
                 for it in r.items(&sim.state) {
                     let Kind::Plant(blocks) = &it.kind else { continue };

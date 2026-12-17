@@ -1,7 +1,9 @@
 use super::{Fish, Plant, State};
 use crate::geom::V2;
 use crate::rng::{mix, Rng};
+use crate::terrain::Terrain;
 use crate::world::World;
+use std::sync::Arc;
 
 pub struct Species {
     pub len: f64,
@@ -21,10 +23,10 @@ fn shown_width(world: &World) -> f64 {
 }
 
 /// Some shown column has water. Hidden bezel columns count as water too, so they must not decide.
-fn has_shown_water(world: &World) -> bool {
+fn has_shown_water(world: &World, terrain: &Terrain) -> bool {
     let mut x = world.x_min + 0.5;
     while x < world.x_max {
-        if world.shown(x) && world.floor(x) > world.surface {
+        if world.shown(x) && terrain.ground(x) > world.surface {
             return true;
         }
         x += 1.0;
@@ -43,13 +45,31 @@ fn random_shown_x(world: &World, rng: &mut Rng) -> f64 {
     v.x + v.w / 2.0
 }
 
-fn random_water_point(world: &World, rng: &mut Rng, margin: f64) -> V2 {
+/// A shown column whose ground just above the surface is open water, so a root or a vent
+/// never sits inside a cliff wall. Bounded retries; the last pick is returned if all fail.
+fn random_open_ground_x(world: &World, terrain: &Terrain, rng: &mut Rng) -> f64 {
+    let mut x = random_shown_x(world, rng);
+    for _ in 0..50 {
+        if !terrain.solid(x, terrain.ground(x) - 1.0) {
+            return x;
+        }
+        x = random_shown_x(world, rng);
+    }
+    x
+}
+
+/// Open water with `margin` of clearance below and to both sides (walls, cliffs).
+fn random_water_point(world: &World, terrain: &Terrain, rng: &mut Rng, margin: f64) -> V2 {
     for _ in 0..1000 {
         let x = random_shown_x(world, rng);
         let lo = world.surface + margin;
-        let hi = world.floor(x) - margin;
+        let hi = terrain.ground(x) - margin;
         if hi > lo {
-            return V2::new(x, rng.range(lo, hi));
+            let y = rng.range(lo, hi);
+            let side = margin / 3.0;
+            if !terrain.solid(x, y) && !terrain.solid(x - side, y) && !terrain.solid(x + side, y) {
+                return V2::new(x, y);
+            }
         }
     }
     let v = &world.screens[0].visible;
@@ -57,9 +77,21 @@ fn random_water_point(world: &World, rng: &mut Rng, margin: f64) -> V2 {
 }
 
 pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
-    let mut rng = Rng::new(mix(seed, segment));
-    if world.screens.is_empty() || !has_shown_water(world) {
-        return State { segment, local_step: 0, fish: Vec::new(), bubbles: Vec::new(), plants: Vec::new(), vents: Vec::new(), rng };
+    let scene_seed = mix(seed, segment);
+    let mut rng = Rng::new(scene_seed);
+    let terrain = Arc::new(Terrain::new(world, scene_seed));
+    if world.screens.is_empty() || !has_shown_water(world, &terrain) {
+        return State {
+            segment,
+            local_step: 0,
+            fish: Vec::new(),
+            bubbles: Vec::new(),
+            plants: Vec::new(),
+            vents: Vec::new(),
+            terrain,
+            scene_seed,
+            rng,
+        };
     }
     let area_m2 = world.water_area_mm2() / 1e6;
     let n = ((area_m2 * 24.0).round() as usize).clamp(4, 12);
@@ -71,7 +103,7 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
             _ => 2,
         };
         let sp = &SPECIES[species as usize];
-        let pos = random_water_point(world, &mut rng, 30.0);
+        let pos = random_water_point(world, &terrain, &mut rng, 30.0);
         let flip = if rng.f64() < 0.5 { 0.0 } else { std::f64::consts::PI };
         let angle = rng.range(-0.4, 0.4) + flip;
         let speed = (sp.min_speed + sp.max_speed) / 2.0;
@@ -81,12 +113,12 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
     let n_plants = ((shown / 80.0).round() as usize).clamp(3, 14);
     let mut plants = Vec::with_capacity(n_plants);
     for _ in 0..n_plants {
-        let x = random_shown_x(world, &mut rng);
-        let base_y = world.floor(x);
+        let x = random_open_ground_x(world, &terrain, &mut rng);
+        let base_y = terrain.ground(x);
         let height = rng.range(40.0, 140.0).min(base_y - world.surface - 30.0).max(10.0);
         plants.push(Plant { x, base_y, height, phase: rng.range(0.0, std::f64::consts::TAU) });
     }
     let n_vents = if shown > 600.0 { 3 } else { 1 };
-    let vents = (0..n_vents).map(|_| random_shown_x(world, &mut rng)).collect();
-    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, vents, rng }
+    let vents = (0..n_vents).map(|_| random_open_ground_x(world, &terrain, &mut rng)).collect();
+    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, vents, terrain, scene_seed, rng }
 }
