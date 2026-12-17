@@ -29,6 +29,8 @@ const DUNE_MAX: f64 = 20.0;
 /// Wall thickness limits, mm.
 const WALL_MIN: f64 = 6.0;
 const WALL_MAX: f64 = 45.0;
+/// Width of the eased shoulder on each side of a flattened footprint, mm.
+const FLAT_SHOULDER: f64 = 24.0;
 /// Wider than this is treated as a broken world, not a tank, mm.
 const MAX_SPAN: f64 = 50_000.0;
 /// Coordinates beyond this are garbage.
@@ -456,6 +458,54 @@ impl Terrain {
         lip > 0.34 + 0.34 * (n - 0.5) - d * 0.012
     }
 
+    /// (highest, lowest) ground y over [x0, x1], i.e. (min y, max y). None on a broken terrain.
+    pub fn ground_range(&self, x0: f64, x1: f64) -> Option<(f64, f64)> {
+        if self.lut.len() < 2 || !x0.is_finite() || !x1.is_finite() || x1 < x0 {
+            return None;
+        }
+        let (mut lo, mut hi) = (self.ground(x0), self.ground(x0));
+        let (first, last) = (x0.ceil(), x1.floor());
+        let mut x = first;
+        while x <= last {
+            let g = self.ground(x);
+            lo = lo.min(g);
+            hi = hi.max(g);
+            x += 1.0;
+        }
+        for g in [self.ground(x1)] {
+            lo = lo.min(g);
+            hi = hi.max(g);
+        }
+        Some((lo, hi))
+    }
+
+    /// Levels the ground to `level` under [x0, x1] so a set piece stands flat. One extra mm on
+    /// each side makes the interpolation exact at the footprint edges; beyond it a smoothstep
+    /// shoulder eases back to the old ground, so there is no visible step. Samples inside
+    /// `keep` (footprints already flattened) are left alone. Pick `level` inside the old range
+    /// of the footprint so the dune limits still hold.
+    pub fn flatten(&mut self, x0: f64, x1: f64, level: f64, keep: &[(f64, f64)]) {
+        if self.lut.len() < 2 || !x0.is_finite() || !x1.is_finite() || !level.is_finite() || x1 < x0 {
+            return;
+        }
+        let (core0, core1) = (x0 - 1.0, x1 + 1.0);
+        let lo = ((core0 - FLAT_SHOULDER - self.x_min).floor().max(0.0)) as usize;
+        let hi = (((core1 + FLAT_SHOULDER - self.x_min).ceil().max(0.0)) as usize).min(self.lut.len() - 1);
+        for i in lo..=hi {
+            let x = self.sample_x(i);
+            if keep.iter().any(|&(a, b)| x >= a - 1.0 && x <= b + 1.0) {
+                continue;
+            }
+            let d = if x < core0 { core0 - x } else if x > core1 { x - core1 } else { 0.0 };
+            if d >= FLAT_SHOULDER {
+                continue;
+            }
+            let t = d / FLAT_SHOULDER;
+            let k = t * t * (3.0 - 2.0 * t);
+            self.lut[i] = level + (self.lut[i] - level) * k;
+        }
+    }
+
     pub fn zone_at(&self, x: f64) -> Option<&Zone> {
         if self.zones.is_empty() {
             return None;
@@ -869,5 +919,33 @@ mod tests {
         let mirrored = World::build(&ms, &cfg);
         assert!(mirrored.screens.iter().any(|s| s.mirror));
         assert_eq!(Terrain::new(&mirrored, 1), Terrain::new(&plain, 1));
+    }
+
+    #[test]
+    fn flatten_levels_the_footprint_and_eases_the_shoulders() {
+        let w = fixture_world("row3");
+        for seed in 0..10u64 {
+            let mut t = Terrain::new(&w, seed);
+            let before = t.clone();
+            let (x0, x1) = (300.0, 420.0);
+            let (lo, hi) = t.ground_range(x0, x1).unwrap();
+            let level = (lo + hi) / 2.0;
+            t.flatten(x0, x1, level, &[]);
+            let (flo, fhi) = t.ground_range(x0, x1).unwrap();
+            assert!((flo - level).abs() < 1e-9 && (fhi - level).abs() < 1e-9, "seed {seed}");
+            let mut x = x0 - 60.0;
+            while x < x1 + 60.0 {
+                assert!((t.ground(x + 1.0) - t.ground(x)).abs() <= 3.0, "seed {seed} x {x}");
+                x += 0.5;
+            }
+            // Far away nothing changed, and a kept footprint is left alone.
+            assert_eq!(t.ground(100.0), before.ground(100.0));
+            let mut u = before.clone();
+            u.flatten(x0, x1, level, &[(x0 - 10.0, x0 + 40.0)]);
+            assert_eq!(u.ground(x0 + 10.0), before.ground(x0 + 10.0));
+        }
+        let mut broken = Terrain::new(&World::build(&[], &crate::config::Config::default()), 1);
+        broken.flatten(0.0, 10.0, 5.0, &[]);
+        assert!(broken.ground_range(0.0, 10.0).is_none());
     }
 }

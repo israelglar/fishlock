@@ -1,7 +1,9 @@
 //! Pure deterministic tank. No X, no clock reads (except `now_ns`, used by callers), no HashMap.
+mod place;
 mod scene;
 mod step;
 
+pub use place::{Boulder, Coral, CoralKind, FloorPlan, Piece, PieceKind, Scene};
 pub use scene::{new_scene, Species, SPECIES};
 
 use crate::geom::V2;
@@ -49,6 +51,8 @@ pub struct State {
     pub bubbles: Vec<Bubble>,
     pub plants: Vec<Plant>,
     pub vents: Vec<f64>,
+    /// Set pieces, reef and bottom animals: fixed for the whole segment, built once in `new_scene`.
+    pub scene: Arc<Scene>,
     /// Solid boundary of this scene. Built once in `new_scene`, never rebuilt while stepping.
     pub terrain: Arc<Terrain>,
     /// Seed the terrain was built from: `mix(seed, segment)`.
@@ -92,6 +96,7 @@ impl State {
         for p in &self.plants {
             fnv(&mut h, p.x.to_bits());
         }
+        self.scene.hash_into(&mut h);
         h
     }
 }

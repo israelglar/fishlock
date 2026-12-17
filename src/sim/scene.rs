@@ -1,4 +1,5 @@
-use super::{Fish, Plant, State};
+use super::place::build_scene;
+use super::{Fish, Plant, Scene, State};
 use crate::geom::V2;
 use crate::rng::{mix, Rng};
 use crate::terrain::Terrain;
@@ -91,8 +92,9 @@ fn random_water_point(world: &World, terrain: &Terrain, rng: &mut Rng) -> Option
 pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
     let scene_seed = mix(seed, segment);
     let mut rng = Rng::new(scene_seed);
-    let terrain = Arc::new(Terrain::new(world, scene_seed));
+    let mut terrain = Terrain::new(world, scene_seed);
     if world.screens.is_empty() || !has_shown_water(world, &terrain) {
+        let terrain = Arc::new(terrain);
         return State {
             segment,
             local_step: 0,
@@ -100,11 +102,15 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
             bubbles: Vec::new(),
             plants: Vec::new(),
             vents: Vec::new(),
+            scene: Arc::new(Scene::default()),
             terrain,
             scene_seed,
             rng,
         };
     }
+    // Before anything stands on the ground: pieces flatten it under themselves.
+    let scene = Arc::new(build_scene(world, &mut terrain, scene_seed));
+    let terrain = Arc::new(terrain);
     let area_m2 = world.water_area_mm2() / 1e6;
     let n = ((area_m2 * 24.0).round() as usize).clamp(4, 12);
     let mut fish = Vec::with_capacity(n);
@@ -132,7 +138,7 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
     }
     let n_vents = if shown > 600.0 { 3 } else { 1 };
     let vents = (0..n_vents).filter_map(|_| random_open_ground_x(world, &terrain, &mut rng, 0.0)).collect();
-    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, vents, terrain, scene_seed, rng }
+    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, vents, scene, terrain, scene_seed, rng }
 }
 
 #[cfg(test)]
