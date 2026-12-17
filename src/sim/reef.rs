@@ -1,5 +1,6 @@
-//! Reef clusters (spec section 3, step 4): a boulder with two to four corals, placed on the floor
-//! the earlier steps left free until about 60% of it is used.
+//! Reef clusters (spec section 3, step 4): a boulder (sometimes with a smaller one leaning on it)
+//! and two to four corals, placed on the floor the earlier steps left free until about 60% of it
+//! is used.
 use super::place::{open_ground, FloorPlan};
 use crate::rng::Rng;
 use crate::terrain::Terrain;
@@ -18,12 +19,21 @@ const REEF_SHARE: f64 = 0.595;
 const MAX_VARIATION: f64 = 24.0;
 /// Tallest thing in a cluster is checked against walls up to this height, mm.
 const SITE_HEIGHT: f64 = 45.0;
-const ATTEMPTS: usize = 24;
+/// Arrangements tried per site; the fullest one is kept.
+const ATTEMPTS: usize = 40;
+/// Most corals in a cluster.
+const MAX_CORALS: usize = 4;
+/// Clusters this wide may hold a second, smaller boulder, mm.
+const PAIR_MIN: f64 = 84.0;
 const MAX_CLUSTERS: usize = 400;
-/// Corals of one cluster keep their roots at least this far apart, so none hides another, mm.
+/// Corals of one cluster may overlap, but their roots stay this far apart, mm, and no more than
+/// this share of the smaller one is covered, so each still reads as itself.
 const MIN_ROOT_GAP: f64 = 9.0;
+const MAX_COVERED: f64 = 0.45;
 /// A boulder is sunk this far below the lowest ground under its middle, mm.
 const BOULDER_SINK: f64 = 3.0;
+/// The renderer heaps sand this far beyond a boulder's flanks, mm.
+pub const SAND_SKIRT: f64 = 6.0;
 /// A rock coral's root lies inside the ellipse scaled by this; the noisy silhouette never
 /// shrinks below `SILHOUETTE_INNER`.
 const ROOT_ELLIPSE: f64 = 0.8;
@@ -88,34 +98,85 @@ pub struct Coral {
     pub glows: bool,
 }
 
-/// Branch bounds in units of the first segment length: the mockup recurses 3 to 4 levels (4 to 5
-/// segments) with length x0.62..0.85, children turning at most 0.97 rad from their parent and the
-/// first segment at most 0.18 rad off vertical. Searching every such path gives a reach of 2.82
-/// and a rise of 3.71 (all segments at 0.85, straight up). The renderer must use the mockup's angle rules.
-const BRANCH_REACH: f64 = 2.82;
-const BRANCH_RISE: f64 = 3.71;
+/// One stroke of a branch coral in art px about its root (y grows down).
+#[derive(Clone, Copy, Debug)]
+pub struct Stroke {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub width: i32,
+    /// The last stroke of its arm: the renderer lights its tip.
+    pub tip: bool,
+}
+
+/// What a coral draws, in mm: `left` and `right` of its `x`, `up` above its `base_y`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounds {
+    pub left: f64,
+    pub right: f64,
+    pub up: f64,
+}
 
 impl Coral {
-    /// Conservative (half width about `x`, height above `base_y`) in mm of what the mockup function
-    /// draws for this size, line thickness included.
-    pub fn extent(&self) -> (f64, f64) {
+    /// The strokes of a branch coral: the mockup's `branch` with this coral's own seed. Renderer
+    /// and placement share it, so a coral is fitted by what it really draws. The worst case over
+    /// all seeds is 2.8 times the first segment to each side, which left room for few corals.
+    pub fn branch_strokes(&self, draw: &mut dyn FnMut(Stroke)) {
+        let mut rng = Rng::new(self.seed);
+        // Mockup angle -1.4..-1.75, width 3-4, depth 3-4.
+        let angle = rng.range(-1.75, -1.4);
+        let (width, depth) = (3 + ((self.seed >> 8) % 2) as i32, 3 + ((self.seed >> 16) % 2) as i32);
+        grow(&mut rng, (0.0, 0.0), angle, (self.size / PX + 0.5).floor(), width, depth, draw);
+    }
+
+    /// Conservative bounds in mm of what the mockup function draws for this coral, line thickness
+    /// included.
+    pub fn bounds(&self) -> Bounds {
         let s = self.size;
+        let even = |half: f64, up: f64| Bounds { left: half, right: half, up };
         match self.kind {
-            CoralKind::Branch => (BRANCH_REACH * s + 3.0, BRANCH_RISE * s + 3.0),
-            // x in -r-2..r+2, y in -r..2
-            CoralKind::Brain => (s + 2.0 * PX, s + PX),
+            CoralKind::Branch => {
+                let mut b = even(0.0, 0.0);
+                self.branch_strokes(&mut |s| {
+                    let pad = f64::from(s.width) / 2.0 + 1.0;
+                    for (x, y) in [s.from, s.to] {
+                        b.left = b.left.max((pad - x) * PX);
+                        b.right = b.right.max((pad + x) * PX);
+                        b.up = b.up.max((1.0 - y) * PX);
+                    }
+                });
+                b
+            }
+            // x in -r-2..r+2, y in -r..3, lying on the ground line 2-3 px above `base_y`.
+            CoralKind::Brain => even(s + 2.0 * PX, s + 3.0 * PX),
             // 3-5 tubes of 5 px with a 1 px cap on each side and 1 px jitter; each up to 24 px plus 2 cap rows.
-            CoralKind::Tube => (s / 2.0 + 2.0 * PX, 26.0 * PX),
+            CoralKind::Tube => even(s / 2.0 + 2.0 * PX, 26.0 * PX),
             // Rays up to 1.06 r at angles -2.75..-0.4 rad (cos 0.924); the stem is 5 px.
-            CoralKind::Fan => (0.98 * s + PX, 1.06 * s + PX),
+            CoralKind::Fan => even(0.98 * s + PX, 1.06 * s + PX),
             // Lower plate half width w, upper plate shifted 3 px; 18 px up with the plate's curve.
-            CoralKind::Table => (s + 2.0 * PX, 19.0 * PX),
+            CoralKind::Table => even(s + 2.0 * PX, 19.0 * PX),
         }
+    }
+}
+
+/// One segment and everything growing out of its end. The depth falls by one per level, so the
+/// recursion ends after at most five.
+fn grow(rng: &mut Rng, from: (f64, f64), angle: f64, len: f64, width: i32, depth: i32, draw: &mut dyn FnMut(Stroke)) {
+    let to = (from.0 + angle.cos() * len, from.1 + angle.sin() * len);
+    draw(Stroke { from, to, width, tip: depth <= 0 });
+    if depth <= 0 {
+        return;
+    }
+    let n = 2 + usize::from(rng.f64() > 0.6);
+    for i in 0..n {
+        let turn = (i as f64 - (n as f64 - 1.0) / 2.0) * rng.range(0.55, 0.85) + rng.range(-0.12, 0.12);
+        let next = len * rng.range(0.62, 0.85);
+        grow(rng, to, angle + turn, next, (width - 1).max(1), depth - 1, draw);
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reef {
+    /// One or two per cluster, ascending by x.
     pub boulders: Vec<Boulder>,
     pub clusters: Vec<(f64, f64)>,
     pub corals: Vec<Coral>,
@@ -137,75 +198,172 @@ fn coral_size(kind: CoralKind, rng: &mut Rng) -> f64 {
     }
 }
 
-/// One cluster inside [x0, x1] of the screen whose visible top is `top`, or None when this try
-/// finds no arrangement (a boulder that is too tall, no room for corals).
-fn try_cluster(terrain: &Terrain, rng: &mut Rng, top: f64, x0: f64, x1: f64) -> Option<(Boulder, Vec<Coral>)> {
+/// One arranged cluster: its boulders, the biggest first, and its corals.
+type Cluster = (Vec<Boulder>, Vec<Coral>);
+
+/// The site a cluster is arranged on: [x0, x1] of a screen whose visible top is `top`, mm.
+#[derive(Clone, Copy)]
+struct Site<'a> {
+    terrain: &'a Terrain,
+    top: f64,
+    x0: f64,
+    x1: f64,
+}
+
+/// The fullest of a few dozen random arrangements, or None when none works (a boulder that is too
+/// tall, no room for two corals).
+fn arrange(site: Site, rng: &mut Rng) -> Option<Cluster> {
+    let want = MAX_CORALS - usize::from(rng.f64() < 0.4);
+    let mut best: Option<Cluster> = None;
+    for _ in 0..ATTEMPTS {
+        let Some(c) = try_cluster(site, rng, want) else { continue };
+        let full = c.1.len() >= want;
+        if best.as_ref().is_none_or(|b| c.1.len() > b.1.len()) {
+            best = Some(c);
+        }
+        if full {
+            break;
+        }
+    }
+    best
+}
+
+/// The main boulder, off centre but with room for corals on both sides of it, and in wide
+/// clusters often a smaller one leaning on its roomier side.
+fn boulders(site: Site, rng: &mut Rng) -> Vec<Boulder> {
+    let (x0, x1) = (site.x0, site.x1);
     let w = x1 - x0;
-    let rx = rng.range(11.0 * PX, (0.3 * w).clamp(11.0 * PX + 0.1, 22.0 * PX));
-    let ry = rng.range(8.0 * PX, 24.0 * PX);
-    let bx = rng.range(x0 + rx, x1 - rx);
-    let boulder = Boulder { x: bx, rx, ry, seed: rng.next_u64() };
-    let by = boulder.base_y(terrain);
-    if by - ry < top + 2.0 {
+    // Big enough to carry the cluster: a lower one drowns behind its own corals.
+    let rx = rng.range(13.0 * PX, (0.32 * w).clamp(13.0 * PX + 0.1, 22.0 * PX));
+    let ry = rng.range(12.0 * PX, 24.0 * PX);
+    let side = 0.3 * (w - 2.0 * rx).max(0.0);
+    let x = rng.range(x0 + rx + side, x1 - rx - side);
+    let mut out = vec![Boulder { x, rx, ry, seed: rng.next_u64() }];
+    if w >= PAIR_MIN && rng.f64() < 0.6 {
+        let (rx2, ry2) = (rng.range(11.0, 13.0) * PX, rng.range(8.0, 10.0) * PX);
+        let dir = if x - x0 > x1 - x { -1.0 } else { 1.0 };
+        let x2 = x + dir * (rx + rx2) * rng.range(0.7, 0.9);
+        // The sand heaped against it stays inside the cluster too.
+        if x2 - rx2 >= x0 + SAND_SKIRT && x2 + rx2 <= x1 - SAND_SKIRT && ry > ry2 + 2.0 * PX {
+            out.push(Boulder { x: x2, rx: rx2, ry: ry2, seed: rng.next_u64() });
+        }
+    }
+    out
+}
+
+/// One random arrangement aiming at `want` corals of different kinds and colours: one or two on
+/// the rock, the others on the sand. `reads_beside` alone spreads them over both sides.
+fn try_cluster(site: Site, rng: &mut Rng, want: usize) -> Option<Cluster> {
+    let rocks = boulders(site, rng);
+    if rocks.iter().any(|b| b.base_y(site.terrain) - b.ry < site.top + 2.0) {
         return None;
     }
     let mut kinds = [CoralKind::Branch, CoralKind::Brain, CoralKind::Tube, CoralKind::Fan, CoralKind::Table];
     shuffle(&mut kinds, rng);
-    let n = 2 + (rng.next_u64() % 3) as usize;
-    let mut kinds: Vec<CoralKind> = kinds[..n].to_vec();
-    if !kinds.iter().any(|k| k.rockable()) {
-        kinds[0] = [CoralKind::Branch, CoralKind::Tube, CoralKind::Fan][(rng.next_u64() % 3) as usize];
-    }
+    // The first coral goes on the rock, so it must be one that can.
+    let first = kinds.iter().position(|k| k.rockable()).unwrap_or(0);
+    kinds.swap(0, first);
     let mut palettes: Vec<u8> = (0..PALETTES).collect();
     shuffle(&mut palettes, rng);
     let mut want_rock = 1 + (rng.next_u64() % 2) as usize;
     let mut corals: Vec<Coral> = Vec::new();
-    let mut on_rock = 0;
     for (i, &kind) in kinds.iter().enumerate() {
-        let mut c = Coral { kind, x: 0.0, base_y: 0.0, size: coral_size(kind, rng), palette: palettes[i], seed: rng.next_u64(), glows: false };
-        let (hw, h) = c.extent();
-        let rock = kind.rockable() && want_rock > 0;
-        for _ in 0..8 {
-            let placed = if rock { root_on_rock(&boulder, by, hw, x0, x1, rng) } else { root_on_sand(terrain, &boulder, hw, x0, x1, rng) };
-            let Some((x, base_y)) = placed else { continue };
-            if base_y - h < top + 1.0 || corals.iter().any(|o| (o.x - x).abs() < MIN_ROOT_GAP) {
-                continue;
-            }
-            (c.x, c.base_y) = (x, base_y);
-            corals.push(c);
-            if rock {
-                want_rock -= 1;
-                on_rock += 1;
-            }
+        if corals.len() >= want {
             break;
         }
+        let rock = kind.rockable() && want_rock > 0;
+        // Only the narrowest group of tubes has a whole boulder top to stand on.
+        let size = if rock && kind == CoralKind::Tube { 15.0 * PX } else { coral_size(kind, rng) };
+        let mut c = Coral { kind, x: 0.0, base_y: 0.0, size, palette: palettes[i], seed: rng.next_u64(), glows: false };
+        let b = c.bounds();
+        for _ in 0..8 {
+            let root = if rock { root_on_rock(site, &rocks, &c, b, rng) } else { root_on_sand(site, &rocks, &c, b, rng) };
+            let Some((x, base_y)) = root else { continue };
+            (c.x, c.base_y) = (x, base_y);
+            if base_y - b.up < site.top + 1.0 || corals.iter().any(|o| !reads_beside(&c, o)) {
+                continue;
+            }
+            corals.push(c);
+            want_rock -= usize::from(rock);
+            break;
+        }
+        if i == 0 && corals.is_empty() {
+            return None;
+        }
     }
-    (corals.len() >= 2 && on_rock >= 1).then_some((boulder, corals))
+    (corals.len() >= 2).then_some((rocks, corals))
 }
 
-/// Root inside the boulder's silhouette, near its top, with the whole coral inside the cluster.
-fn root_on_rock(b: &Boulder, by: f64, hw: f64, x0: f64, x1: f64, rng: &mut Rng) -> Option<(f64, f64)> {
-    let (lo, hi) = ((b.x - 0.55 * b.rx).max(x0 + hw), (b.x + 0.55 * b.rx).min(x1 - hw));
+/// Two corals of a cluster can overlap and still be told apart: roots clear of each other, and
+/// not too much of the smaller one's box inside the other's.
+fn reads_beside(a: &Coral, b: &Coral) -> bool {
+    if (a.x - b.x).abs() < MIN_ROOT_GAP {
+        return false;
+    }
+    let (p, q) = (a.bounds(), b.bounds());
+    let w = (a.x + p.right).min(b.x + q.right) - (a.x - p.left).max(b.x - q.left);
+    let h = a.base_y.min(b.base_y) - (a.base_y - p.up).max(b.base_y - q.up);
+    let area = |r: Bounds| (r.left + r.right) * r.up;
+    w.max(0.0) * h.max(0.0) <= MAX_COVERED * area(p).min(area(q))
+}
+
+/// Half the width a coral stands on, mm: tubes side by side all need rock under them, the others
+/// have one stem.
+pub(super) fn stand(c: &Coral) -> f64 {
+    if c.kind == CoralKind::Tube {
+        c.size / 2.0 - PX
+    } else {
+        0.0
+    }
+}
+
+/// Root inside a boulder's silhouette, near its top, with the whole coral inside the cluster.
+fn root_on_rock(site: Site, rocks: &[Boulder], coral: &Coral, c: Bounds, rng: &mut Rng) -> Option<(f64, f64)> {
+    let b = rocks.get((rng.next_u64() % rocks.len().max(1) as u64) as usize)?;
+    let (lo, hi) = ((b.x - 0.55 * b.rx).max(site.x0 + c.left), (b.x + 0.55 * b.rx).min(site.x1 - c.right));
     if lo >= hi {
         return None;
     }
     let x = rng.range(lo, hi);
     let u = (x - b.x) / b.rx;
     let up = b.ry * (ROOT_ELLIPSE - u * u).max(0.0).sqrt() * rng.range(0.55, 0.95);
-    Some((x, by - up))
+    let (by, half) = (b.base_y(site.terrain), stand(coral));
+    [x - half, x + half].iter().all(|&e| b.holds(by, e, by - up)).then_some((x, by - up))
 }
 
-/// Root on the sand beside the boulder, the whole coral inside the cluster.
-fn root_on_sand(terrain: &Terrain, b: &Boulder, hw: f64, x0: f64, x1: f64, rng: &mut Rng) -> Option<(f64, f64)> {
-    let left = (x0 + hw, (b.x - 0.9 * b.rx).min(x1 - hw));
-    let right = ((b.x + 0.9 * b.rx).max(x0 + hw), x1 - hw);
-    let (wl, wr) = ((left.1 - left.0).max(0.0), (right.1 - right.0).max(0.0));
-    if wl + wr <= 0.0 {
-        return None;
+/// How close to a boulder's middle a coral may stand on the sand, in half widths: beside it, or
+/// for a brain coral lower than the boulder, in front of its shoulder.
+pub(super) fn sand_clear(c: &Coral, b: &Boulder) -> f64 {
+    if c.kind == CoralKind::Brain && c.size < 0.75 * b.ry {
+        0.5
+    } else {
+        0.9
     }
-    let t = rng.range(0.0, wl + wr);
-    let x = if t < wl { left.0 + t } else { right.0 + (t - wl) };
-    Some((x, terrain.ground(x) + 3.0))
+}
+
+/// Root on the sand beside the boulders, the whole coral inside the cluster.
+fn root_on_sand(site: Site, rocks: &[Boulder], c: &Coral, b: Bounds, rng: &mut Rng) -> Option<(f64, f64)> {
+    let (lo, hi) = (site.x0 + b.left, site.x1 - b.right);
+    // Free runs left of, between and right of the boulders.
+    let mut walls: Vec<(f64, f64)> = rocks.iter().map(|r| (r.x - sand_clear(c, r) * r.rx, r.x + sand_clear(c, r) * r.rx)).collect();
+    walls.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut runs: Vec<(f64, f64)> = Vec::new();
+    let mut from = lo;
+    for (a, b) in walls {
+        runs.push((from, a.min(hi)));
+        from = from.max(b);
+    }
+    runs.push((from, hi));
+    runs.retain(|r| r.1 > r.0);
+    let total: f64 = runs.iter().map(|r| r.1 - r.0).sum();
+    let mut t = rng.range(0.0, total.max(0.0));
+    for (a, b) in runs {
+        if t <= b - a {
+            return Some((a + t, site.terrain.ground(a + t) + 3.0));
+        }
+        t -= b - a;
+    }
+    None
 }
 
 fn site_ok(terrain: &Terrain) -> impl Fn(f64, f64) -> bool + '_ {
@@ -219,18 +377,18 @@ pub fn build_reef(world: &World, terrain: &Terrain, plan: &mut FloorPlan, rng: &
     let free0: Vec<f64> = (0..n).map(|i| plan.free_width_on(Some(i))).collect();
     let budget = plan.free_width() * REEF_SHARE;
     let (mut used, mut used_on) = (0.0, vec![0.0; n]);
-    let mut found: Vec<(Boulder, Vec<Coral>, (f64, f64))> = Vec::new();
+    let mut found: Vec<(Cluster, (f64, f64))> = Vec::new();
     let ok = site_ok(terrain);
     for _ in 0..MAX_CLUSTERS {
         let left = budget - used;
         if left < CLUSTER_MIN {
             break;
         }
-        // The last cluster takes exactly what is left, so the budget is reached rather than undershot.
-        let first = if left < CLUSTER_MAX + 10.0 { left.min(CLUSTER_MAX) } else { rng.range(CLUSTER_MIN, CLUSTER_MAX.min(left - CLUSTER_MIN)) };
-        let widths = [first, CLUSTER_MIN];
+        // The last cluster takes exactly what is left, so the budget is reached rather than
+        // undershot. The others lean to the narrow end: more clusters, less bare sand between.
+        let first = if left < 2.0 * CLUSTER_MIN { left.min(CLUSTER_MAX) } else { (CLUSTER_MIN + (CLUSTER_MAX - CLUSTER_MIN) * rng.f64().powi(2)).min(left - CLUSTER_MIN) };
         let mut placed = false;
-        'widths: for w in widths {
+        'widths: for w in [first, 0.5 * (first + CLUSTER_MIN), CLUSTER_MIN] {
             let mut order: Vec<(f64, usize)> = plan.screens().into_iter().map(|s| (used_on[s] / free0[s].max(1.0) + 0.05 * rng.f64(), s)).collect();
             order.sort_by(|a, b| a.0.total_cmp(&b.0));
             for (_, s) in order {
@@ -238,11 +396,11 @@ pub fn build_reef(world: &World, terrain: &Terrain, plan: &mut FloorPlan, rng: &
                 let slots = plan.slots(w, CLUSTER_GAP, Some(s), &ok);
                 for _ in 0..4.min(slots.len()) {
                     let x0 = slots[(rng.next_u64() % slots.len() as u64) as usize];
-                    let Some((b, cs)) = (0..ATTEMPTS).find_map(|_| try_cluster(terrain, rng, top, x0, x0 + w)) else { continue };
+                    let Some(c) = arrange(Site { terrain, top, x0, x1: x0 + w }, rng) else { continue };
                     plan.reserve(x0, x0 + w);
                     used += w;
                     used_on[s] += w;
-                    found.push((b, cs, (x0, x0 + w)));
+                    found.push((c, (x0, x0 + w)));
                     placed = true;
                     break 'widths;
                 }
@@ -252,19 +410,18 @@ pub fn build_reef(world: &World, terrain: &Terrain, plan: &mut FloorPlan, rng: &
             break;
         }
     }
-    found.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    found.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
     let mut reef = Reef::default();
     let mut owner: Vec<usize> = Vec::new();
-    for (i, (b, cs, span)) in found.into_iter().enumerate() {
-        reef.boulders.push(b);
+    for (i, ((rocks, corals), span)) in found.into_iter().enumerate() {
+        reef.boulders.extend(rocks);
         reef.clusters.push(span);
-        owner.extend(std::iter::repeat(i).take(cs.len()));
-        reef.corals.extend(cs);
+        owner.extend(std::iter::repeat(i).take(corals.len()));
+        reef.corals.extend(corals);
     }
     separate_neighbours(&mut reef.corals, &owner);
-    let mut order: Vec<usize> = (0..reef.corals.len()).collect();
-    order.sort_by(|&a, &b| reef.corals[a].x.total_cmp(&reef.corals[b].x));
-    reef.corals = order.iter().map(|&i| reef.corals[i]).collect();
+    reef.boulders.sort_by(|a, b| a.x.total_cmp(&b.x));
+    reef.corals.sort_by(|a, b| a.x.total_cmp(&b.x));
     reef
 }
 
@@ -308,43 +465,46 @@ mod tests {
         w.screens.iter().filter(|s| !s.mirror).find(|s| s.visible.x <= c.0 + 1e-9 && c.1 <= s.visible.right() + 1e-9).map(|s| s.visible.y).expect("cluster inside one screen")
     }
 
-    /// Mockup `branch`, walked with the given choices; returns (max |dx|, max rise) in art px over
-    /// every segment end. `dev` picks each child's turn, `ratio` its length factor.
-    fn branch_walk(x: f64, y: f64, a: f64, l: f64, d: u32, dev: &dyn Fn(usize, usize) -> f64, ratio: f64, out: &mut (f64, f64)) {
-        let (x1, y1) = (x + a.cos() * l, y + a.sin() * l);
-        out.0 = out.0.max(x1.abs());
-        out.1 = out.1.max(-y1);
-        if d > 0 {
-            for n in [2usize, 3] {
-                for i in 0..n {
-                    branch_walk(x1, y1, a + dev(i, n), l * ratio, d - 1, dev, ratio, out);
+    #[test]
+    fn a_branch_is_bounded_by_the_strokes_it_draws_for_its_own_seed() {
+        let (mut sum, n) = (0.0, 400);
+        for seed in 0..n {
+            let size = (6.0 + (seed % 4) as f64) * PX;
+            let c = Coral { seed: seed * 0x9E37_79B9 + 1, ..coral(CoralKind::Branch, size) };
+            let b = c.bounds();
+            let (mut strokes, mut tips, mut reach, mut last) = (0, 0, 0.0f64, Vec::new());
+            c.branch_strokes(&mut |s| {
+                strokes += 1;
+                tips += s.tip as usize;
+                // Every stroke starts where an earlier one ended, and lies inside the bounds.
+                assert!(s.from == (0.0, 0.0) || last.contains(&s.from), "seed {seed}: loose stroke {s:?}");
+                last.push(s.to);
+                let half = f64::from(s.width) / 2.0;
+                assert!((1..=4).contains(&s.width));
+                for (x, y) in [s.from, s.to] {
+                    assert!((x - half) * PX >= -b.left && (x + half) * PX <= b.right && -y * PX <= b.up, "seed {seed}: {s:?} outside {b:?}");
+                    reach = reach.max(x.abs());
                 }
-            }
+            });
+            assert!(tips >= 8 && strokes <= 121, "seed {seed}: {strokes} strokes, {tips} tips");
+            // Tight: the wider side is what the farthest stroke needs, and no more than 3 px extra.
+            assert!(b.left.max(b.right) <= (reach + 3.0) * PX, "seed {seed}: {b:?} for a reach of {reach}");
+            // Never beyond the worst case the mockup's angles allow.
+            assert!(b.left.max(b.right) <= 2.82 * size + 4.5 && b.up <= 3.71 * size + 4.5, "seed {seed}: {b:?}");
+            sum += (b.left + b.right) / size;
         }
+        assert!(sum / (n as f64) < 4.2, "branches average {:.2} sizes wide", sum / n as f64);
     }
 
     #[test]
-    fn extents_bound_what_the_mockup_functions_draw() {
-        // Branch: every path of turns the mockup allows (+-0.97 rad, children 2 or 3, length x0.62..0.85).
-        for l_px in [6.0, 9.0] {
-            let mut worst = (0.0, 0.0);
-            for start in [-1.75, -1.4] {
-                for ratio in [0.62, 0.85] {
-                    for turn in [-0.97, -0.5, 0.0, 0.5, 0.97] {
-                        for d in [3, 4] {
-                            // One turn for every child of every level, the extreme the mockup allows.
-                            branch_walk(0.0, 0.0, start, l_px, d, &|i, n| if i == 0 { turn } else if i == n - 1 { -turn } else { 0.0 }, ratio, &mut worst);
-                            branch_walk(0.0, 0.0, start, l_px, d, &|_, _| turn, ratio, &mut worst);
-                        }
-                    }
-                }
-            }
-            let (hw, h) = coral(CoralKind::Branch, l_px * PX).extent();
-            assert!(worst.0 * PX + 1.5 <= hw && worst.1 * PX + 1.5 <= h, "branch l {l_px}: drew {worst:?} px, extent {hw} {h}");
-        }
+    fn bounds_hold_what_the_mockup_functions_draw() {
+        let extent = |kind, size| {
+            let b = coral(kind, size).bounds();
+            (b.left.min(b.right), b.up)
+        };
         for (kind, lo, hi) in [(CoralKind::Brain, 6.0, 10.0), (CoralKind::Fan, 15.0, 19.0), (CoralKind::Table, 14.0, 16.0)] {
             for r in [lo, hi] {
-                let (hw, h) = coral(kind, r * PX).extent();
+                let (hw, h) = extent(kind, r * PX);
                 let (dx, up) = match kind {
                     // x -r-2..r+2, y -r..2
                     CoralKind::Brain => (r + 2.0, r),
@@ -359,7 +519,7 @@ mod tests {
         for n in 3..=5 {
             // Tube i spans x+5i-2n-1 .. x+5i-2n+4 (1 px cap each side, 1 px jitter): the block is
             // 5n+1 px wide plus 2 of jitter, up to 24 px and 2 cap rows tall.
-            let (hw, h) = coral(CoralKind::Tube, n as f64 * 5.0 * PX).extent();
+            let (hw, h) = extent(CoralKind::Tube, n as f64 * 5.0 * PX);
             assert!((5.0 * n as f64 + 3.0) / 2.0 * PX <= hw && 26.0 * PX <= h, "tubes {n}: {hw} {h}");
         }
     }
@@ -394,13 +554,21 @@ mod tests {
                 let s = new_scene(&w, seed, 0);
                 let sc = &s.scene;
                 let tag = format!("{name} s{seed}");
-                assert_eq!(sc.boulders.len(), sc.clusters.len());
-                let mut owned = 0;
-                for (i, (&(x0, x1), b)) in sc.clusters.iter().zip(&sc.boulders).enumerate() {
+                let (mut owned, mut rocks_owned) = (0, 0);
+                for (i, &(x0, x1)) in sc.clusters.iter().enumerate() {
                     assert!(x1 - x0 >= 70.0 - 1e-6 && x1 - x0 <= 130.0 + 1e-6, "{tag}: width {}", x1 - x0);
-                    assert!(b.x - b.rx >= x0 && b.x + b.rx <= x1, "{tag}: boulder outside its cluster");
-                    assert!((16.5..=33.0).contains(&b.rx) && (12.0..=36.0).contains(&b.ry), "{tag}: boulder {b:?}");
-                    assert!(b.base_y(&s.terrain) - b.ry >= top_of(&w, (x0, x1)), "{tag}: boulder above the screen");
+                    let rocks: Vec<&Boulder> = sc.boulders.iter().filter(|b| b.x >= x0 && b.x <= x1).collect();
+                    assert!((1..=2).contains(&rocks.len()), "{tag}: cluster {i} has {} boulders", rocks.len());
+                    rocks_owned += rocks.len();
+                    for b in &rocks {
+                        assert!(b.x - b.rx >= x0 && b.x + b.rx <= x1, "{tag}: boulder outside its cluster");
+                        assert!((16.5..=33.0).contains(&b.rx) && (12.0..=36.0).contains(&b.ry), "{tag}: boulder {b:?}");
+                        assert!(b.base_y(&s.terrain) - b.ry >= top_of(&w, (x0, x1)), "{tag}: boulder above the screen");
+                    }
+                    if let [a, b] = rocks[..] {
+                        // A pair leans together and is never twins.
+                        assert!((a.x - b.x).abs() < a.rx + b.rx && (a.ry - b.ry).abs() > 2.0, "{tag}: pair {a:?} {b:?}");
+                    }
                     let cs: Vec<&Coral> = sc.corals.iter().filter(|c| c.x >= x0 && c.x <= x1).collect();
                     assert!((2..=4).contains(&cs.len()), "{tag}: cluster {i} has {} corals", cs.len());
                     owned += cs.len();
@@ -413,8 +581,18 @@ mod tests {
                     let mut xs: Vec<f64> = cs.iter().map(|c| c.x).collect();
                     xs.sort_by(|a, b| a.total_cmp(b));
                     assert!(xs.windows(2).all(|p| p[1] - p[0] >= MIN_ROOT_GAP - 1e-9), "{tag}: corals pile up {xs:?}");
+                    // Overlap is fine as long as more than half of the smaller one's box is clear of the other.
+                    for (k, a) in cs.iter().enumerate() {
+                        for b in &cs[k + 1..] {
+                            let (p, q) = (a.bounds(), b.bounds());
+                            let wide = (a.x + p.right).min(b.x + q.right) - (a.x - p.left).max(b.x - q.left);
+                            let high = a.base_y.min(b.base_y) - (a.base_y - p.up).max(b.base_y - q.up);
+                            let small = ((p.left + p.right) * p.up).min((q.left + q.right) * q.up);
+                            assert!(wide.max(0.0) * high.max(0.0) < 0.5 * small, "{tag}: {a:?} hides {b:?}");
+                        }
+                    }
                 }
-                assert_eq!(owned, sc.corals.len(), "{tag}: a coral outside every cluster");
+                assert_eq!((owned, rocks_owned), (sc.corals.len(), sc.boulders.len()), "{tag}: a coral or boulder outside every cluster");
                 assert!(sc.corals.windows(2).all(|p| p[0].x <= p[1].x), "{tag}: corals not sorted");
                 assert!(sc.boulders.windows(2).all(|p| p[0].x <= p[1].x), "{tag}: boulders not sorted");
             }
@@ -422,15 +600,15 @@ mod tests {
     }
 
     #[test]
-    fn extents_stay_inside_the_cluster_and_under_the_screen_top() {
+    fn bounds_stay_inside_the_cluster_and_under_the_screen_top() {
         for name in fixtures::ALL {
             let w = testkit::world_of(name);
             for seed in 0..50u64 {
                 let sc = new_scene(&w, seed, 0).scene;
                 for c in &sc.corals {
                     let span = sc.clusters[cluster_of(&sc, c.x)];
-                    let (hw, h) = c.extent();
-                    assert!(c.x - hw >= span.0 - 1e-9 && c.x + hw <= span.1 + 1e-9, "{name} s{seed}: {c:?} sticks out of {span:?}");
+                    let Bounds { left, right, up: h } = c.bounds();
+                    assert!(c.x - left >= span.0 - 1e-9 && c.x + right <= span.1 + 1e-9, "{name} s{seed}: {c:?} sticks out of {span:?}");
                     assert!(c.base_y - h >= top_of(&w, span), "{name} s{seed}: {c:?} above the screen");
                 }
             }
@@ -448,15 +626,24 @@ mod tests {
                 let mut on_rock = vec![0; sc.clusters.len()];
                 for c in &sc.corals {
                     let i = cluster_of(sc, c.x);
-                    let b = &sc.boulders[i];
+                    let (x0, x1) = sc.clusters[i];
+                    let rocks: Vec<&Boulder> = sc.boulders.iter().filter(|b| b.x >= x0 && b.x <= x1).collect();
                     if (c.base_y - (s.terrain.ground(c.x) + 3.0)).abs() < 1e-9 {
                         sand += 1;
-                        assert!((c.x - b.x).abs() >= 0.9 * b.rx - 1e-9, "{name} s{seed}: sand coral hidden by its boulder");
+                        for b in rocks {
+                            assert!((c.x - b.x).abs() >= sand_clear(c, b) * b.rx - 1e-9, "{name} s{seed}: {c:?} stands in {b:?}");
+                            // Only a low brain coral may stand before a boulder.
+                            let before = (c.x - b.x).abs() < 0.9 * b.rx - 1e-9;
+                            assert!(!before || (c.kind == CoralKind::Brain && c.size < b.ry), "{name} s{seed}: {c:?} covers {b:?}");
+                        }
                     } else {
                         rock += 1;
                         on_rock[i] += 1;
                         assert!(c.kind.rockable(), "{name} s{seed}: {:?} on a rock", c.kind);
-                        assert!(b.holds(b.base_y(&s.terrain), c.x, c.base_y), "{name} s{seed}: {c:?} floats off {b:?}");
+                        // The whole foot of it, tubes included, stands on one boulder.
+                        let half = if c.kind == CoralKind::Tube { c.size / 2.0 - PX } else { 0.0 };
+                        let held = |b: &&Boulder| [c.x - half, c.x, c.x + half].iter().all(|&x| b.holds(b.base_y(&s.terrain), x, c.base_y));
+                        assert!(rocks.iter().any(held), "{name} s{seed}: {c:?} floats off {rocks:?}");
                     }
                 }
                 assert!(on_rock.iter().all(|&n| (1..=2).contains(&n)), "{name} s{seed}: rock corals {on_rock:?}");
@@ -502,6 +689,54 @@ mod tests {
             seen += new_scene(&w, seed, 0).scene.corals.iter().filter(|c| c.glows).count();
         }
         assert!(seen > 50, "glows never appear: {seen}");
+    }
+
+    /// Average (clusters, boulders, corals, share of the free floor) over 50 seeds.
+    fn averages(name: &str) -> (f64, f64, f64, f64) {
+        let w = testkit::world_of(name);
+        let mut sum = (0.0, 0.0, 0.0, 0.0);
+        for seed in 0..50u64 {
+            let s = new_scene(&w, seed, 0);
+            let sc = &s.scene;
+            sum.0 += sc.clusters.len() as f64;
+            sum.1 += sc.boulders.len() as f64;
+            sum.2 += sc.corals.len() as f64;
+            sum.3 += sc.clusters.iter().map(|c| c.1 - c.0).sum::<f64>() / testkit::free_floor(&w, &s.terrain, sc).max(1.0);
+        }
+        (sum.0 / 50.0, sum.1 / 50.0, sum.2 / 50.0, sum.3 / 50.0)
+    }
+
+    #[test]
+    fn the_big_layouts_get_a_dense_reef() {
+        for name in fixtures::ALL {
+            let (clusters, boulders, corals, share) = averages(name);
+            println!("{name}: {clusters:.1} clusters, {boulders:.1} boulders, {corals:.1} corals, {:.0}% of the free floor", 100.0 * share);
+        }
+        for (name, min_clusters, min_corals) in [("docked", 3.5, 11.0), ("wide-right", 3.5, 12.0), ("row3", 6.0, 20.0)] {
+            let (clusters, boulders, corals, _) = averages(name);
+            assert!(clusters >= min_clusters, "{name}: {clusters} clusters on average");
+            assert!(corals >= min_corals, "{name}: {corals} corals on average");
+            assert!(corals >= 3.0 * clusters, "{name}: {:.2} corals per cluster", corals / clusters);
+            assert!(boulders > clusters, "{name}: no pairs of boulders");
+        }
+    }
+
+    #[test]
+    fn corals_stand_on_both_sides_of_most_boulders() {
+        let (mut both, mut all) = (0, 0);
+        for name in ["docked", "wide-right", "row3"] {
+            let w = testkit::world_of(name);
+            for seed in 0..50u64 {
+                let sc = new_scene(&w, seed, 0).scene;
+                for &(x0, x1) in &sc.clusters {
+                    let main = sc.boulders.iter().filter(|b| b.x >= x0 && b.x <= x1).max_by(|a, b| a.ry.total_cmp(&b.ry)).unwrap();
+                    let (l, r) = sc.corals.iter().filter(|c| c.x >= x0 && c.x <= x1).fold((0, 0), |n, c| if c.x < main.x { (n.0 + 1, n.1) } else { (n.0, n.1 + 1) });
+                    both += (l > 0 && r > 0) as usize;
+                    all += 1;
+                }
+            }
+        }
+        assert!(both * 20 >= all * 19, "{both} of {all} clusters have corals on both sides");
     }
 
     #[test]

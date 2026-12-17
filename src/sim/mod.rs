@@ -5,7 +5,7 @@ mod scene;
 mod step;
 
 pub use place::{FloorPlan, Piece, PieceKind, Scene};
-pub use reef::{Boulder, Coral, CoralKind};
+pub use reef::{Boulder, Bounds, Coral, CoralKind};
 pub use scene::{new_scene, Species, SPECIES};
 
 use crate::geom::V2;

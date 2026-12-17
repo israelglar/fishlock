@@ -2,23 +2,25 @@
 //! palettes. Sizes come from the scene in mm and become art pixels on the 1.5 mm basis.
 
 use super::{coral_palette, h2, round, Pen};
+use crate::noise::n1;
 use crate::render::pixel::frame::PX;
 use crate::render::pixel::light::{hex, Rgb};
 use crate::rng::Rng;
 use crate::sim::{Coral, CoralKind};
 
-pub fn draw(p: &mut Pen, c: &Coral) {
+/// `ground(x)` is the local row of the first ground row in local column `x`.
+pub fn draw(p: &mut Pen, c: &Coral, ground: &dyn Fn(i32) -> i32) {
     let cs = coral_palette(c.palette);
     let mut rng = Rng::new(c.seed);
     let px = c.size / PX;
     match c.kind {
-        CoralKind::Branch => {
-            // Mockup angle -1.4..-1.75 (reef.rs's extent assumes it), width 3-4, depth 3-4.
-            let a = rng.range(-1.75, -1.4);
-            let (w, d) = (3 + ((c.seed >> 8) % 2) as i32, 3 + ((c.seed >> 16) % 2) as i32);
-            branch(p, &mut rng, (0.0, 0.0), a, round(px), w, &cs, d);
-        }
-        CoralKind::Brain => brain(p, round(px) as i32, &cs),
+        CoralKind::Branch => c.branch_strokes(&mut |s| {
+            p.line(s.from, s.to, s.width, |k| cs[if k < 0.34 { 2 } else if k > 0.7 { 0 } else { 1 }]);
+            if s.tip {
+                p.pl(s.to.0, s.to.1 - 1.0, cs[3]);
+            }
+        }),
+        CoralKind::Brain => brain(p, round(px) as i32, &cs, (c.seed % 997) as i32, ground),
         CoralKind::Tube => tubes(p, &mut rng, round(c.size / (5.0 * PX)).max(1.0) as i32, &cs),
         CoralKind::Fan => fan(p, &mut rng, round(px), &cs),
         CoralKind::Table => table(p, round(px), &cs),
@@ -29,26 +31,17 @@ fn rr(rng: &mut Rng, a: f64, b: f64) -> f64 {
     rng.range(a, b)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn branch(p: &mut Pen, rng: &mut Rng, at: (f64, f64), a: f64, l: f64, w: i32, cs: &[Rgb; 4], d: i32) {
-    let end = (at.0 + a.cos() * l, at.1 + a.sin() * l);
-    p.line(at, end, w, |k| cs[if k < 0.34 { 2 } else if k > 0.7 { 0 } else { 1 }]);
-    if d > 0 {
-        let n = 2 + usize::from(rng.f64() > 0.6);
-        for i in 0..n {
-            let turn = (i as f64 - (n as f64 - 1.0) / 2.0) * rr(rng, 0.55, 0.85) + rr(rng, -0.12, 0.12);
-            let len = l * rr(rng, 0.62, 0.85);
-            branch(p, rng, end, a + turn, len, (w - 1).max(1), cs, d - 1);
-        }
-    } else {
-        p.pl(end.0, end.1 - 1.0, cs[3]);
-    }
-}
-
-fn brain(p: &mut Pen, r: i32, cs: &[Rgb; 4]) {
+/// A dome lying on the sand. Its lower edge is uneven and follows the ground: the mockup's
+/// straight one would show.
+fn brain(p: &mut Pen, r: i32, cs: &[Rgb; 4], seed: i32, ground: &dyn Fn(i32) -> i32) {
     let rf = f64::from(r);
-    for y in -r..=2 {
-        for x in -r - 2..=r + 2 {
+    let lie = ground(0);
+    for x in -r - 2..=r + 2 {
+        let u = f64::from(x) / (rf + 2.0);
+        let dip = (2.6 * (1.0 - u.powi(4)) + 1.6 * (n1(f64::from(x) / 2.5, seed) - 0.5)).round().clamp(0.0, 3.0) as i32;
+        // Uphill it lies on the sand; downhill it reaches down to it.
+        let sand = (ground(x) - lie).clamp(0, 3) + dip;
+        for y in -r..sand {
             let (xf, yf) = (f64::from(x), f64::from(y));
             if (xf / (rf + 2.0)).powi(2) + (yf / rf).powi(2) < 1.0 {
                 let w = (xf * 0.95 + (yf * 0.8).sin() * 1.7).sin() * (yf * 0.7 + xf * 0.2).cos();
@@ -59,7 +52,7 @@ fn brain(p: &mut Pen, r: i32, cs: &[Rgb; 4]) {
                 if (xf / (rf + 2.0)).powi(2) + ((yf - 1.2) / rf).powi(2) >= 1.0 {
                     s = 3;
                 }
-                p.pl(xf, yf, cs[s.clamp(0, 3) as usize]);
+                p.pl(xf, yf + f64::from(lie), cs[s.clamp(0, 3) as usize]);
             }
         }
     }

@@ -258,7 +258,7 @@ fn coral_scene(c: Coral) -> Scene {
 }
 
 #[test]
-fn every_coral_stays_inside_its_extent() {
+fn every_coral_stays_inside_its_bounds() {
     let kinds = [CoralKind::Branch, CoralKind::Brain, CoralKind::Tube, CoralKind::Fan, CoralKind::Table];
     let r = rig("docked", 3);
     let x = r.spot(0, 80.0, 60.0).unwrap();
@@ -280,9 +280,10 @@ fn every_coral_stays_inside_its_extent() {
             let cells = diff_at(&with, &without, x, hw0);
             assert!(cells.len() > 20, "{kind:?} seed {seed} drew {} cells", cells.len());
             let (l, rt, top) = extent_mm(&with.frame, &cells);
-            let (hw, h) = c.extent();
-            assert!(l >= x - hw - TOL && rt <= x + hw + TOL, "{kind:?} seed {seed}: l {:.1} r {:.1} hw {hw:.1}", l - x, rt - x);
-            assert!(base - top <= h + TOL, "{kind:?} seed {seed}: height {:.1} > {h:.1}", base - top);
+            let b = c.bounds();
+            // One art pixel of slack: the anchor is rounded to a cell.
+            assert!(l >= x - b.left - PX && rt <= x + b.right + PX, "{kind:?} seed {seed}: l {:.1} r {:.1} of {b:?}", l - x, rt - x);
+            assert!(base - top <= b.up + 2.0 * PX, "{kind:?} seed {seed}: height {:.1} of {b:?}", base - top);
             for &(cx, cy) in &cells {
                 assert!(with.canvas.is_near(cx, cy));
             }
@@ -304,18 +305,19 @@ fn boulders_fill_their_ellipse_and_stay_inside_it() {
         let (l, rt, top) = extent_mm(&with.frame, &cells);
         assert!(l >= x - b.rx - TOL && rt <= x + b.rx + TOL, "boulder {i}: l {:.1} r {:.1}", l - x, rt - x);
         assert!(by - top <= b.ry + TOL && by - top >= 0.85 * b.ry, "boulder {i}: height {:.1} of {:.1}", by - top, b.ry);
-        // Everything the placement counts on as inside the silhouette is rock.
+        // Everything the placement counts on as inside the silhouette is drawn, down to the sand
+        // that may climb 3 rows up the flanks.
         let f = &with.frame;
         let mut held = 0;
         for cy in 0..with.canvas.h {
             for cx in 0..with.canvas.w {
-                if b.holds(by, f.col_x(cx), f.row_y(cy)) {
+                if b.holds(by, f.col_x(cx), f.row_y(cy)) && cy < f.first_row(t.ground(f.col_x(cx))) - 3 {
                     held += 1;
                     assert_ne!(with.canvas.get(cx, cy), without.canvas.get(cx, cy), "boulder {i}: ({cx},{cy}) inside `holds` is not drawn; by row {} anchor col {} u {:.2}", f.first_row(by), f.u(b.x).floor(), f.u(b.x));
                 }
             }
         }
-        assert!(held > 50);
+        assert!(held > 30, "boulder {i}: only {held} cells above the sand");
     }
 }
 
@@ -354,6 +356,24 @@ fn assert_buried(cols: &[(Option<i32>, Option<i32>)], what: &str) {
     let (l, r) = cols.split_at(cols.len() / 2);
     for side in [l, r] {
         assert!(side.iter().any(|c| c.1.is_some_and(|d| d < 0)), "{what}: no sand climbs one side: {cols:?}");
+    }
+}
+
+#[test]
+fn boulders_are_buried_in_the_sand() {
+    for name in ["docked", "row3"] {
+        for seed in 1..=8u64 {
+            let (m, c) = fixtures::by_name(name).unwrap();
+            let world = World::build(&m, &c);
+            let st = new_scene(&world, seed, 0);
+            let r = Rig { name, world, terrain: (*st.terrain).clone() };
+            for b in &st.scene.boulders {
+                let s = r.world.screens.iter().position(|s| s.visible.contains_x(b.x) && (s.visible.bottom() - r.terrain.ground(b.x)).abs() < 50.0).unwrap();
+                let sc = Scene { boulders: vec![*b], ..Scene::default() };
+                let (with, without) = (shot(&r, &r.terrain, s, &sc, ITEMS), shot(&r, &r.terrain, s, &sc, NO_PROPS));
+                assert_buried(&edges(&with, &without, &r.terrain, b.x, b.rx), &format!("{name} seed {seed} {b:?}"));
+            }
+        }
     }
 }
 
@@ -414,29 +434,60 @@ fn the_chest_is_the_mockups() {
     assert_eq!(cells, want);
 }
 
+/// Every starfish of a tank, screen by screen: (screen, x, rows below the ground line).
+fn all_stars(name: &'static str, seed: u64) -> (Rig, Scene, Vec<(usize, f64, i32)>) {
+    let (m, c) = fixtures::by_name(name).unwrap();
+    let world = World::build(&m, &c);
+    let st = new_scene(&world, seed, 0);
+    let r = Rig { name, world, terrain: (*st.terrain).clone() };
+    let mut out = Vec::new();
+    for s in 0..r.world.screens.len() {
+        let vp = Viewport::new(&r.world.screens[s], r.world.screens[s].px.w, r.world.screens[s].px.h);
+        let f = Frame::new(&r.terrain, st.scene_seed, &vp, art_px(&vp)).unwrap();
+        for (x, rows, _) in starfish(&st.scene, &r.terrain, &f, st.scene_seed) {
+            assert!(x - STAR_HALF_MM >= f.ox && x + STAR_HALF_MM <= f.ox + f64::from(f.w) * f.kx, "{name} seed {seed}: star cut by the screen");
+            assert!(f.first_row(r.terrain.ground(x)) + rows + 4 < f.h, "{name} seed {seed}: star cut by the bottom edge");
+            out.push((s, x, rows));
+        }
+    }
+    (r, (*st.scene).clone(), out)
+}
+
 #[test]
 fn starfish_lie_on_shown_sand_inside_one_screen() {
     let mut seen = 0;
     for name in ["docked", "wide-right", "row3", "wide-left"] {
         for seed in 1..=6u64 {
-            let (m, c) = fixtures::by_name(name).unwrap();
-            let world = World::build(&m, &c);
-            let st = new_scene(&world, seed, 0);
-            let r = Rig { name, world, terrain: (*st.terrain).clone() };
-            for s in 0..r.world.screens.len() {
-                let vp = Viewport::new(&r.world.screens[s], r.world.screens[s].px.w, r.world.screens[s].px.h);
-                let f = Frame::new(&r.terrain, st.scene_seed, &vp, art_px(&vp)).unwrap();
-                for (x, rows, _) in starfish(&st.scene, &r.terrain, &f, st.scene_seed) {
-                    seen += 1;
-                    assert!(r.terrain.shown(x) && x - STAR_HALF_MM >= f.ox && x + STAR_HALF_MM <= f.ox + f64::from(f.w) * f.kx);
-                    assert!((3..=8).contains(&rows));
-                    assert!(!r.terrain.rocky(x, r.terrain.ground(x) + f64::from(rows) * PX), "{name} seed {seed}: star on rock at {x}");
-                    assert!(st.scene.pieces.iter().all(|p| (p.x - x).abs() > p.kind.footprint().0 / 2.0));
-                }
+            let (r, scene, stars) = all_stars(name, seed);
+            for (_, x, rows) in stars {
+                seen += 1;
+                assert!(r.terrain.shown(x));
+                assert!((4..=13).contains(&rows));
+                assert!(!r.terrain.rocky(x, r.terrain.ground(x) + f64::from(rows) * PX), "{name} seed {seed}: star on rock at {x}");
+                assert!(scene.pieces.iter().all(|p| (p.x - x).abs() > p.kind.footprint().0 / 2.0));
+                assert!(scene.clusters.iter().all(|c| x < c.0 || x > c.1), "{name} seed {seed}: star under a reef");
             }
         }
     }
     assert!(seen > 10, "only {seen} starfish in all scenes");
+}
+
+#[test]
+fn starfish_are_few_apart_and_at_different_depths() {
+    let mut depths = std::collections::BTreeSet::new();
+    for name in fixtures::ALL {
+        for seed in 1..=30u64 {
+            let (_, _, stars) = all_stars(name, seed);
+            for (i, a) in stars.iter().enumerate() {
+                depths.insert(a.2);
+                // Screens that share no floor (the laptop under a monitor) have their own sand.
+                let near: Vec<f64> = stars.iter().enumerate().filter(|(k, b)| *k != i && b.0 == a.0).map(|(_, b)| (b.1 - a.1).abs()).collect();
+                assert!(near.iter().all(|&d| d >= 40.0), "{name} seed {seed}: stars {stars:?} pile up");
+                assert!(stars.iter().filter(|b| b.0 == a.0 && b.1 >= a.1 && b.1 < a.1 + 300.0).count() <= 2, "{name} seed {seed}: more than 2 stars in 300 mm: {stars:?}");
+            }
+        }
+    }
+    assert!(depths.len() >= 6, "stars all lie at the same depth: {depths:?}");
 }
 
 #[test]

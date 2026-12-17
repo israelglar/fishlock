@@ -19,7 +19,7 @@ use super::frame::{Frame, PX};
 use super::light::{hex, Light, Rgb};
 use crate::noise::hash2;
 use crate::rng::{mix, Rng};
-use crate::sim::{Piece, PieceKind, Scene};
+use crate::sim::{Bounds, Coral, Piece, PieceKind, Scene};
 use crate::terrain::Terrain;
 
 /// Mockup `h2` with JS `|0` truncation of its arguments.
@@ -123,18 +123,28 @@ pub fn paint(canvas: &mut Canvas, f: &Frame, light: &Light, terrain: &Terrain, s
             piece(canvas, f, light, terrain, p);
         }
     }
-    for b in &scene.boulders {
-        if b.x.is_finite() && b.rx.is_finite() && on_screen(f, b.x - b.rx, b.x + b.rx) {
-            let by = f.first_row(b.base_y(terrain));
-            let mut pen = Pen::new(canvas, f, light, f.u(b.x).floor() as i32, by);
-            boulder::draw(&mut pen, b);
+    for rock in [false, true] {
+        for b in &scene.boulders {
+            if b.x.is_finite() && b.rx.is_finite() && on_screen(f, b.x - b.rx, b.x + b.rx) {
+                let (ax, ay) = (f.u(b.x).floor() as i32, f.first_row(b.base_y(terrain)));
+                let ground = |x: i32| f.first_row(terrain.ground(f.col_x(ax + x))) - ay;
+                let mut pen = Pen::new(canvas, f, light, ax, ay);
+                if rock {
+                    boulder::draw(&mut pen, b, &ground);
+                } else {
+                    boulder::draw_sand(&mut pen, b, &ground);
+                }
+            }
         }
     }
-    for c in &scene.corals {
-        let (hw, _) = c.extent();
-        if c.x.is_finite() && c.base_y.is_finite() && on_screen(f, c.x - hw, c.x + hw) {
-            let mut pen = Pen::new(canvas, f, light, f.u(c.x).floor() as i32, f.first_row(c.base_y));
-            corals::draw(&mut pen, c);
+    // Where corals overlap, the tall stand behind the small.
+    let mut corals: Vec<(&Coral, Bounds)> = scene.corals.iter().map(|c| (c, c.bounds())).collect();
+    corals.sort_by(|a, b| b.1.up.total_cmp(&a.1.up));
+    for (c, b) in corals {
+        if c.x.is_finite() && c.base_y.is_finite() && on_screen(f, c.x - b.left, c.x + b.right) {
+            let (ax, ay) = (f.u(c.x).floor() as i32, f.first_row(c.base_y));
+            let ground = |x: i32| f.first_row(terrain.ground(f.col_x(ax + x))) - ay;
+            corals::draw(&mut Pen::new(canvas, f, light, ax, ay), c, &ground);
         }
     }
 }
@@ -161,26 +171,32 @@ fn piece(canvas: &mut Canvas, f: &Frame, light: &Light, terrain: &Terrain, p: &P
     }
 }
 
-/// Starfish: one per about 300 mm of tank, on shown sand, clear of pieces, boulders and anemones,
-/// the whole star inside one screen. (x, art rows below the ground line, colour index.)
+/// Starfish: one per about 300 mm of screen, on shown sand, clear of pieces, clusters and
+/// anemones, the whole star inside one screen. Never closer than `STAR_GAP_MM` to another, and
+/// never a third within `STAR_EVERY_MM`.
 const STAR_EVERY_MM: f64 = 300.0;
+const STAR_GAP_MM: f64 = 40.0;
 const STAR_HALF_MM: f64 = 12.0;
-const MAX_STARS: usize = 200;
+const MAX_STARS: usize = 50;
+/// How far below the ground line a star may lie, art rows.
+const STAR_ROWS: (i32, i32) = (4, 13);
 
+/// The starfish of this screen: (x, art rows below the ground line, colour index).
 fn starfish(scene: &Scene, terrain: &Terrain, f: &Frame, scene_seed: u64) -> Vec<(f64, i32, usize)> {
-    let width = terrain.x_max - terrain.x_min;
-    if !(width > 0.0) {
-        return Vec::new();
+    let (x0, x1) = (f.ox + STAR_HALF_MM, f.ox + f64::from(f.w) * f.kx - STAR_HALF_MM);
+    let mut out: Vec<(f64, i32, usize)> = Vec::new();
+    if !(x1 > x0) {
+        return out;
     }
-    let mut rng = Rng::new(mix(scene_seed, 0x57A2_0001));
-    let n = ((width / STAR_EVERY_MM).round() as usize).min(MAX_STARS);
-    let mut out = Vec::new();
+    let mut rng = Rng::new(mix(mix(scene_seed, 0x57A2_0001), f.ox.to_bits()));
+    let n = (((x1 - x0) / STAR_EVERY_MM).round().max(1.0) as usize).min(MAX_STARS);
+    let colour = rng.next_u64() as usize % 4;
     for i in 0..n {
         for _ in 0..40 {
-            let x = rng.range(terrain.x_min, terrain.x_max);
-            let rows = 3 + (rng.next_u64() % 6) as i32;
-            if star_ok(scene, terrain, x) && x - STAR_HALF_MM >= f.ox && x + STAR_HALF_MM <= f.ox + f64::from(f.w) * f.kx {
-                out.push((x, rows, i % 4));
+            let x = rng.range(x0, x1);
+            let rows = STAR_ROWS.0 + (rng.next_u64() % (STAR_ROWS.1 - STAR_ROWS.0 + 1) as u64) as i32;
+            if star_ok(scene, terrain, f, x, rows) && spaced(&out, x) {
+                out.push((x, rows, (colour + i) % 4));
                 break;
             }
         }
@@ -188,17 +204,25 @@ fn starfish(scene: &Scene, terrain: &Terrain, f: &Frame, scene_seed: u64) -> Vec
     out
 }
 
-fn star_ok(scene: &Scene, terrain: &Terrain, x: f64) -> bool {
+/// Would a star at `x` keep its distance from the others and leave no 300 mm with three?
+fn spaced(stars: &[(f64, i32, usize)], x: f64) -> bool {
+    let mut xs: Vec<f64> = stars.iter().map(|s| s.0).chain([x]).collect();
+    xs.sort_by(|a, b| a.total_cmp(b));
+    xs.windows(2).all(|p| p[1] - p[0] >= STAR_GAP_MM) && xs.windows(3).all(|p| p[2] - p[0] > STAR_EVERY_MM)
+}
+
+fn star_ok(scene: &Scene, terrain: &Terrain, f: &Frame, x: f64, rows: i32) -> bool {
     let (a, b) = (x - STAR_HALF_MM, x + STAR_HALF_MM);
     let clear = |lo: f64, hi: f64| hi < a || lo > b;
-    if !samples(a, b).iter().all(|&s| terrain.shown(s)) {
+    let on = samples(a, b);
+    if !on.iter().all(|&s| terrain.shown(s)) || f.first_row(terrain.ground(x)) + rows + 5 >= f.h {
         return false;
     }
-    let y = terrain.ground_range(a, b).map_or(f64::INFINITY, |(_, low)| low) + 8.0 * PX;
-    scene.pieces.iter().all(|p| clear(p.x - p.kind.footprint().0 / 2.0 - 4.0, p.x + p.kind.footprint().0 / 2.0 + 4.0))
+    let y = terrain.ground(x) + f64::from(rows) * PX;
+    scene.pieces.iter().all(|p| clear(p.span().0 - 4.0, p.span().1 + 4.0))
         && scene.clusters.iter().all(|&(lo, hi)| clear(lo, hi))
         && scene.anemones.iter().all(|&e| clear(e - 14.0, e + 14.0))
-        && samples(a, b).iter().all(|&s| !terrain.rocky(s, y))
+        && on.iter().all(|&s| [-4.0, 0.0, 4.0].iter().all(|dy| !terrain.rocky(s, y + dy * PX)))
 }
 
 /// Sample points 4 mm apart from `a` to `b`, both ends included.
