@@ -132,8 +132,16 @@ impl Renderer for PixelRenderer {
     }
 
     fn draw(&mut self, state: &State, hour: f64, fb: &mut Framebuffer) -> Vec<RectPx> {
-        let Some(vp) = self.vp.clone() else { return Vec::new() };
-        let art = self.art.max(1);
+        // Borrow-free: take the viewport and light out of `self` for this frame and put them back.
+        let Some(vp) = self.vp.take() else { return Vec::new() };
+        let out = self.draw_frame(&vp, state, hour, fb);
+        self.vp = Some(vp);
+        out
+    }
+}
+
+impl PixelRenderer {
+    fn draw_frame(&mut self, vp: &Viewport, state: &State, hour: f64, fb: &mut Framebuffer) -> Vec<RectPx> {
         // Light: only a different Light rebuilds, so a steady day or night never does.
         let mut rebuild = self.backdrop.is_none() || self.last_scene != Some((state.segment, state.scene_seed));
         if self.hour.map(f64::to_bits) != Some(hour.to_bits()) || self.light.is_none() {
@@ -144,19 +152,26 @@ impl Renderer for PixelRenderer {
             }
             self.hour = Some(hour);
         }
-        let Some(light) = self.light.clone() else { return Vec::new() };
+        let Some(light) = self.light.take() else { return Vec::new() };
+        let out = self.compose(vp, &light, rebuild, state, fb);
+        self.light = Some(light);
+        out
+    }
+
+    fn compose(&mut self, vp: &Viewport, light: &Light, rebuild: bool, state: &State, fb: &mut Framebuffer) -> Vec<RectPx> {
+        let art = self.art.max(1);
         if rebuild {
-            self.backdrop = Some(build(&state.terrain, state.scene_seed, &vp, art, &light));
+            self.backdrop = Some(build(&state.terrain, state.scene_seed, vp, art, light));
             self.last_scene = Some((state.segment, state.scene_seed));
         }
         let Some(backdrop) = self.backdrop.as_ref() else { return Vec::new() };
         let mut cur = self.cur.take().unwrap_or_else(|| Canvas::new(0, 0));
         cur.copy_from(backdrop);
         // Cell -> depth for the dynamic things: same mapping as the backdrop.
-        if let Some(frame) = frame::Frame::new(&state.terrain, state.scene_seed, &vp, art) {
-            self.plants(&mut cur, state, &vp, &light, &frame);
-            self.fish(&mut cur, state, &vp, &light, &frame);
-            self.bubbles(&mut cur, state, &vp, &light, &frame);
+        if let Some(frame) = frame::Frame::new(&state.terrain, state.scene_seed, vp, art) {
+            self.plants(&mut cur, state, vp, light, &frame);
+            self.fish(&mut cur, state, vp, light, &frame);
+            self.bubbles(&mut cur, state, vp, light, &frame);
         }
         let bounds = fb.bounds();
         let mut out = Vec::new();
