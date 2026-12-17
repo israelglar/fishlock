@@ -1,6 +1,6 @@
 //! Jellyfish, ported from the mockup's `drawJel`: a translucent bell that pulses, a hem of dots,
-//! frilly tentacles and a bright rim, with a dithered halo of its own colour at night. Drawn behind
-//! pieces and rocks (the near mask), in front of far fish. Position and pulse both come from the
+//! frilly tentacles and a bright rim, with a dithered halo of its own colour at night. Drawn in front of
+//! rocks, pieces and far fish, behind plants and fish. Position and pulse both come from the
 //! 10 Hz plant tick (`Env::t`), so a jelly changes on one frame, not two.
 //!
 //! The animal is in mm, the sprite in art pixels around that anchor. Costs are kept down by drawing
@@ -78,7 +78,7 @@ fn draw(c: &mut Canvas, e: &Env, j: &Jelly, m: f64, night: f64) {
             }
             let sway = (t * 2.2 + j.phase - f64::from(i) * 0.32 + f64::from(k)).sin() * 1.2 * (f64::from(i) / 7.0);
             let px = (f64::from(x + k * 2) + sway).floor() as i32;
-            c.blend_far(px, y + 1 + i, c_k, a as f32);
+            c.blend(px, y + 1 + i, c_k, a as f32);
         }
     }
     // Bell: a half ellipse, rim row bright, a darker core in the lower middle.
@@ -89,13 +89,13 @@ fn draw(c: &mut Canvas, e: &Env, j: &Jelly, m: f64, night: f64) {
             let rim = f64::from(i) > t_a - 1.2;
             let core = f64::from(a.abs()) < r * 0.45 && f64::from(i) < h * 0.5;
             let (cc, alpha) = if rim { (col[2], 0.9 * m) } else { (col[usize::from(!core)], (o + 0.1 * m).min(1.0)) };
-            c.blend_far(x + a, y - i, cc, alpha as f32);
+            c.blend(x + a, y - i, cc, alpha as f32);
         }
     }
     // Hem dots.
     let mut a = -(r.floor() as i32);
     while f64::from(a) <= r {
-        c.blend_far(x + a, y + 1, col[2], (0.7 * m) as f32);
+        c.blend(x + a, y + 1, col[2], (0.7 * m) as f32);
         a += 2;
     }
 }

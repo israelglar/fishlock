@@ -287,6 +287,18 @@ mod tests {
     }
 
     #[test]
+    fn deep_zones_come_first_then_the_widest_shallow_one() {
+        let z = |deep| crate::terrain::Zone { x0: 0.0, x1: 1.0, floor_y: 0.0, depth: 0.0, deep };
+        let zones = [z(false), z(true), z(false), z(true)];
+        // The deep zones are so narrow that width alone would never give them one.
+        let widths = [900.0, 60.0, 1000.0, 60.0];
+        assert_eq!(share(&zones, &widths, 1), [0, 1, 0, 0]);
+        assert_eq!(share(&zones, &widths, 2), [0, 1, 0, 1]);
+        assert_eq!(share(&zones, &widths, 3), [0, 1, 1, 1]);
+        assert_eq!(share(&zones, &widths, 6), [2, 1, 2, 1]);
+    }
+
+    #[test]
     fn an_hour_of_drifting_stays_out_of_solid_and_inside_the_range() {
         let mut jellies = 0;
         for name in fixtures::scene_worlds() {
