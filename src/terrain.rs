@@ -412,18 +412,20 @@ impl Terrain {
         self.lut[i] + (self.lut[i + 1] - self.lut[i]) * t
     }
 
-    /// How deep inside a cliff wall the point is, mm from the open-water face; None outside walls.
+    /// How deep inside a cliff wall the point is, mm from the open-water face; None outside walls and
+    /// at or below the ground line (that is sand, not rock). The wall foot reaches down to the ground.
     pub fn wall(&self, x: f64, y: f64) -> Option<f64> {
         if !x.is_finite() || !y.is_finite() {
             return None;
         }
         for (c, w) in self.cliffs.iter().zip(&self.walls) {
-            if y < c.top_y || y > c.bottom_y {
+            if y < c.top_y {
                 continue;
             }
             let d = (x - c.x) * c.low_side;
             let t = w.at(y);
-            if d >= 0.0 && d < t {
+            // Below the cliff line the foot keeps its last thickness down to the sand, never into it.
+            if d >= 0.0 && d < t && y < self.ground(c.x + c.low_side * d.max(1e-6)) {
                 return Some(t - d);
             }
         }
@@ -674,6 +676,56 @@ mod tests {
             }
         }
         assert!(base_sum / n > top_sum / n + 5.0, "base {} top {}", base_sum / n, top_sum / n);
+    }
+
+    #[test]
+    fn wall_feet_reach_the_sand_with_no_water_gap() {
+        // Below the cliff line, under a wall's foot, everything down to the ground is solid.
+        let stairs = strips(&[(0.0, 250.0, 150.0), (250.0, 250.0, 330.0), (500.0, 250.0, 520.0), (750.0, 250.0, 700.0)]);
+        let worlds = [fixture_world("docked"), stairs, fixture_world("tiny")];
+        let mut checked = 0;
+        for (wi, w) in worlds.iter().enumerate() {
+            for seed in 0..24u64 {
+                let t = Terrain::new(w, seed);
+                for c in t.cliffs() {
+                    let foot = c.bottom_y + 0.5;
+                    let base = {
+                        let mut d = 0.0;
+                        while d < 100.0 && t.wall(c.x + c.low_side * d, c.bottom_y - 0.5).is_some() {
+                            d += 0.25;
+                        }
+                        d - 0.25
+                    };
+                    let mut d = 0.25;
+                    while d < base - 0.3 {
+                        let x = c.x + c.low_side * d;
+                        let mut y = foot;
+                        while y < t.ground(x) - 0.05 {
+                            assert!(t.solid(x, y), "world {wi} seed {seed}: water at ({x:.2},{y:.2}) under the wall, ground {:.2}", t.ground(x));
+                            y += 0.25;
+                        }
+                        checked += 1;
+                        d += 0.5;
+                    }
+                }
+            }
+        }
+        assert!(checked > 200, "{checked}");
+    }
+
+    #[test]
+    fn wall_is_none_at_or_below_the_ground() {
+        let w = fixture_world("docked");
+        for seed in 0..10u64 {
+            let t = Terrain::new(&w, seed);
+            for c in t.cliffs() {
+                for k in 1..60 {
+                    let x = c.x + c.low_side * f64::from(k) * 0.5;
+                    let g = t.ground(x);
+                    assert!(t.wall(x, g).is_none() && t.wall(x, g + 5.0).is_none(), "seed {seed} x {x}");
+                }
+            }
+        }
     }
 
     #[test]

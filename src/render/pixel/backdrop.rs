@@ -211,13 +211,48 @@ mod tests {
                     }
                 }
                 // No water below the sand: from a column's ground row down, every cell is solid.
-                // (A cliff wall may wiggle and leave notches above its own ground.)
                 for cx in 0..c.w {
                     let from = first_solid_row(&terrain, &vp, art, cx).max(0);
                     assert!((from..c.h).all(|cy| c.is_near(cx, cy)), "{name}: water below the ground in column {cx}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn wall_feet_have_no_water_between_rock_and_sand() {
+        let mut feet = 0;
+        for name in ["docked", "tiny", "mobile"] {
+            let world = world_of(name);
+            for seed in [1u64, 2, 3, 7] {
+                let terrain = Terrain::new(&world, seed);
+                for s in &world.screens {
+                    let vp = Viewport::new(s, s.px.w, s.px.h);
+                    let art = art_px(&vp);
+                    let c = build(&terrain, seed, &vp, art, &Light::at(12.0));
+                    let f = Frame::new(&terrain, seed, &vp, art).unwrap();
+                    for cx in 0..c.w {
+                        let x = f.col_x(cx);
+                        // Only where the wall is at its foot: at or below its cliff line. Overhangs higher up are fine.
+                        let foot_y = terrain
+                            .cliffs()
+                            .iter()
+                            .filter(|k| (x - k.x) * k.low_side >= 0.0 && terrain.wall(x, k.bottom_y + 0.5).is_some())
+                            .map(|k| k.bottom_y)
+                            .fold(f64::INFINITY, f64::min);
+                        if !foot_y.is_finite() {
+                            continue;
+                        }
+                        let ground_row = first_solid_row(&terrain, &vp, art, cx);
+                        for cy in f.first_row(foot_y).max(0)..ground_row.min(c.h) {
+                            feet += 1;
+                            assert!(c.is_near(cx, cy), "{name} seed {seed}: water cell ({cx},{cy}) between the wall foot and the sand");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(feet > 100, "{feet}");
     }
 
     #[test]
