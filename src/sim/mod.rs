@@ -1,9 +1,11 @@
 //! Pure deterministic tank. No X, no clock reads (except `now_ns`, used by callers), no HashMap.
 mod place;
+mod reef;
 mod scene;
 mod step;
 
-pub use place::{Boulder, Coral, CoralKind, FloorPlan, Piece, PieceKind, Scene};
+pub use place::{FloorPlan, Piece, PieceKind, Scene};
+pub use reef::{Boulder, Coral, CoralKind};
 pub use scene::{new_scene, Species, SPECIES};
 
 use crate::geom::V2;
@@ -50,7 +52,6 @@ pub struct State {
     pub fish: Vec<Fish>,
     pub bubbles: Vec<Bubble>,
     pub plants: Vec<Plant>,
-    pub vents: Vec<f64>,
     /// Set pieces, reef and bottom animals: fixed for the whole segment, built once in `new_scene`.
     pub scene: Arc<Scene>,
     /// Solid boundary of this scene. Built once in `new_scene`, never rebuilt while stepping.
@@ -204,7 +205,7 @@ mod tests {
     fn empty_world_makes_empty_scene() {
         let s = Sim::new(World::build(&[], &crate::config::Config::default()), 1, 100);
         assert_eq!(s.state.fish.len(), 0);
-        assert!(s.state.plants.is_empty() && s.state.vents.is_empty());
+        assert!(s.state.plants.is_empty() && s.state.scene.vents.is_empty());
     }
 
     #[test]
@@ -221,5 +222,51 @@ mod tests {
         s.advance_to(500);
         assert!(s.advance_to(499));
         assert_eq!(s.state.hash(), Sim::new(w, 3, 499).state.hash());
+    }
+}
+
+/// Helpers the scene tests share.
+#[cfg(test)]
+pub(crate) mod testkit {
+    use super::*;
+    use crate::fixtures;
+
+    pub fn world_of(name: &str) -> World {
+        let (m, c) = fixtures::by_name(name).unwrap();
+        World::build(&m, &c)
+    }
+
+    /// 1 mm columns that some screen owns and shows, as x of the column centre. Written from the
+    /// terrain's and world's public API, not from `FloorPlan`.
+    pub fn shown_floor(w: &World, t: &Terrain) -> Vec<f64> {
+        let mut out = Vec::new();
+        let mut x = w.x_min + 0.5;
+        while x < w.x_max {
+            let owned = w.screens.iter().filter(|s| !s.mirror).any(|s| {
+                s.visible.x <= x && x < s.visible.right() && (w.floor(x) - (s.visible.bottom() - crate::world::GROUND_MM)).abs() < 1e-6
+            });
+            if owned && t.shown(x) {
+                out.push(x);
+            }
+            x += 1.0;
+        }
+        out
+    }
+
+    /// x-ranges that the pieces, anemones, crab and eels take, from the finished scene alone.
+    pub fn first_steps(sc: &Scene) -> Vec<(f64, f64)> {
+        let mut v: Vec<(f64, f64)> = sc.pieces.iter().map(|p| (p.x - p.kind.footprint().0 / 2.0, p.x + p.kind.footprint().0 / 2.0)).collect();
+        v.extend(sc.anemones.iter().map(|&a| (a - 12.5, a + 12.5)));
+        v.extend(sc.crab);
+        if let (Some(lo), Some(hi)) = (sc.eels.iter().cloned().reduce(f64::min), sc.eels.iter().cloned().reduce(f64::max)) {
+            v.push((lo, hi));
+        }
+        v
+    }
+
+    /// Shown floor still free after the first three steps, mm (1 mm columns).
+    pub fn free_floor(w: &World, t: &Terrain, sc: &Scene) -> f64 {
+        let taken = first_steps(sc);
+        shown_floor(w, t).iter().filter(|&&x| !taken.iter().any(|&(a, b)| x >= a && x < b)).count() as f64
     }
 }

@@ -133,9 +133,9 @@ fn step_fish(terrain: &Terrain, s: &mut State) {
 }
 
 fn step_bubbles(terrain: &Terrain, s: &mut State) {
-    for i in 0..s.vents.len() {
+    for i in 0..s.scene.vents.len() {
         if s.rng.f64() < DT / 1.5 {
-            let x = s.vents[i] + s.rng.range(-3.0, 3.0);
+            let x = s.scene.vents[i] + s.rng.range(-3.0, 3.0);
             let r = s.rng.range(1.0, 2.5);
             let phase = s.rng.range(0.0, std::f64::consts::TAU);
             let pos = V2::new(x, terrain.ground(x) - 2.0);

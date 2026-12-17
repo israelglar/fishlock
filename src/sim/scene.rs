@@ -1,4 +1,4 @@
-use super::place::build_scene;
+use super::place::{build_scene, shown_width};
 use super::{Fish, Plant, Scene, State};
 use crate::geom::V2;
 use crate::rng::{mix, Rng};
@@ -18,10 +18,6 @@ pub const SPECIES: [Species; 3] = [
     Species { len: 24.0, min_speed: 20.0, max_speed: 55.0 }, // medium
     Species { len: 33.0, min_speed: 15.0, max_speed: 40.0 }, // large loner
 ];
-
-fn shown_width(world: &World) -> f64 {
-    world.screens.iter().filter(|s| !s.mirror).map(|s| s.visible.w).sum()
-}
 
 /// Some shown column has water. Hidden bezel columns count as water too, so they must not decide.
 fn has_shown_water(world: &World, terrain: &Terrain) -> bool {
@@ -101,7 +97,6 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
             fish: Vec::new(),
             bubbles: Vec::new(),
             plants: Vec::new(),
-            vents: Vec::new(),
             scene: Arc::new(Scene::default()),
             terrain,
             scene_seed,
@@ -136,9 +131,7 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
         let height = rng.range(40.0, 140.0).min(base_y - world.surface - 30.0).max(10.0);
         plants.push(Plant { x, base_y, height, phase: rng.range(0.0, std::f64::consts::TAU) });
     }
-    let n_vents = if shown > 600.0 { 3 } else { 1 };
-    let vents = (0..n_vents).filter_map(|_| random_open_ground_x(world, &terrain, &mut rng, 0.0)).collect();
-    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, vents, scene, terrain, scene_seed, rng }
+    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, scene, terrain, scene_seed, rng }
 }
 
 #[cfg(test)]
@@ -159,7 +152,7 @@ mod tests {
             let s = new_scene(&world, seed, 0);
             let t = &s.terrain;
             // A plant also needs ~3 mm of open water to either side of its stem.
-            let roots = s.plants.iter().map(|p| (p.x, 3.0, "plant")).chain(s.vents.iter().map(|&x| (x, 0.0, "vent")));
+            let roots = s.plants.iter().map(|p| (p.x, 3.0, "plant")).chain(s.scene.vents.iter().map(|&x| (x, 0.0, "vent")));
             for (x, side, what) in roots {
                 items += 1;
                 let g = t.ground(x);
@@ -177,7 +170,9 @@ mod tests {
         }
         assert!(items > 1000, "{items}");
         // Skipping is for the rare dead end, not the rule: nearly every wanted item is still placed.
-        let wanted: usize = (0..200u64).map(|_| ((shown_width(&world) / 80.0).round() as usize).clamp(3, 14) + 3).sum();
+        let plants_wanted = ((shown_width(&world) / 80.0).round() as usize).clamp(3, 14) * 200;
+        let vents: usize = (0..200u64).map(|s| new_scene(&world, s, 0).scene.vents.len()).sum();
+        let wanted = plants_wanted + vents;
         assert!(items * 100 >= wanted * 95, "{items} of {wanted}");
         assert!(bad.is_empty(), "{} under rock, e.g. {:?}", bad.len(), &bad[..bad.len().min(5)]);
     }

@@ -30,7 +30,7 @@ const DUNE_MAX: f64 = 20.0;
 const WALL_MIN: f64 = 6.0;
 const WALL_MAX: f64 = 45.0;
 /// Width of the eased shoulder on each side of a flattened footprint, mm.
-const FLAT_SHOULDER: f64 = 24.0;
+pub const FLAT_SHOULDER: f64 = 24.0;
 /// Wider than this is treated as a broken world, not a tank, mm.
 const MAX_SPAN: f64 = 50_000.0;
 /// Coordinates beyond this are garbage.
@@ -472,10 +472,9 @@ impl Terrain {
             hi = hi.max(g);
             x += 1.0;
         }
-        for g in [self.ground(x1)] {
-            lo = lo.min(g);
-            hi = hi.max(g);
-        }
+        let end = self.ground(x1);
+        lo = lo.min(end);
+        hi = hi.max(end);
         Some((lo, hi))
     }
 

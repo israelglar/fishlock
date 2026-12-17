@@ -1,8 +1,9 @@
 //! Seeded placement of the tank's set pieces (spec section 3, step 1), and the floor plan the
 //! later steps (animals, reef, plants) reserve their room from.
 use super::fnv;
+use super::reef::{build_reef, Boulder, Coral, CoralKind};
 use crate::rng::{mix, Rng};
-use crate::terrain::Terrain;
+use crate::terrain::{Terrain, FLAT_SHOULDER};
 use crate::world::World;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,42 +35,22 @@ pub struct Piece {
     pub seed: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Boulder {
-    pub x: f64,
-    pub rx: f64,
-    pub ry: f64,
-    pub seed: u64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CoralKind {
-    Branch,
-    Brain,
-    Tube,
-    Fan,
-    Table,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Coral {
-    pub kind: CoralKind,
-    pub x: f64,
-    pub base_y: f64,
-    pub size: f64,
-    pub palette: u8,
-    pub seed: u64,
-    pub glows: bool,
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scene {
     pub pieces: Vec<Piece>,
+    /// Reef boulders, ascending by x. `clusters[i]` is the x-range (mm) reserved for `boulders[i]`
+    /// and its corals: everything the cluster draws lies inside it.
     pub boulders: Vec<Boulder>,
+    pub clusters: Vec<(f64, f64)>,
+    /// Ascending by x.
     pub corals: Vec<Coral>,
+    /// Centre x of each anemone (25 mm wide).
     pub anemones: Vec<f64>,
+    /// One x per eel of the colony (4 to 6, inside 45 mm, at least 6 mm apart).
     pub eels: Vec<f64>,
+    /// x-range the crab walks (80 mm).
     pub crab: Option<(f64, f64)>,
+    /// Bubble vents: one at the chest, the others on free floor.
     pub vents: Vec<f64>,
 }
 
@@ -82,11 +63,9 @@ const CLIFF_CLEAR: f64 = 45.0;
 /// Ground may vary this much under a footprint before it counts as a slope, mm. Levelling
 /// then moves the ground by at most half of it.
 const MAX_VARIATION: f64 = 17.0;
-/// Candidate positions are tried this far apart, mm.
 /// Largest ground step per mm that still looks like one surface.
 const MAX_STEP: f64 = 3.0;
-/// Reach of a flattened footprint's eased shoulder, mm (terrain's `FLAT_SHOULDER`).
-const FLAT_REACH: f64 = 24.0;
+/// Candidate positions are tried this far apart, mm.
 const SCAN_STEP: f64 = 3.0;
 /// Stretches wider than this are a broken world.
 const MAX_SCAN: f64 = 50_000.0;
@@ -145,6 +124,12 @@ impl FloorPlan {
         v
     }
 
+    /// The same floor with only `reserved` taken: for a thing that may stand in front of what is
+    /// otherwise reserved (the crab walking before a wreck).
+    fn restricted(&self, reserved: Vec<(f64, f64)>) -> FloorPlan {
+        FloorPlan { stretches: self.stretches.clone(), reserved }
+    }
+
     pub fn reserve(&mut self, x0: f64, x1: f64) {
         if x0.is_finite() && x1.is_finite() && x1 > x0 {
             self.reserved.push((x0, x1));
@@ -157,8 +142,13 @@ impl FloorPlan {
 
     /// Total width of shown floor not reserved, mm.
     pub fn free_width(&self) -> f64 {
+        self.free_width_on(None)
+    }
+
+    /// Free width on one screen (all screens when None), mm.
+    pub fn free_width_on(&self, screen: Option<usize>) -> f64 {
         let mut total = 0.0;
-        for st in &self.stretches {
+        for st in self.stretches.iter().filter(|s| screen.is_none_or(|k| k == s.screen)) {
             let mut cuts: Vec<(f64, f64)> = self.reserved.iter().map(|&(a, b)| (a.max(st.x0), b.min(st.x1))).filter(|c| c.1 > c.0).collect();
             cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut covered = 0.0;
@@ -176,7 +166,8 @@ impl FloorPlan {
     }
 
     /// Every left edge where [x, x+width] lies in one free stretch (of `screen`, when given), keeps
-    /// `gap` from anything reserved and passes `ok(x0, x1)`; scanned every few mm.
+    /// `gap` from anything reserved and passes `ok(x0, x1)`; scanned every few mm, plus the exact
+    /// positions flush against a stretch end or a reserved span, so tight packing is possible.
     pub fn slots(&self, width: f64, gap: f64, screen: Option<usize>, ok: &dyn Fn(f64, f64) -> bool) -> Vec<f64> {
         let mut out = Vec::new();
         if !(width > 0.0) {
@@ -184,16 +175,25 @@ impl FloorPlan {
         }
         for st in self.stretches.iter().filter(|s| screen.is_none_or(|k| k == s.screen)) {
             let last = st.x1 - width;
+            let mut cands = Vec::new();
             let mut x = st.x0;
             while x <= last + 1e-9 {
-                if !self.blocked(x, x + width, gap) && ok(x, x + width) {
-                    out.push(x);
-                }
+                cands.push(x);
                 x += SCAN_STEP;
             }
             // The stretch's far end is always a candidate, whatever the step.
-            if last > st.x0 && (last - st.x0) % SCAN_STEP > 1e-9 && !self.blocked(last, st.x1, gap) && ok(last, st.x1) {
-                out.push(last);
+            cands.push(last);
+            for &(a, b) in &self.reserved {
+                cands.push(b + gap);
+                cands.push(a - gap - width);
+            }
+            let mut flush: Vec<f64> = cands.split_off(cands.len() - 1 - 2 * self.reserved.len());
+            flush.retain(|&x| x >= st.x0 && x <= last + 1e-9);
+            cands.extend(flush);
+            for x in cands {
+                if !self.blocked(x, x + width, gap) && ok(x, x + width) {
+                    out.push(x);
+                }
             }
         }
         out
@@ -202,12 +202,35 @@ impl FloorPlan {
     /// Picks one slot by seed and reserves it. Returns the footprint centre.
     pub fn take(&mut self, width: f64, gap: f64, screen: Option<usize>, rng: &mut Rng, ok: &dyn Fn(f64, f64) -> bool) -> Option<f64> {
         let slots = self.slots(width, gap, screen, ok);
+        self.take_from(&slots, width, rng)
+    }
+
+    fn take_from(&mut self, slots: &[f64], width: f64, rng: &mut Rng) -> Option<f64> {
         if slots.is_empty() {
             return None;
         }
         let x0 = slots[(rng.next_u64() % slots.len() as u64) as usize];
         self.reserve(x0, x0 + width);
         Some(x0 + width / 2.0)
+    }
+
+    /// Like `take`, but only among the slots flush against a stretch end or a reserved span (the
+    /// seed still picks which), so small things never split the floor the reef needs.
+    pub fn take_packed(&mut self, width: f64, gap: f64, screen: Option<usize>, rng: &mut Rng, ok: &dyn Fn(f64, f64) -> bool) -> Option<f64> {
+        let slots = self.slots(width, gap, screen, ok);
+        let edge = |x: f64| -> f64 {
+            let mut d = f64::INFINITY;
+            for st in self.stretches.iter().filter(|s| x >= s.x0 - 1e-9 && x + width <= s.x1 + 1e-9) {
+                d = d.min(x - st.x0).min(st.x1 - x - width);
+            }
+            for &(a, b) in &self.reserved {
+                d = d.min((x - gap - b).abs()).min((a - gap - x - width).abs());
+            }
+            d
+        };
+        let best = slots.iter().map(|&x| edge(x)).fold(f64::INFINITY, f64::min);
+        let flush: Vec<f64> = slots.into_iter().filter(|&x| edge(x) <= best + 1e-6).collect();
+        self.take_from(&flush, width, rng)
     }
 }
 
@@ -234,7 +257,7 @@ fn fit(world: &World, terrain: &Terrain, flats: &[Flat], kind: PieceKind, screen
     let mut level = (lo + hi) / 2.0;
     // Next to a piece already standing, share its level where the ground allows; two flat
     // floors at different heights need room between them to ease, or they show a step.
-    let near = flats.iter().map(|f| (f.dist(x0, x1), f)).filter(|(d, _)| *d < 2.0 * FLAT_REACH).min_by(|a, b| a.0.total_cmp(&b.0));
+    let near = flats.iter().map(|f| (f.dist(x0, x1), f)).filter(|(d, _)| *d < 2.0 * FLAT_SHOULDER).min_by(|a, b| a.0.total_cmp(&b.0));
     if let Some((d, f)) = near {
         level = f.level.clamp(lo, hi);
         if (level - f.level).abs() > MAX_STEP * d.max(1.0) * 0.8 {
@@ -317,9 +340,14 @@ fn place_one(
     None
 }
 
-/// How many pieces the tank wants: one per 450 mm of shown width, 1 to 3. Mirrors add nothing.
+/// Sum of the screens' visible widths, mm. Mirrors add nothing.
+pub(super) fn shown_width(world: &World) -> f64 {
+    world.screens.iter().filter(|s| !s.mirror).map(|s| s.visible.w).sum()
+}
+
+/// How many pieces the tank wants: one per 450 mm of shown width, 1 to 3.
 fn wanted_pieces(world: &World) -> usize {
-    let shown: f64 = world.screens.iter().filter(|s| !s.mirror).map(|s| s.visible.w).sum();
+    let shown = shown_width(world);
     if !shown.is_finite() {
         return 0;
     }
@@ -375,8 +403,138 @@ pub fn place_pieces(world: &World, terrain: &mut Terrain, plan: &mut FloorPlan, 
     pieces
 }
 
-/// The seeded scene for one segment. Levels the ground under what it places, so it takes the
-/// terrain while it is still being built.
+/// Clear of cliffs by this much at both ends, mm.
+const CLIFF_NEAR: f64 = 8.0;
+const EEL_WIDTH: f64 = 45.0;
+const CRAB_WIDTH: f64 = 80.0;
+const ANEMONE_WIDTH: f64 = 25.0;
+const VENT_WIDTH: f64 = 6.0;
+/// Clear floor between neighbouring bottom animals, anemones and vents, mm.
+const BOTTOM_GAP: f64 = 4.0;
+/// Shown width per anemone and per free-floor vent, mm.
+const PER_ANEMONE: f64 = 600.0;
+const PER_VENT: f64 = 600.0;
+/// Most glowing corals in one tank.
+const MAX_GLOWS: usize = 6;
+
+/// Floor in [x0, x1] where something `height` mm tall can stand: ground varies at most `max_var`,
+/// no cliff within a few mm, and no rock wall overhangs it.
+pub(super) fn open_ground(terrain: &Terrain, x0: f64, x1: f64, height: f64, max_var: f64) -> bool {
+    let Some((lo, hi)) = terrain.ground_range(x0, x1) else { return false };
+    if hi - lo > max_var || terrain.cliffs().iter().any(|c| c.x > x0 - CLIFF_NEAR && c.x < x1 + CLIFF_NEAR) {
+        return false;
+    }
+    let mut x = x0;
+    loop {
+        let g = terrain.ground(x);
+        let mut y = g - height;
+        while y <= g {
+            if terrain.wall(x, y).is_some() {
+                return false;
+            }
+            y += 5.0;
+        }
+        if x >= x1 {
+            return true;
+        }
+        x = (x + 5.0).min(x1);
+    }
+}
+
+/// Takes one slot of `width` on the screen that has the fewest of `counts` so far (random among
+/// ties), reserving it. Returns the footprint centre.
+fn take_spread(plan: &mut FloorPlan, rng: &mut Rng, counts: &mut [usize], width: f64, gap: f64, ok: &dyn Fn(f64, f64) -> bool) -> Option<f64> {
+    let mut order: Vec<(usize, u64, usize)> = plan.screens().into_iter().map(|s| (counts[s], rng.next_u64(), s)).collect();
+    order.sort();
+    for (_, _, s) in order {
+        if let Some(cx) = plan.take_packed(width, gap, Some(s), rng, ok) {
+            counts[s] += 1;
+            return Some(cx);
+        }
+    }
+    None
+}
+
+/// Slot for a bottom animal of `width`: free floor first; failing that, the floor in front of a
+/// set piece (never the chest) and clear of the animals already placed.
+fn bottom_slot(plan: &mut FloorPlan, rng: &mut Rng, chest: Option<(f64, f64)>, taken: &[(f64, f64)], width: f64, ok: &dyn Fn(f64, f64) -> bool) -> Option<(f64, f64)> {
+    if let Some(cx) = plan.take_packed(width, BOTTOM_GAP, None, rng, ok) {
+        return Some((cx - width / 2.0, cx + width / 2.0));
+    }
+    let keep: Vec<(f64, f64)> = chest.into_iter().chain(taken.iter().copied()).collect();
+    let slots = plan.restricted(keep).slots(width, BOTTOM_GAP, None, ok);
+    if slots.is_empty() {
+        return None;
+    }
+    let x0 = slots[(rng.next_u64() % slots.len() as u64) as usize];
+    plan.reserve(x0, x0 + width);
+    Some((x0, x0 + width))
+}
+
+/// Eel colony then crab path. Both are optional so a small floor can give them up for the anemone.
+fn place_bottom(world: &World, terrain: &Terrain, plan: &mut FloorPlan, rng: &mut Rng, chest: Option<(f64, f64)>, eels: bool, crab: bool) -> (Vec<f64>, Option<(f64, f64)>) {
+    let deep_enough = |x0: f64| terrain.ground(x0) - 30.0 >= world.surface;
+    let mut taken: Vec<(f64, f64)> = Vec::new();
+    let mut eel_xs = Vec::new();
+    if eels {
+        let ok = |a: f64, b: f64| deep_enough(a) && open_ground(terrain, a, b, 30.0, 12.0);
+        if let Some((x0, x1)) = bottom_slot(plan, rng, chest, &taken, EEL_WIDTH, &ok) {
+            let n = 4 + (rng.next_u64() % 3) as usize;
+            let step = (EEL_WIDTH - 5.0) / (n - 1) as f64;
+            eel_xs = (0..n).map(|i| x0 + 2.5 + i as f64 * step + rng.range(-1.0, 1.0)).collect();
+            taken.push((x0, x1));
+        }
+    }
+    let mut crab_run = None;
+    if crab {
+        let ok = |a: f64, b: f64| deep_enough(a) && open_ground(terrain, a, b, 15.0, 16.0);
+        crab_run = bottom_slot(plan, rng, chest, &taken, CRAB_WIDTH, &ok);
+    }
+    (eel_xs, crab_run)
+}
+
+/// Anemones, `count` of them, spread over the screens. The first must fit, or the caller retries
+/// with fewer animals; the rest are simply skipped when there is no room.
+fn place_anemones(terrain: &Terrain, plan: &mut FloorPlan, rng: &mut Rng, count: usize, n_screens: usize) -> Vec<f64> {
+    let ok = |a: f64, b: f64| open_ground(terrain, a, b, 15.0, 8.0);
+    let mut per_screen = vec![0usize; n_screens];
+    let mut out = Vec::new();
+    for _ in 0..count {
+        match take_spread(plan, rng, &mut per_screen, ANEMONE_WIDTH, BOTTOM_GAP, &ok) {
+            Some(cx) => out.push(cx),
+            None => break,
+        }
+    }
+    out
+}
+
+/// Glowing corals: tubes and fans only, up to `MAX_GLOWS`, picked by seed.
+fn pick_glows(corals: &mut [Coral], rng: &mut Rng) {
+    let mut idx: Vec<usize> = (0..corals.len()).filter(|&i| matches!(corals[i].kind, CoralKind::Tube | CoralKind::Fan)).collect();
+    shuffle(&mut idx, rng);
+    let n = (2 + (rng.next_u64() % (MAX_GLOWS as u64 - 1)) as usize).min(idx.len());
+    for &i in &idx[..n] {
+        corals[i].glows = true;
+    }
+}
+
+/// Bubble vents: one at the chest, then one per 600 mm of shown width on floor nothing else took.
+fn place_vents(terrain: &Terrain, plan: &mut FloorPlan, rng: &mut Rng, chest: Option<f64>, shown: f64, n_screens: usize) -> Vec<f64> {
+    let mut vents: Vec<f64> = chest.into_iter().collect();
+    // Bubbles rise from the root, so no rock may hang just above it.
+    let ok = |a: f64, b: f64| open_ground(terrain, a, b, 12.0, 6.0);
+    let mut per_screen = vec![0usize; n_screens];
+    for _ in 0..(shown / PER_VENT).round() as usize {
+        match take_spread(plan, rng, &mut per_screen, VENT_WIDTH, BOTTOM_GAP, &ok) {
+            Some(cx) => vents.push(cx),
+            None => break,
+        }
+    }
+    vents
+}
+
+/// The seeded scene for one segment, in the spec's order, every step drawing from one floor plan.
+/// Levels the ground under what it places, so it takes the terrain while it is still being built.
 pub fn build_scene(world: &World, terrain: &mut Terrain, scene_seed: u64) -> Scene {
     let mut scene = Scene::default();
     if terrain.zones().is_empty() {
@@ -385,6 +543,29 @@ pub fn build_scene(world: &World, terrain: &mut Terrain, scene_seed: u64) -> Sce
     let mut rng = Rng::new(mix(scene_seed, SCENE_LANE));
     let mut plan = FloorPlan::new(world, terrain);
     scene.pieces = place_pieces(world, terrain, &mut plan, &mut rng);
+    let chest = scene.pieces.iter().find(|p| p.kind == PieceKind::Chest).map(|p| (p.x - p.kind.footprint().0 / 2.0, p.x + p.kind.footprint().0 / 2.0));
+    let shown = shown_width(world);
+    let n_screens = world.screens.len();
+    let wanted = ((shown / PER_ANEMONE).round() as usize).max(1);
+    // A floor too small for everything gives up the crab, then the eels, before the anemone.
+    for (eels, crab) in [(true, true), (true, false), (false, false)] {
+        let mut trial = plan.clone();
+        let mut r = rng.clone();
+        let (e, c) = place_bottom(world, terrain, &mut trial, &mut r, chest, eels, crab);
+        let anemones = place_anemones(terrain, &mut trial, &mut r, wanted, n_screens);
+        if anemones.is_empty() && (eels || crab) {
+            continue;
+        }
+        (plan, rng) = (trial, r);
+        (scene.eels, scene.crab, scene.anemones) = (e, c, anemones);
+        break;
+    }
+    let reef = build_reef(world, terrain, &mut plan, &mut rng);
+    scene.boulders = reef.boulders;
+    scene.clusters = reef.clusters;
+    scene.corals = reef.corals;
+    pick_glows(&mut scene.corals, &mut rng);
+    scene.vents = place_vents(terrain, &mut plan, &mut rng, chest.map(|c| (c.0 + c.1) / 2.0), shown, n_screens);
     scene
 }
 
@@ -398,6 +579,11 @@ impl Scene {
             f(h, p.x);
             fnv(h, p.flip as u64);
             fnv(h, p.seed);
+        }
+        fnv(h, self.clusters.len() as u64);
+        for &(a, b) in &self.clusters {
+            f(h, a);
+            f(h, b);
         }
         fnv(h, self.boulders.len() as u64);
         for b in &self.boulders {
@@ -437,7 +623,7 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::fixtures;
-    use crate::sim::new_scene;
+    use crate::sim::{new_scene, testkit};
     use crate::terrain::Terrain;
     use std::sync::Arc;
 
@@ -634,15 +820,225 @@ mod tests {
         use crate::geom::{RectMm, RectPx};
         use crate::layout::Source;
         let empty = World::build(&[], &crate::config::Config::default());
-        assert_eq!(new_scene(&empty, 1, 0).scene.pieces.len(), 0);
+        assert_eq!(*new_scene(&empty, 1, 0).scene, Scene::default());
         for (w, h) in [(20.0, 20.0), (f64::NAN, 100.0), (300.0, f64::NAN), (300.0, 10.0)] {
             let visible = RectMm { x: 0.0, y: 0.0, w, h };
             let outer = visible.grow(8.0, 8.0, 8.0, 8.0);
             let sc = crate::world::Screen { px: RectPx::new(0, 0, 100, 100), visible, outer, mirror: false };
             let world = World { screens: vec![sc], surface: -8.0, x_min: outer.x, x_max: outer.right(), source: Source::Auto };
             for seed in 0..5 {
-                let _ = new_scene(&world, seed, 0).scene.pieces.len();
+                let sc = new_scene(&world, seed, 0).scene;
+                for x in sc.anemones.iter().chain(&sc.eels).chain(&sc.vents).chain(sc.crab.iter().flat_map(|c| [&c.0, &c.1])) {
+                    assert!(x.is_finite() && *x >= world.x_min && *x <= world.x_max, "{w} x {h}: {x}");
+                }
+                assert!(sc.clusters.len() == sc.boulders.len());
             }
+        }
+    }
+
+    const BIG: [&str; 3] = ["docked", "wide-right", "row3"];
+
+    fn overlaps(a: (f64, f64), b: (f64, f64)) -> bool {
+        a.0 < b.1 && b.0 < a.1
+    }
+
+    fn eel_span(sc: &Scene) -> Option<(f64, f64)> {
+        let lo = sc.eels.iter().cloned().reduce(f64::min)?;
+        let hi = sc.eels.iter().cloned().reduce(f64::max)?;
+        Some((lo, hi))
+    }
+
+    #[test]
+    fn crab_and_eels_are_on_nearly_every_big_layout() {
+        for name in BIG {
+            let w = world_of(name);
+            let (mut crabs, mut eels) = (0, 0);
+            for seed in 0..50u64 {
+                let sc = scene_of(&w, seed).0;
+                if let Some((a, b)) = sc.crab {
+                    crabs += 1;
+                    assert!((b - a - 80.0).abs() < 1e-6, "{name} s{seed}: crab {a}..{b}");
+                }
+                if !sc.eels.is_empty() {
+                    eels += 1;
+                    assert!((4..=6).contains(&sc.eels.len()), "{name} s{seed}: {} eels", sc.eels.len());
+                    let (lo, hi) = eel_span(&sc).unwrap();
+                    assert!(hi - lo <= 45.0, "{name} s{seed}: colony {}", hi - lo);
+                    let mut xs = sc.eels.clone();
+                    xs.sort_by(|a, b| a.total_cmp(b));
+                    assert!(xs.windows(2).all(|p| p[1] - p[0] >= 6.0), "{name} s{seed}: {xs:?}");
+                }
+            }
+            assert!(crabs >= 45 && eels >= 45, "{name}: crab {crabs} eels {eels} of 50");
+        }
+    }
+
+    #[test]
+    fn anemones_one_per_600mm_at_least_one() {
+        for name in fixtures::ALL {
+            let w = world_of(name);
+            let shown: f64 = w.screens.iter().filter(|s| !s.mirror).map(|s| s.visible.w).sum();
+            let wanted = ((shown / 600.0).round() as usize).max(1);
+            for seed in 0..50u64 {
+                let n = scene_of(&w, seed).0.anemones.len();
+                assert!(n >= 1 && n <= wanted, "{name} s{seed}: {n} of {wanted}");
+                if BIG.contains(&name) {
+                    assert_eq!(n, wanted, "{name} s{seed}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_overlaps_what_it_may_not() {
+        for name in fixtures::ALL {
+            let w = world_of(name);
+            for seed in 0..50u64 {
+                let sc = scene_of(&w, seed).0;
+                let pieces: Vec<(f64, f64)> = sc.pieces.iter().map(span).collect();
+                let anem: Vec<(f64, f64)> = sc.anemones.iter().map(|&a| (a - 12.5, a + 12.5)).collect();
+                let colony = eel_span(&sc).map(|(a, b)| (a - 2.5, b + 2.5));
+                let animals: Vec<(f64, f64)> = sc.crab.into_iter().chain(colony).collect();
+                let chests: Vec<(f64, f64)> = sc.pieces.iter().filter(|p| p.kind == PieceKind::Chest).map(span).collect();
+                let tag = format!("{name} s{seed}");
+                // Clusters keep clear of everything.
+                for (i, &c) in sc.clusters.iter().enumerate() {
+                    for (what, list) in [("piece", &pieces), ("anemone", &anem), ("animal", &animals)] {
+                        assert!(list.iter().all(|&o| !overlaps(c, o)), "{tag}: cluster {c:?} on a {what}");
+                    }
+                    assert!(sc.clusters[i + 1..].iter().all(|&o| !overlaps(c, o)), "{tag}: clusters overlap");
+                }
+                // Anemones keep clear of pieces, animals and each other.
+                for (i, &a) in anem.iter().enumerate() {
+                    assert!(pieces.iter().chain(&animals).all(|&o| !overlaps(a, o)), "{tag}: anemone on something");
+                    assert!(anem[i + 1..].iter().all(|&o| !overlaps(a, o)), "{tag}: anemones overlap");
+                }
+                // Crab and eels may stand before a piece, but never the chest or each other.
+                for &a in &animals {
+                    assert!(chests.iter().all(|&c| !overlaps(a, c)), "{tag}: animal on the chest");
+                }
+                if let (Some(c), Some(e)) = (sc.crab, colony) {
+                    assert!(!overlaps(c, e), "{tag}: crab in the colony");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn animals_and_anemones_stand_on_open_level_floor() {
+        for name in fixtures::ALL {
+            let w = world_of(name);
+            for seed in 0..50u64 {
+                let (sc, t, _) = scene_of(&w, seed);
+                let tag = format!("{name} s{seed}");
+                let mut runs: Vec<((f64, f64), f64, f64)> = sc.anemones.iter().map(|&a| ((a - 12.5, a + 12.5), 15.0, 8.0)).collect();
+                runs.extend(sc.crab.map(|c| (c, 15.0, 16.0)));
+                runs.extend(eel_span(&sc).map(|(a, b)| ((a - 2.5, b + 2.5), 30.0, 12.0)));
+                for ((x0, x1), h, var) in runs {
+                    let (lo, hi) = t.ground_range(x0, x1).unwrap();
+                    assert!(hi - lo <= var + 1e-9, "{tag}: ground varies {} across {x0}..{x1}", hi - lo);
+                    assert!(t.cliffs().iter().all(|c| c.x < x0 || c.x > x1), "{tag}: across a cliff");
+                    let mut x = x0;
+                    while x <= x1 {
+                        let mut y = 0.0;
+                        while y <= h {
+                            assert!(t.wall(x, t.ground(x) - y).is_none(), "{tag}: under a wall at {x}");
+                            y += 3.0;
+                        }
+                        x += 3.0;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn everything_stands_on_shown_floor_inside_the_world() {
+        for name in fixtures::ALL {
+            let w = world_of(name);
+            for seed in 0..50u64 {
+                let (sc, t, _) = scene_of(&w, seed);
+                let shown: std::collections::BTreeSet<i64> = testkit::shown_floor(&w, &t).iter().map(|x| x.floor() as i64).collect();
+                let mut spans: Vec<(f64, f64)> = sc.clusters.clone();
+                spans.extend(sc.anemones.iter().map(|&a| (a - 12.5, a + 12.5)));
+                spans.extend(sc.crab);
+                spans.extend(eel_span(&sc));
+                spans.extend(sc.vents.iter().map(|&v| (v - 1.0, v + 1.0)));
+                for (a, b) in spans {
+                    assert!(a >= w.x_min && b <= w.x_max, "{name} s{seed}: {a}..{b} outside the world");
+                    let mut x = a.ceil();
+                    while x + 0.5 < b {
+                        assert!(shown.contains(&(x as i64)), "{name} s{seed}: {a}..{b} off the shown floor at {x}");
+                        x += 1.0;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reef_takes_at_most_60_percent_and_on_big_layouts_at_least_40_on_average() {
+        for name in fixtures::ALL {
+            let w = world_of(name);
+            let mut sum = 0.0;
+            for seed in 0..50u64 {
+                let s = new_scene(&w, seed, 0);
+                let free = testkit::free_floor(&w, &s.terrain, &s.scene);
+                let used: f64 = s.scene.clusters.iter().map(|c| c.1 - c.0).sum();
+                assert!(used <= 0.6 * free + 1e-6, "{name} s{seed}: {used} of {free}");
+                sum += if free > 0.0 { used / free } else { 0.0 };
+            }
+            if BIG.contains(&name) {
+                assert!(sum / 50.0 >= 0.40, "{name}: average {:.3}", sum / 50.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_chest_has_a_vent_and_the_other_vents_stand_on_free_floor() {
+        for name in fixtures::ALL {
+            let w = world_of(name);
+            for seed in 0..50u64 {
+                let sc = scene_of(&w, seed).0;
+                for chest in sc.pieces.iter().filter(|p| p.kind == PieceKind::Chest) {
+                    assert!(sc.vents.iter().any(|&v| (v - chest.x).abs() <= 25.0), "{name} s{seed}: chest without a vent");
+                }
+                let others: Vec<f64> = sc.vents.iter().copied().filter(|&v| !sc.pieces.iter().any(|p| p.kind == PieceKind::Chest && (v - p.x).abs() <= 25.0)).collect();
+                for v in others {
+                    let o = (v - 3.0, v + 3.0);
+                    assert!(sc.pieces.iter().map(span).chain(sc.clusters.iter().copied()).all(|b| !overlaps(o, b)), "{name} s{seed}: vent {v} on something");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn same_inputs_same_scene_everywhere_and_the_hash_covers_the_new_lists() {
+        for name in fixtures::ALL {
+            let w = world_of(name);
+            for seed in [1u64, 2, 3] {
+                assert_eq!(new_scene(&w, seed, 0).scene, new_scene(&w, seed, 0).scene, "{name} s{seed}");
+            }
+        }
+        let w = world_of("row3");
+        let base = new_scene(&w, 5, 0);
+        assert!(!base.scene.corals.is_empty() && !base.scene.boulders.is_empty() && !base.scene.anemones.is_empty() && !base.scene.eels.is_empty() && base.scene.crab.is_some());
+        let edits: [(&str, fn(&mut Scene)); 8] = [
+            ("coral", |s| s.corals[0].x += 1.0),
+            ("glow", |s| s.corals[0].glows = !s.corals[0].glows),
+            ("boulder", |s| s.boulders[0].rx += 1.0),
+            ("cluster", |s| s.clusters[0].0 += 1.0),
+            ("anemone", |s| s.anemones[0] += 1.0),
+            ("eel", |s| s.eels[0] += 1.0),
+            ("crab", |s| s.crab.as_mut().unwrap().0 += 1.0),
+            ("palette", |s| s.corals[0].palette = (s.corals[0].palette + 1) % 6),
+        ];
+        for (what, edit) in edits {
+            let mut st = new_scene(&w, 5, 0);
+            let mut sc = (*st.scene).clone();
+            edit(&mut sc);
+            st.scene = Arc::new(sc);
+            assert_ne!(base.hash(), st.hash(), "hash ignores {what}");
         }
     }
 
