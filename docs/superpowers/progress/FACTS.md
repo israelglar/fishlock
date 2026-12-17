@@ -15,3 +15,9 @@
 - The saver must full-redraw after Expose/Map: picom drops the area under the password box.
 - xsecurelock restarts every saver on wake and on monitor changes, so start-up time (fast-forward + backdrop) is what the
   user sees as black.
+- The live setup (wide + laptop) uses automatic placement: wide at (0, 0), laptop at (813, 118) mm. `layout.toml`'s `default`
+  profile is refused there with `no monitor for DUS-2700-00000001 #0`, which is correct.
+- According to the X server source, RandR monitors report the output's mm size unrotated for rotated screens. Read in the
+  source, not tested on a rotated screen; `layout::sane_size` handles both cases.
+- xsecurelock can be running while a phase works (Israel's screen was locked overnight). `smoke` and `install.sh` are fine then.
+- `pgrep -f fishlock` also matches xss-lock, the locker wrapper and the orchestrator itself: never `pkill` by that name.
