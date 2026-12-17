@@ -1,6 +1,7 @@
 pub mod backdrop;
 pub mod sprites;
 pub mod light;
+pub mod canvas;
 
 use self::backdrop::{art_px, backdrop, BUBBLE, BUBBLE_HI, PLANT_A, PLANT_B, PLANT_LEAF};
 use self::sprites::SPRITES;
