@@ -80,10 +80,8 @@ impl World {
     }
 
     fn clamp_x(&self, x: f64) -> f64 {
-        if self.x_max <= self.x_min {
-            return self.x_min;
-        }
-        x.clamp(self.x_min, self.x_max - 1e-9)
+        let hi = (self.x_max - 1e-9).max(self.x_min);
+        x.clamp(self.x_min, hi)
     }
 
     /// Height field of the tank bottom (outer rects), interpolated across horizontal gaps.
@@ -351,5 +349,30 @@ mod tests {
         let m2 = MonitorInfo { x: 0, y: 1000, w_px: 1000, h_px: 1000, w_mm: 100.0, h_mm: 300.0, edid: None };
         let w = World::build(&[m, m2], &Config::default());
         assert!(w.screens[0].visible.bottom() <= w.screens[1].visible.y);
+    }
+
+    #[test]
+    fn implausible_edid_tv_shows_water() {
+        let tv = MonitorInfo { x: 0, y: 0, w_px: 3840, h_px: 2160, w_mm: 16.0, h_mm: 9.0, edid: None };
+        let lap = MonitorInfo { x: 3840, y: 0, w_px: 2560, h_px: 1600, w_mm: 344.0, h_mm: 215.0, edid: None };
+        assert!(World::build(&[tv.clone()], &Config::default()).water_area_mm2() > 0.0);
+        assert!(World::build(&[tv, lap], &Config::default()).water_area_mm2() > 0.0);
+    }
+
+    #[test]
+    fn tiny_width_world_never_panics() {
+        for w in [0.0, 1e-12, 1e-10, 1e-9, 2e-9, 1e-3] {
+            let r = RectMm { x: 100.0, y: 0.0, w, h: 50.0 };
+            let w = World {
+                screens: vec![Screen { px: RectPx::new(0, 0, 10, 10), visible: r, outer: r, mirror: false }],
+                surface: 0.0,
+                x_min: r.x,
+                x_max: r.right(),
+                source: Source::Auto,
+            };
+            assert!(w.floor(100.0).is_finite());
+            assert!(w.seabed(1e6).is_finite());
+            assert!(w.water_area_mm2().is_finite());
+        }
     }
 }

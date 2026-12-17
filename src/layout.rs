@@ -48,9 +48,27 @@ pub struct Placement {
     pub rejected: Vec<(String, String)>,
 }
 
+/// Below this a reported physical side is an EDID aspect ratio (16x9 mm), not a size.
+const MIN_PLAUSIBLE_MM: f64 = 50.0;
+
+/// The monitor's reported mm size made believable; 0.0 on an axis means unknown. RandR may
+/// report a rotated monitor's unrotated size (swapped when its orientation strictly disagrees
+/// with the pixels'), and EDID may hold only an aspect ratio (then both sides are unknown).
+fn sane_size(m: &MonitorInfo) -> [f64; 2] {
+    let [mut w, mut h] = [m.w_mm, m.h_mm];
+    if w > 0.0 && h > 0.0 && m.w_px > 0 && m.h_px > 0 && (m.w_px > m.h_px) != (w > h) && m.w_px != m.h_px && w != h {
+        std::mem::swap(&mut w, &mut h);
+    }
+    if w < MIN_PLAUSIBLE_MM || h < MIN_PLAUSIBLE_MM {
+        return [0.0, 0.0];
+    }
+    [w, h]
+}
+
 fn mm_per_px(m: &MonitorInfo) -> f64 {
+    let [w_mm, h_mm] = sane_size(m);
     let ax = |mm: f64, px: i32| if mm > 0.0 && px > 0 { Some(mm / px as f64) } else { None };
-    match (ax(m.w_mm, m.w_px), ax(m.h_mm, m.h_px)) {
+    match (ax(w_mm, m.w_px), ax(h_mm, m.h_px)) {
         (Some(a), Some(b)) => a.max(b),
         (Some(a), None) | (None, Some(a)) => a,
         (None, None) => 0.25,
@@ -71,7 +89,12 @@ fn centre(r: &RectPx) -> (f64, f64) {
 
 fn sizes_mm(ms: &[MonitorInfo]) -> Vec<[f64; 2]> {
     let scale = ms.iter().map(mm_per_px).fold(0.0, f64::max);
-    ms.iter().map(|m| [size_or(m.w_mm, m.w_px, scale), size_or(m.h_mm, m.h_px, scale)]).collect()
+    ms.iter()
+        .map(|m| {
+            let [w, h] = sane_size(m);
+            [size_or(w, m.w_px, scale), size_or(h, m.h_px, scale)]
+        })
+        .collect()
 }
 
 /// For each monitor, the earlier non-mirror monitor it duplicates, if any.
@@ -283,6 +306,8 @@ fn set_mismatch(ms: &[MonitorInfo], screens: &[ScreenCfg], assigned: &[Option<us
 }
 
 const MAX_MM: f64 = 20_000.0;
+/// A smaller side is a unit mistake (metres typed for mm), never a screen.
+const MIN_PROFILE_SIDE_MM: f64 = 20.0;
 
 fn usable(v: f64) -> bool {
     v.is_finite() && v.abs() <= MAX_MM
@@ -290,7 +315,7 @@ fn usable(v: f64) -> bool {
 
 fn screen_unusable(c: &ScreenCfg, size: [f64; 2]) -> bool {
     let nums_ok = c.origin_mm.iter().chain(c.bezel_mm.iter()).chain(size.iter()).all(|&v| usable(v));
-    !nums_ok || size.iter().any(|&v| v <= 0.0) || c.bezel_mm.iter().any(|&v| v < 0.0)
+    !nums_ok || size.iter().any(|&v| v < MIN_PROFILE_SIDE_MM) || c.bezel_mm.iter().any(|&v| v < 0.0)
 }
 
 /// Relations (LeftOf, RightOf, Above, Below) that hold for `a` against `b`; ranges overlapping by `tol` or less count as apart.
@@ -740,5 +765,47 @@ bezel_mm = [7.0, 7.0, 7.0, 18.0]
         assert_eq!(p.source, Source::Profile("default".to_string()), "{}", reasons(&p));
         let laptop = ms.iter().position(|m| m.w_mm == 344.0).unwrap();
         check(&p, laptop, [432.0, 422.0, 344.0, 215.0]);
+    }
+
+    #[test]
+    fn rotated_monitor_with_unrotated_mm_is_swapped() {
+        let p = place(&[mon(0, 0, 1440, 2560, 597.0, 336.0)], &Config::default());
+        check(&p, 0, [0.0, 0.0, 336.0, 597.0]);
+    }
+
+    #[test]
+    fn implausible_edid_size_falls_back_to_pixels_times_scale() {
+        let tv = mon(0, 0, 3840, 2160, 16.0, 9.0);
+        let p = place(&[tv.clone()], &Config::default());
+        assert!(p.screens[0].visible.w > 300.0, "{p:?}");
+        let lap = mon(3840, 0, 2560, 1600, 344.0, 215.0);
+        let p = place(&[tv, lap], &Config::default());
+        assert!(p.screens[0].visible.w > 300.0, "{p:?}");
+        assert!((p.screens[0].visible.w / p.screens[0].visible.h - 16.0 / 9.0).abs() < 0.01);
+        assert!((p.screens[1].visible.w - 344.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn explicit_profile_size_overrides_sanity() {
+        let cfg = Config::parse(
+            "[[screen]]\nmatch = { edid = \"TV-0001-00000000\" }\norigin_mm = [0, 0]\nsize_mm = [60, 40]",
+        )
+        .unwrap();
+        let p = place(&[emon("TV-0001-00000000", 0, 0, 3840, 2160, 16.0, 9.0)], &cfg);
+        assert_eq!(p.source, Source::Profile("default".to_string()), "{}", reasons(&p));
+        check(&p, 0, [0.0, 0.0, 60.0, 40.0]);
+    }
+
+    #[test]
+    fn profile_sizes_in_metres_or_tiny_are_rejected() {
+        for size in ["[0.597, 0.336]", "[1e-10, 200]"] {
+            let cfg = Config::parse(&format!(
+                "[[screen]]\nmatch = {{ edid = \"TV-0001-00000000\" }}\norigin_mm = [0, 0]\nsize_mm = {size}"
+            ))
+            .unwrap();
+            let p = place(&[emon("TV-0001-00000000", 0, 0, 2560, 1440, 597.0, 336.0)], &cfg);
+            assert_eq!(p.source, Source::Auto, "{size}");
+            assert_eq!(p.rejected.len(), 1, "{size}");
+        }
     }
 }
