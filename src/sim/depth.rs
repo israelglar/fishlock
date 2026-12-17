@@ -33,14 +33,15 @@ pub fn key(f: &Fish, index: usize) -> Option<u64> {
     }
 }
 
-/// The epoch `step` falls in for `key`, and the preferred y of that epoch (None: no preference).
+/// The epoch `step` falls in for `key`: epochs last `EPOCH_MIN..=EPOCH_MIN + EPOCH_SPAN` steps, each key at its own offset.
 pub fn epoch_of(seed: u64, key: u64, step: u64) -> u64 {
     let h = mix(mix(seed, LANE), key);
     let len = EPOCH_MIN + h % (EPOCH_SPAN + 1);
     (step + (h >> 20) % len) / len
 }
 
-/// A random shown, non-solid water point of `home`, screens weighted by their water in it.
+/// The preferred y of `epoch` for `key`: a random shown, non-solid water point of `home`, screens
+/// weighted by their water in it (None: no preference).
 pub fn preferred_y(w: &Water, t: &Terrain, home: &RectMm, seed: u64, key: u64, epoch: u64) -> Option<f64> {
     let mut rng = Rng::new(mix(mix(mix(seed, LANE), key), epoch));
     let parts: Vec<(RectMm, f64)> = w

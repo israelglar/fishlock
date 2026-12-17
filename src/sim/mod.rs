@@ -49,9 +49,9 @@ pub struct Fish {
     pub phase: f64,
     /// This fish's own cruise speed, mm/s: its species' speed varied 0.85..1.15, so a school is not in lockstep.
     pub cruise: f64,
-    /// Where it lives: it spawns inside and (from the motion rules on) stays inside.
+    /// Where it lives: it spawns inside and the steering keeps it inside.
     pub home: RectMm,
-    /// Steps left in which it is out of sight (behind a bezel or a piece).
+    /// Steps in a row it has been out of sight (behind a bezel or a piece); 0 once seen.
     pub hidden_steps: u32,
     /// Steering force of the last step, kept for the rules that read it.
     pub force: V2,
@@ -161,7 +161,9 @@ impl State {
             fnv(&mut h, p.seed);
         }
         for e in &self.eels {
-            fnv(&mut h, e.out.to_bits());
+            for v in [e.x, e.base_y, e.height, e.out, e.phase] {
+                fnv(&mut h, v.to_bits());
+            }
         }
         if let Some(c) = &self.crab {
             fnv(&mut h, c.x.to_bits());
@@ -228,6 +230,65 @@ mod tests {
     fn docked() -> World {
         let (m, c) = fixtures::by_name("docked").unwrap();
         World::build(&m, &c)
+    }
+
+    /// A moved fish, eel, crab, bubble or plant is a different state: nothing the sim keeps may
+    /// be left out of `hash`, or the saver and a replay could drift apart unseen.
+    #[test]
+    fn every_field_of_the_state_is_in_the_hash() {
+        let mut base = Sim::new(docked(), 1, 300).state;
+        assert!(!base.fish.is_empty() && !base.bubbles.is_empty() && !base.plants.is_empty() && !base.eels.is_empty());
+        base.crab = Some(Crab { x: 100.0, dir: 1.0, walking: false });
+        let h0 = base.hash();
+        let mut changes: Vec<(&str, Box<dyn Fn(&mut State)>)> = Vec::new();
+        macro_rules! field {
+            ($name:expr, |$s:ident| $e:expr) => {
+                changes.push(($name, Box::new(|$s: &mut State| $e)));
+            };
+        }
+        field!("fish.pos.x", |s| s.fish[0].pos.x += 1.0);
+        field!("fish.pos.y", |s| s.fish[0].pos.y += 1.0);
+        field!("fish.vel.x", |s| s.fish[0].vel.x += 1.0);
+        field!("fish.vel.y", |s| s.fish[0].vel.y += 1.0);
+        field!("fish.species", |s| s.fish[0].species = if s.fish[0].species == Species::Tang { Species::Tetra } else { Species::Tang });
+        field!("fish.school", |s| s.fish[0].school += 1);
+        field!("fish.len", |s| s.fish[0].len += 1.0);
+        field!("fish.facing", |s| s.fish[0].facing += 0.5);
+        field!("fish.phase", |s| s.fish[0].phase += 1.0);
+        field!("fish.cruise", |s| s.fish[0].cruise += 1.0);
+        field!("fish.home.x", |s| s.fish[0].home.x += 1.0);
+        field!("fish.home.y", |s| s.fish[0].home.y += 1.0);
+        field!("fish.home.w", |s| s.fish[0].home.w += 1.0);
+        field!("fish.home.h", |s| s.fish[0].home.h += 1.0);
+        field!("fish.hidden_steps", |s| s.fish[0].hidden_steps += 1);
+        field!("fish.force.x", |s| s.fish[0].force.x += 1.0);
+        field!("fish.force.y", |s| s.fish[0].force.y += 1.0);
+        field!("fish.pref", |s| s.fish[0].pref = Some(s.fish[0].pref.unwrap_or(0.0) + 1.0));
+        field!("fish.pref_epoch", |s| s.fish[0].pref_epoch ^= 1);
+        field!("bubble.pos.x", |s| s.bubbles[0].pos.x += 1.0);
+        field!("bubble.pos.y", |s| s.bubbles[0].pos.y += 1.0);
+        field!("bubble.size", |s| s.bubbles[0].size += 1);
+        field!("bubble.phase", |s| s.bubbles[0].phase += 1.0);
+        field!("plant.kind", |s| s.plants[0].kind = if s.plants[0].kind == PlantKind::Tuft { PlantKind::Kelp } else { PlantKind::Tuft });
+        field!("plant.x", |s| s.plants[0].x += 1.0);
+        field!("plant.base_y", |s| s.plants[0].base_y += 1.0);
+        field!("plant.height", |s| s.plants[0].height += 1.0);
+        field!("plant.phase", |s| s.plants[0].phase += 1.0);
+        field!("plant.palette", |s| s.plants[0].palette += 1);
+        field!("plant.seed", |s| s.plants[0].seed ^= 1);
+        field!("eel.x", |s| s.eels[0].x += 1.0);
+        field!("eel.base_y", |s| s.eels[0].base_y += 1.0);
+        field!("eel.height", |s| s.eels[0].height += 1.0);
+        field!("eel.out", |s| s.eels[0].out -= 0.25);
+        field!("eel.phase", |s| s.eels[0].phase += 1.0);
+        field!("crab.x", |s| s.crab.as_mut().unwrap().x += 1.0);
+        field!("crab.dir", |s| s.crab.as_mut().unwrap().dir = -1.0);
+        field!("crab.walking", |s| s.crab.as_mut().unwrap().walking = true);
+        for (name, change) in &changes {
+            let mut s = base.clone();
+            change(&mut s);
+            assert_ne!(s.hash(), h0, "{name} is not in the state hash");
+        }
     }
 
     #[test]
