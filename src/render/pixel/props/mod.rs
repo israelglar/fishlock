@@ -149,6 +149,19 @@ pub fn paint(canvas: &mut Canvas, f: &Frame, light: &Light, terrain: &Terrain, s
     }
 }
 
+/// The four glint spots of every chest on this screen, in canvas cells, where `chest::draw` puts its gold.
+pub(super) fn glint_spots(f: &Frame, terrain: &Terrain, scene: &Scene) -> Vec<[(i32, i32); 4]> {
+    let mut out = Vec::new();
+    for p in scene.pieces.iter().filter(|p| p.kind == PieceKind::Chest) {
+        let (x0, x1) = p.span();
+        if p.x.is_finite() && on_screen(f, x0, x1) {
+            let (ax, ay) = (f.u(p.x).round() as i32, f.first_row(terrain.ground(p.x)) + SINK);
+            out.push(chest::glint_spots().map(|(x, y)| (if p.flip { ax - 1 - x } else { ax + x }, ay + y)));
+        }
+    }
+    out
+}
+
 /// Starfish on the sand, after everything else.
 pub fn paint_stars(canvas: &mut Canvas, f: &Frame, light: &Light, terrain: &Terrain, scene: &Scene, scene_seed: u64) {
     for (x, rows, i) in starfish(scene, terrain, f, scene_seed) {

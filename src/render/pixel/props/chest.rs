@@ -9,6 +9,18 @@ const WOOD: [u32; 6] = [0x2a1a18, 0x46291f, 0x633b28, 0x835236, 0xa66f48, 0xc792
 /// Mockup x of the centre of the drawn extent (lid -5..16, body 0..21).
 const CENTRE: f64 = 8.0;
 
+/// Rows of gold in column `k` of the heap (the mockup's `h`).
+fn heap(k: i32) -> i32 {
+    let kf = f64::from(k);
+    3 + round(2.0 * (kf * 1.1).sin() + h2(kf, 2.0) * 2.0) as i32
+}
+
+/// Where the glint shows, in turn: the top gold cell of four columns of the heap, in the pen's local
+/// cells (x right of the anchor, y down from it).
+pub fn glint_spots() -> [(i32, i32); 4] {
+    [5, 12, 17, 8].map(|k| (k - CENTRE as i32, -10 - heap(k)))
+}
+
 pub fn draw(p: &mut Pen) {
     p.off = -CENTRE;
     let (x, y) = (0.0, 0.0);
@@ -23,8 +35,7 @@ pub fn draw(p: &mut Pen) {
     }
     for k in 1..21 {
         let kf = f64::from(k);
-        let h = 3 + round(2.0 * (kf * 1.1).sin() + h2(kf, 2.0) * 2.0) as i32;
-        for j in 0..h {
+        for j in 0..heap(k) {
             let r = h2(kf, f64::from(j));
             let c = if r > 0.6 { 0xfff0a0 } else if r > 0.25 { 0xf2c23a } else { 0xb07a1c };
             p.pl_hex(x + kf, y - 11.0 - f64::from(j), c);

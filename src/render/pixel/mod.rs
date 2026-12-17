@@ -3,9 +3,11 @@ pub mod canvas;
 pub mod creatures;
 pub mod fish;
 pub mod frame;
+pub mod glow;
 pub mod ground;
 pub mod jelly;
 pub mod light;
+pub mod plankton;
 pub mod plants;
 pub mod props;
 pub mod ridges;
@@ -34,22 +36,31 @@ pub struct PixelRenderer {
     light: Option<Light>,
     /// The far fish of the scene `backdrop` was built for.
     shoals: Vec<creatures::Shoal>,
+    /// The plankton of that scene, and the rects the world's screens show (what it is spread over).
+    specks: Vec<plankton::Speck>,
+    views: Vec<crate::geom::RectMm>,
     full: bool,
 }
 
 impl PixelRenderer {
-    fn fish(&self, c: &mut Canvas, state: &State, vp: &Viewport, light: &Light, frame: &frame::Frame) {
+    /// Draws the fish (and the anglers' stalks); returns where each fish was drawn, in cells.
+    fn fish(&self, c: &mut Canvas, state: &State, vp: &Viewport, env: &plants::Env) -> Vec<(i32, i32)> {
         let art = f64::from(self.art);
-        let depth = |cy: i32| frame.t(frame.row_y(cy));
+        let depth = |cy: i32| env.f.t(env.f.row_y(cy));
+        let mut spots = Vec::new();
         for f in &state.fish {
             let (x, y) = vp.to_px(f.pos);
-            fish::draw(c, f, state.time(), x / art, y / art, light, &depth);
+            fish::draw(c, f, state.time(), x / art, y / art, env.light, &depth);
+            glow::stalk(c, env, f, x / art, y / art);
+            spots.extend(glow::lure(f, x / art, y / art, env.t));
         }
+        spots
     }
 }
 
 impl Renderer for PixelRenderer {
-    fn prepare(&mut self, _world: &World, vp: &Viewport) {
+    fn prepare(&mut self, world: &World, vp: &Viewport) {
+        self.views = world.screens.iter().filter(|s| !s.mirror).map(|s| s.visible).collect();
         self.art = art_px(vp);
         self.vp = Some(vp.clone());
         // The terrain lives in the State, which `prepare` does not see: `draw` builds the backdrop.
@@ -98,6 +109,7 @@ impl PixelRenderer {
         if rebuild {
             self.backdrop = Some(build(&state.terrain, &state.scene, state.scene_seed, vp, art, light));
             self.shoals = creatures::shoals(&state.terrain, state.scene_seed);
+            self.specks = plankton::build(&self.views, &state.terrain, state.scene_seed);
             self.last_scene = Some((state.segment, state.scene_seed));
         }
         let Some(backdrop) = self.backdrop.as_ref() else { return Vec::new() };
@@ -112,12 +124,14 @@ impl PixelRenderer {
             plants::kelps(&mut cur, &env, &state.plants);
             creatures::eels(&mut cur, &env, &state.eels);
             plants::anemones(&mut cur, &env, &state.scene.anemones);
-            self.fish(&mut cur, state, vp, light, &frame);
+            let lures = self.fish(&mut cur, state, vp, &env);
             if let Some(crab) = &state.crab {
                 creatures::crab(&mut cur, &env, crab, &state.scene, state.time());
             }
             plants::tufts(&mut cur, &env, &state.plants);
             creatures::bubbles(&mut cur, &env, &state.bubbles, state.time());
+            plankton::draw(&mut cur, &env, &self.specks);
+            glow::glows(&mut cur, &env, &state.scene, &lures);
         }
         let bounds = fb.bounds();
         let mut out = Vec::new();
@@ -174,9 +188,8 @@ mod tests {
 
     /// 300 consecutive steps, every screen of three worlds: what the incremental renderer leaves on
     /// screen equals a fresh renderer's full draw (checked every 10 steps and on tick edges).
-    #[test]
-    fn incremental_frames_equal_full_redraws() {
-        for name in ["tiny", "docked", "wide-right"] {
+    fn incremental_equals_full(names: &[&str], hour: f64) {
+        for name in names {
             let world = world_of(name);
             for i in 0..world.screens.len() {
                 let vp = vp_of(&world, i);
@@ -186,13 +199,27 @@ mod tests {
                 let mut sim = Sim::new(world.clone(), 3, 0);
                 for step in 0..300u64 {
                     sim.advance_to(step);
-                    inc.draw(&sim.state, 12.0, &mut fb);
+                    inc.draw(&sim.state, hour, &mut fb);
                     if step % 10 == 0 || step % 3 == 0 && step > 280 {
-                        assert!(fb == fresh(&world, &vp, &sim.state, 12.0), "{name} screen {i} step {step}: incremental != full");
+                        assert!(fb == fresh(&world, &vp, &sim.state, hour), "{name} screen {i} step {step} hour {hour}: incremental != full");
                     }
                 }
             }
         }
+    }
+
+    /// 300 consecutive steps, every screen of three worlds: what the incremental renderer leaves on
+    /// screen equals a fresh renderer's full draw (checked every 10 steps and on tick edges).
+    #[test]
+    fn incremental_frames_equal_full_redraws() {
+        incremental_equals_full(&["tiny", "docked", "wide-right"], 12.0);
+    }
+
+    /// The same at night, where lights and plankton come in. The 10 seconds cover the chest's glint
+    /// (it shows at the start and again 2.3 s on) and a coral's breathing change.
+    #[test]
+    fn incremental_frames_equal_full_redraws_at_night() {
+        incremental_equals_full(&["docked", "tiny"], 23.0);
     }
 
     #[test]
