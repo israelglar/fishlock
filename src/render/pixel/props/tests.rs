@@ -146,8 +146,10 @@ fn every_piece_fits_its_footprint_and_fills_it_on_every_screen() {
                         let ctx = format!("{kind:?} {}[{s}] seed {seed} flip {flip} pseed {pseed}: l {:.1} r {:.1} top {:.1}", r.name, l - x, rt - x, ground - top);
                         assert!(l >= x - w / 2.0 - TOL && rt <= x + w / 2.0 + TOL, "{ctx}: wider than {w} mm");
                         assert!(ground - top <= h + TOL, "{ctx}: taller than {h} mm");
-                        assert!(rt - l >= 0.85 * w, "{ctx}: fills only {:.0}% of the width", 100.0 * (rt - l) / w);
-                        assert!(ground - top >= 0.85 * h, "{ctx}: fills only {:.0}% of the height", 100.0 * (ground - top) / h);
+                        // The mockup's chest is smaller than the footprint reserved for it.
+                        let fill = if kind == PieceKind::Chest { 0.65 } else { 0.85 };
+                        assert!(rt - l >= fill * w, "{ctx}: fills only {:.0}% of the width", 100.0 * (rt - l) / w);
+                        assert!(ground - top >= fill * h, "{ctx}: fills only {:.0}% of the height", 100.0 * (ground - top) / h);
                         // Centred on the footprint.
                         assert!(((l + rt) / 2.0 - x).abs() <= TOL, "{ctx}: off centre by {:.1}", (l + rt) / 2.0 - x);
                     }
@@ -315,6 +317,101 @@ fn boulders_fill_their_ellipse_and_stay_inside_it() {
         }
         assert!(held > 50);
     }
+}
+
+/// For each column of a prop from left to right: (lowest cell of it that is not sand, highest
+/// sand cell it drew), both as rows below the column's ground row.
+fn edges(with: &Shot, without: &Shot, t: &Terrain, x: f64, half: f64) -> Vec<(Option<i32>, Option<i32>)> {
+    let (f, light) = (&with.frame, Light::at(12.0));
+    let mut cols: std::collections::BTreeMap<i32, (Option<i32>, Option<i32>)> = Default::default();
+    for (cx, cy) in diff_at(with, without, x, half) {
+        let sand = crate::render::pixel::ground::SAND.iter().any(|&c| {
+            let mut one = Canvas::new(1, 1);
+            one.put(0, 0, light.lit(hex(c), f.t(f.row_y(cy)), -0.1));
+            one.get(0, 0) == with.canvas.get(cx, cy)
+        });
+        let d = cy - f.first_row(t.ground(f.col_x(cx)));
+        let e = cols.entry(cx).or_default();
+        if sand {
+            e.1 = Some(e.1.map_or(d, |v| v.min(d)));
+        } else {
+            e.0 = Some(e.0.map_or(d, |v| v.max(d)));
+        }
+    }
+    cols.into_values().collect()
+}
+
+/// The lower edge of rock `cols` is sunk and uneven, and sand climbs past the ground line at both ends.
+fn assert_buried(cols: &[(Option<i32>, Option<i32>)], what: &str) {
+    let rock: Vec<i32> = cols.iter().filter_map(|c| c.0).collect();
+    assert!(*rock.iter().max().unwrap() >= 1, "{what}: nothing of the rock lies below the ground line: {rock:?}");
+    let (mut run, mut longest) = (1, 1);
+    for p in rock.windows(2) {
+        run = if p[0] == p[1] { run + 1 } else { 1 };
+        longest = longest.max(run);
+    }
+    assert!(longest <= 1 + rock.len() / 2, "{what}: a straight lower edge of {longest} in {} columns: {rock:?}", rock.len());
+    let (l, r) = cols.split_at(cols.len() / 2);
+    for side in [l, r] {
+        assert!(side.iter().any(|c| c.1.is_some_and(|d| d < 0)), "{what}: no sand climbs one side: {cols:?}");
+    }
+}
+
+#[test]
+fn the_arch_is_a_leaning_rock_with_buried_feet_and_not_a_gate() {
+    let (w, _) = PieceKind::Arch.footprint();
+    let (r, s, x) = fits(PieceKind::Arch, 2).into_iter().next().unwrap();
+    let t = r.level(x, w);
+    let mut ratio = 0.0;
+    for pseed in (1..=12u64).map(|k| k * 7919) {
+        let sc = piece_scene(PieceKind::Arch, x, false, pseed);
+        let (with, without) = (shot(&r, &t, s, &sc, ITEMS), shot(&r, &t, s, &sc, NO_PROPS));
+        let f = &with.frame;
+        let (ax, ground) = (f.u(x).round() as i32, f.first_row(t.ground(x)));
+        let cells: std::collections::BTreeSet<(i32, i32)> = diff_at(&with, &without, x, w / 2.0).into_iter().map(|(cx, cy)| (cx - ax, ground - cy)).collect();
+        // Widths of the two pillars over the lower half, from the runs of rock on each row.
+        let pillar = |h: i32, left: bool| (-60..60).filter(|&c| cells.contains(&(c, h)) && (c < 5) == left).count() as f64;
+        let mean = |left: bool| (12..32).map(|h| pillar(h, left)).sum::<f64>() / 20.0;
+        ratio += mean(true) / mean(false) / 12.0;
+        assert!(mean(true) >= 1.25 * mean(false), "pseed {pseed}: pillars {:.1} and {:.1} px wide", mean(true), mean(false));
+        // The heavy one leans over the opening.
+        let outer = |h: i32| (-60..0).find(|&c| cells.contains(&(c, h))).unwrap();
+        assert!(outer(50) - outer(8) >= 6, "pseed {pseed}: outer edge goes from {} to {}", outer(8), outer(50));
+        // Broken skyline: the top of the bridge changes by many rows and has no long flat.
+        let top: Vec<i32> = (-30..36).map(|c| (0..80).rev().find(|&h| cells.contains(&(c, h))).unwrap()).collect();
+        assert!(top.iter().max().unwrap() - top.iter().min().unwrap() >= 12, "pseed {pseed}: skyline {top:?}");
+        // Each foot on its own.
+        let cols = edges(&with, &without, &t, x, w / 2.0);
+        let all = cols.len();
+        assert_buried(&cols[..all / 2], &format!("heavy foot, pseed {pseed}"));
+        assert_buried(&cols[all * 3 / 5..], &format!("slim foot, pseed {pseed}"));
+    }
+    assert!(ratio >= 1.5, "the heavy pillar is only {ratio:.2} times the slim one on average");
+}
+
+#[test]
+fn the_chest_is_the_mockups() {
+    let (w, _) = PieceKind::Chest.footprint();
+    let (r, s, x) = fits(PieceKind::Chest, 2).into_iter().next().unwrap();
+    let t = r.level(x, w);
+    let sc = piece_scene(PieceKind::Chest, x, false, 5);
+    let (with, without) = (shot(&r, &t, s, &sc, ITEMS), shot(&r, &t, s, &sc, NO_PROPS));
+    let f = &with.frame;
+    let (x0, base) = (f.u(x).round() as i32 - 8, f.first_row(t.ground(x)) + SINK);
+    let cells: std::collections::BTreeSet<(i32, i32)> = diff_at(&with, &without, x, w / 2.0).into_iter().map(|(cx, cy)| (cx - x0, base - cy)).collect();
+    // The mockup's `chest(x, y)`, cell by cell: (column, rows above the base).
+    let mut want = std::collections::BTreeSet::new();
+    for k in 0..22i32 {
+        want.extend((0..11).map(|j| (k, j)));
+        let kf = f64::from(k);
+        if (1..21).contains(&k) {
+            let heap = 3 + (2.0 * (kf * 1.1).sin() + h2(kf, 2.0) * 2.0 + 0.5).floor() as i32;
+            want.extend((0..heap).map(|j| (k, 11 + j)));
+        }
+        let tilt = ((21.0 - kf) * -0.15 + 0.5).floor() as i32;
+        want.extend((0..7).filter(|&j| !(j > 4 && !(2..=19).contains(&k))).map(|j| (k - 5, 19 + j + tilt)));
+    }
+    assert_eq!(cells, want);
 }
 
 #[test]

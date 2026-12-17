@@ -25,14 +25,21 @@ fn round(v: f64) -> f64 {
     (v + 0.5).floor()
 }
 
-/// The mockup's `rockC`: cobbles from a jittered 11x8 px grid (16.5 x 12 mm). `x_mm`, `y_mm`
-/// are any mm coordinates (shifted by the caller); `seed` varies the pattern; `dither` is a
-/// 0..1 Bayer value. Returns 0 on the mortar between cobbles, else a ROCK index 1..=5.
-pub fn rock_c(x_mm: f64, y_mm: f64, seed: i32, dither: f64) -> usize {
-    let (x, y) = (x_mm / PX, y_mm / PX);
+/// The cobble a point lies in, on the jittered 11x8 px grid (16.5 x 12 mm). Coordinates are art px.
+pub struct Cobble {
+    /// Centre of the cobble.
+    pub x: f64,
+    pub y: f64,
+    /// Its own 0..1 shade value.
+    id: f64,
+    /// Distance difference to the next cobble: near 0 on the mortar between two.
+    gap: f64,
+}
+
+pub fn cobble(x: f64, y: f64, seed: i32) -> Cobble {
     let (gx, gy) = ((x / CELL_W).floor() as i32, (y / CELL_H).floor() as i32);
     let (mut d1, mut d2) = (f64::INFINITY, f64::INFINITY);
-    let (mut bx, mut by, mut id) = (0.0, 0.0, 0.0);
+    let mut c = Cobble { x: 0.0, y: 0.0, id: 0.0, gap: 0.0 };
     for j in -1..2 {
         for i in -1..2 {
             let px = (f64::from(gx + i) + 0.15 + 0.7 * hash2(gx + i + seed, gy + j)) * CELL_W;
@@ -41,18 +48,28 @@ pub fn rock_c(x_mm: f64, y_mm: f64, seed: i32, dither: f64) -> usize {
             if d < d1 {
                 d2 = d1;
                 d1 = d;
-                bx = px;
-                by = py;
-                id = hash2(gx + i + 5, gy + j + seed);
+                c.x = px;
+                c.y = py;
+                c.id = hash2(gx + i + 5, gy + j + seed);
             } else if d < d2 {
                 d2 = d;
             }
         }
     }
-    if d2 - d1 < 1.1 {
+    c.gap = d2 - d1;
+    c
+}
+
+/// The mockup's `rockC`: cobbled rock. `x_mm`, `y_mm` are any mm coordinates (shifted by the
+/// caller); `seed` varies the pattern; `dither` is a 0..1 Bayer value. Returns 0 on the mortar
+/// between cobbles, else a ROCK index 1..=5.
+pub fn rock_c(x_mm: f64, y_mm: f64, seed: i32, dither: f64) -> usize {
+    let (x, y) = (x_mm / PX, y_mm / PX);
+    let c = cobble(x, y, seed);
+    if c.gap < 1.1 {
         return 0;
     }
-    round(2.1 + id * 1.3 - (y - by) * 0.23 - (x - bx) * 0.09 + (dither - 0.5) * 0.8).clamp(1.0, 5.0) as usize
+    round(2.1 + c.id * 1.3 - (y - c.y) * 0.23 - (x - c.x) * 0.09 + (dither - 0.5) * 0.8).clamp(1.0, 5.0) as usize
 }
 
 /// Paints every solid cell of the terrain.

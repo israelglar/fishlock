@@ -8,6 +8,7 @@
 
 mod arch;
 mod boulder;
+mod buried;
 mod chest;
 mod corals;
 mod temple;
@@ -55,9 +56,17 @@ impl<'a> Pen<'a> {
         self
     }
 
-
     /// Whole-pixel put in local coordinates, lit by the cell's real depth.
     pub fn put_i(&mut self, x: i32, y: i32, c: Rgb) {
+        self.put_lit(x, y, c, 0.0);
+    }
+
+    /// A sand pixel: the ground's sand is drawn a little clearer than everything else.
+    pub fn put_sand(&mut self, x: i32, y: i32, c: u32) {
+        self.put_lit(x, y, hex(c), -0.1);
+    }
+
+    fn put_lit(&mut self, x: i32, y: i32, c: Rgb, haze: f32) {
         let x = x.clamp(-100_000, 100_000);
         let y = y.clamp(-100_000, 100_000);
         let cx = if self.flip { self.ax - 1 - x } else { self.ax + x };
@@ -66,7 +75,7 @@ impl<'a> Pen<'a> {
             return;
         }
         let t = self.f.t(self.f.row_y(cy));
-        self.canvas.put_near(cx, cy, self.light.lit(c, t, 0.0));
+        self.canvas.put_near(cx, cy, self.light.lit(c, t, haze));
     }
 
     /// The mockup's `pl`: truncation to a pixel (floor, all mockup coordinates being positive).
