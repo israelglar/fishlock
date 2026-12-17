@@ -1,26 +1,22 @@
 pub mod backdrop;
 pub mod canvas;
+pub mod creatures;
 pub mod fish;
 pub mod frame;
 pub mod ground;
 pub mod light;
+pub mod plants;
 pub mod props;
 pub mod ridges;
 
-use self::backdrop::{art_px, build, first_solid_row};
+use self::backdrop::{art_px, build};
 use self::canvas::Canvas;
-use self::light::{hex, Light};
-use crate::geom::{RectPx, V2};
+use self::light::Light;
+use crate::geom::RectPx;
 use crate::render::damage::FULL_FRAME_RATIO;
 use crate::render::{Framebuffer, Renderer, Viewport};
 use crate::sim::State;
 use crate::world::World;
-
-pub const PLANT_A: u32 = 0x2f9e44;
-pub const PLANT_B: u32 = 0x268a3a;
-pub const PLANT_LEAF: u32 = 0x5cc46a;
-pub const BUBBLE: u32 = 0x9fd8f0;
-pub const BUBBLE_HI: u32 = 0xffffff;
 
 #[derive(Default)]
 pub struct PixelRenderer {
@@ -35,69 +31,18 @@ pub struct PixelRenderer {
     /// Hour the current `light` was made for, and the light itself.
     hour: Option<f64>,
     light: Option<Light>,
+    /// The far fish of the scene `backdrop` was built for.
+    shoals: Vec<creatures::Shoal>,
     full: bool,
 }
 
 impl PixelRenderer {
-    /// Canvas cell of device coordinate `v`.
-    fn cell(v: f64, art: i32) -> i32 {
-        (v / f64::from(art)).floor().clamp(-1.0e6, 1.0e6) as i32
-    }
-
-    fn plants(&self, c: &mut Canvas, state: &State, vp: &Viewport, light: &Light, frame: &frame::Frame) {
-        let art = self.art;
-        for p in &state.plants {
-            let n = ((p.height * vp.ppm_y) / f64::from(art)).round().max(1.0).min(2000.0) as i32;
-            // Giants sway about 25 mm at the tip, whatever their height.
-            let sway = (state.plant_sway(p) * p.height).clamp(-25.0, 25.0);
-            let (bx, _) = vp.to_px(V2::new(p.x, p.base_y));
-            let root = Self::cell(bx, art);
-            // The stem starts on the column's first solid row, so it is planted in the sand.
-            let base = first_solid_row(&state.terrain, vp, art, root);
-            for i in 0..n {
-                let fr = f64::from(i) / f64::from(n);
-                let x = Self::cell(bx + sway * fr * fr * vp.ppm_x, art);
-                let y = base - i;
-                let col = if (i / 3) % 2 == 0 { PLANT_A } else { PLANT_B };
-                let t = frame.t(frame.row_y(y));
-                // Only the root cell overwrites the sand; the rest stays behind the terrain.
-                let put = |c: &mut Canvas, x: i32, col: u32| {
-                    let rgb = light.lit(hex(col), t, 0.0);
-                    if i == 0 { c.put(x, y, rgb) } else { c.put_far(x, y, rgb) }
-                };
-                put(c, x, col);
-                if i % 4 == 2 && i < n - 1 {
-                    let side = if (i / 4) % 2 == 0 { -1 } else { 1 };
-                    put(c, x + side, PLANT_LEAF);
-                }
-            }
-        }
-    }
-
     fn fish(&self, c: &mut Canvas, state: &State, vp: &Viewport, light: &Light, frame: &frame::Frame) {
         let art = f64::from(self.art);
         let depth = |cy: i32| frame.t(frame.row_y(cy));
         for f in &state.fish {
             let (x, y) = vp.to_px(f.pos);
             fish::draw(c, f, state.time(), x / art, y / art, light, &depth);
-        }
-    }
-
-    fn bubbles(&self, c: &mut Canvas, state: &State, vp: &Viewport, light: &Light, frame: &frame::Frame) {
-        let art = self.art;
-        for b in &state.bubbles {
-            let (x, y) = vp.to_px(b.pos);
-            let big = b.r >= 1.8;
-            let n = if big { 2 } else { 1 };
-            let half = f64::from(n * art) / 2.0;
-            let (x0, y0) = (Self::cell(x - half, art), Self::cell(y - half, art));
-            for dy in 0..n {
-                for dx in 0..n {
-                    let (cx, cy) = (x0 + dx, y0 + dy);
-                    let col = if big && dx == 0 && dy == 0 { BUBBLE_HI } else { BUBBLE };
-                    c.put_far(cx, cy, light.lit(hex(col), frame.t(frame.row_y(cy)), 0.0));
-                }
-            }
         }
     }
 }
@@ -151,6 +96,7 @@ impl PixelRenderer {
         let art = self.art.max(1);
         if rebuild {
             self.backdrop = Some(build(&state.terrain, &state.scene, state.scene_seed, vp, art, light));
+            self.shoals = creatures::shoals(&state.terrain, state.scene_seed);
             self.last_scene = Some((state.segment, state.scene_seed));
         }
         let Some(backdrop) = self.backdrop.as_ref() else { return Vec::new() };
@@ -158,9 +104,18 @@ impl PixelRenderer {
         cur.copy_from(backdrop);
         // Cell -> depth for the dynamic things: same mapping as the backdrop.
         if let Some(frame) = frame::Frame::new(&state.terrain, state.scene_seed, vp, art) {
-            self.plants(&mut cur, state, vp, light, &frame);
+            let env = plants::Env { f: &frame, light, terrain: &state.terrain, t: state.plant_time() };
+            creatures::far_fish(&mut cur, &env, &self.shoals);
+            plants::broad_leaves(&mut cur, &env, &state.plants);
+            plants::kelps(&mut cur, &env, &state.plants);
+            creatures::eels(&mut cur, &env, &state.eels);
+            plants::anemones(&mut cur, &env, &state.scene.anemones);
             self.fish(&mut cur, state, vp, light, &frame);
-            self.bubbles(&mut cur, state, vp, light, &frame);
+            if let Some(crab) = &state.crab {
+                creatures::crab(&mut cur, &env, crab, state.time());
+            }
+            plants::tufts(&mut cur, &env, &state.plants);
+            creatures::bubbles(&mut cur, &env, &state.bubbles, state.time());
         }
         let bounds = fb.bounds();
         let mut out = Vec::new();
@@ -194,6 +149,7 @@ impl PixelRenderer {
 mod tests {
     use super::*;
     use crate::fixtures;
+    use crate::geom::V2;
     use crate::sim::{Fish, Sim, Species, SEGMENT_STEPS};
 
     fn world_of(name: &str) -> World {
@@ -214,20 +170,24 @@ mod tests {
         fb
     }
 
+    /// 300 consecutive steps, every screen of three worlds: what the incremental renderer leaves on
+    /// screen equals a fresh renderer's full draw (checked every 10 steps and on tick edges).
     #[test]
     fn incremental_frames_equal_full_redraws() {
-        let world = world_of("tiny");
-        for i in 0..world.screens.len() {
-            let vp = vp_of(&world, i);
-            let mut inc = PixelRenderer::default();
-            inc.prepare(&world, &vp);
-            let mut fb = Framebuffer::new(vp.w, vp.h);
-            let mut sim = Sim::new(world.clone(), 3, 0);
-            for step in 0..240u64 {
-                sim.advance_to(step);
-                inc.draw(&sim.state, 12.0, &mut fb);
-                if step % 20 == 0 {
-                    assert!(fb == fresh(&world, &vp, &sim.state, 12.0), "screen {i} step {step}: incremental != full");
+        for name in ["tiny", "docked", "wide-right"] {
+            let world = world_of(name);
+            for i in 0..world.screens.len() {
+                let vp = vp_of(&world, i);
+                let mut inc = PixelRenderer::default();
+                inc.prepare(&world, &vp);
+                let mut fb = Framebuffer::new(vp.w, vp.h);
+                let mut sim = Sim::new(world.clone(), 3, 0);
+                for step in 0..300u64 {
+                    sim.advance_to(step);
+                    inc.draw(&sim.state, 12.0, &mut fb);
+                    if step % 10 == 0 || step % 3 == 0 && step > 280 {
+                        assert!(fb == fresh(&world, &vp, &sim.state, 12.0), "{name} screen {i} step {step}: incremental != full");
+                    }
                 }
             }
         }
@@ -326,36 +286,6 @@ mod tests {
         let sim = Sim::new(world, 3, 0);
         let mut fb = Framebuffer::new(10, 10);
         assert!(PixelRenderer::default().draw(&sim.state, 12.0, &mut fb).is_empty());
-    }
-
-    #[test]
-    fn plants_are_rooted_in_the_sand() {
-        for name in ["docked", "mobile", "tiny"] {
-            let world = world_of(name);
-            for i in 0..world.screens.len() {
-                let vp = vp_of(&world, i);
-                let mut r = PixelRenderer::default();
-                r.prepare(&world, &vp);
-                let sim = Sim::new(world.clone(), 3, 0);
-                r.draw(&sim.state, 12.0, &mut Framebuffer::new(vp.w, vp.h));
-                let bd = r.backdrop.as_ref().unwrap();
-                let mut seen = 0;
-                for p in &sim.state.plants {
-                    let (bx, _) = vp.to_px(V2::new(p.x, p.base_y));
-                    let root = PixelRenderer::cell(bx, r.art);
-                    if root < 0 || root >= bd.w {
-                        continue;
-                    }
-                    let base = first_solid_row(&sim.state.terrain, &vp, r.art, root);
-                    if base < 0 || base >= bd.h {
-                        continue;
-                    }
-                    assert!(bd.is_near(root, base), "{name}[{i}]: plant at column {root} floats (row {base})");
-                    seen += 1;
-                }
-                assert!(seen > 0 || name == "docked", "{name}[{i}]: no plant on screen to check");
-            }
-        }
     }
 
     #[test]

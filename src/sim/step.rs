@@ -6,6 +6,7 @@ use super::{Bubble, Fish, State, DT};
 use crate::geom::V2;
 use crate::rng::Rng;
 use crate::terrain::Terrain;
+use crate::world::ART_MM;
 
 /// Margin kept between a fish and the ground or a wall, mm.
 const M: f64 = 2.0;
@@ -130,31 +131,52 @@ fn move_fish(t: &Terrain, w: &Water, fish: &mut [Fish], rng: &mut Rng) {
     }
 }
 
+/// Vents blow this many bubbles a second; the chest's is steadier and faster than the floor's.
+const CHEST_RATE: f64 = 1.2;
+const VENT_RATES: [f64; 3] = [0.5, 0.4, 0.35];
+/// The chest bursts for `BURST_LEN` s out of every `BURST_EVERY` s at 26 times its rate.
+const BURST_EVERY: f64 = 9.0;
+const BURST_LEN: f64 = 0.7;
+const BURST_BOOST: f64 = 26.0;
+/// A bubble starts within this many mm of its vent, mm.
+const VENT_SPREAD: f64 = 7.5;
+/// Bubbles rise `(BASE + PER_SIZE * size)` art pixels a second.
+const RISE_BASE: f64 = 20.0 * ART_MM;
+const RISE_PER_SIZE: f64 = 5.0 * ART_MM;
+/// A bubble pops this far under the surface, mm.
+const POP_DEPTH: f64 = 12.0;
+/// Hard bound on live bubbles: the vents' own rates never reach it.
+const MAX_BUBBLES: usize = 400;
+
 fn step_bubbles(terrain: &Terrain, s: &mut State) {
+    let burst = s.time() % BURST_EVERY < BURST_LEN;
     for i in 0..s.scene.vents.len() {
-        if s.rng.f64() < DT / 1.5 {
-            let x = s.scene.vents[i] + s.rng.range(-3.0, 3.0);
-            let r = s.rng.range(1.0, 2.5);
+        let rate = match (s.scene.is_chest_vent(i), burst) {
+            (true, true) => CHEST_RATE * BURST_BOOST,
+            (true, false) => CHEST_RATE,
+            (false, _) => VENT_RATES[i % VENT_RATES.len()],
+        };
+        if s.rng.f64() < (DT * rate).min(1.0) && s.bubbles.len() < MAX_BUBBLES {
+            let x = s.scene.vents[i] + s.rng.range(-VENT_SPREAD, VENT_SPREAD);
+            let size = if s.rng.f64() < 0.3 { 3 } else if s.rng.f64() < 0.5 { 2 } else { 1 };
             let phase = s.rng.range(0.0, std::f64::consts::TAU);
             let pos = V2::new(x, terrain.ground(x) - 2.0);
             if !terrain.solid(pos.x, pos.y) {
-                s.bubbles.push(Bubble { pos, r, phase });
+                s.bubbles.push(Bubble { pos, size, phase });
             }
         }
     }
-    let t = s.time();
     for b in &mut s.bubbles {
-        b.pos.y -= 45.0 * DT;
-        b.pos.x += (t * 3.0 + b.phase).sin() * 6.0 * DT;
+        b.pos.y -= (RISE_BASE + RISE_PER_SIZE * f64::from(b.size)) * DT;
     }
-    s.bubbles.retain(|b| b.pos.y > terrain.surface + b.r && !terrain.solid(b.pos.x, b.pos.y));
+    s.bubbles.retain(|b| b.pos.y > terrain.surface + POP_DEPTH && !terrain.solid(b.pos.x, b.pos.y));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::fixtures;
-    use crate::sim::{Sim, Species};
+    use crate::sim::{Sim, Species, SEGMENT_STEPS};
     use crate::world::World;
 
     fn world_of(name: &str) -> World {
@@ -270,5 +292,68 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A seed of `docked` whose tank has a chest, with that chest's vent.
+    fn chest_tank() -> (Sim, f64) {
+        let world = world_of("docked");
+        for seed in 1..40 {
+            let sim = Sim::with_population(world.clone(), seed, 0, Some(0));
+            if let Some(i) = (0..sim.state.scene.vents.len()).find(|&i| sim.state.scene.is_chest_vent(i)) {
+                let x = sim.state.scene.vents[i];
+                return (sim, x);
+            }
+        }
+        panic!("no seed has a chest");
+    }
+
+    /// Bubbles just born at the chest's vent: still within 45 mm of the ground.
+    fn fresh_at(sim: &Sim, x: f64) -> usize {
+        let t = &sim.state.terrain;
+        sim.state.bubbles.iter().filter(|b| (b.pos.x - x).abs() <= VENT_SPREAD + 0.1 && b.pos.y > t.ground(x) - 45.0).count()
+    }
+
+    #[test]
+    fn the_chest_bursts_for_a_moment_every_nine_seconds() {
+        let (mut sim, x) = chest_tank();
+        // End of the first burst (0.7 s), a calm stretch, then the second burst (9.0..9.7 s).
+        sim.advance_to(21);
+        let burst = fresh_at(&sim, x);
+        sim.advance_to(75);
+        let calm = fresh_at(&sim, x);
+        sim.advance_to(9 * 30 + 21);
+        let again = fresh_at(&sim, x);
+        assert!(burst >= 12 && again >= 12, "bursts gave {burst} and {again} fresh bubbles");
+        assert!(calm <= 4, "{calm} fresh bubbles in a calm second");
+    }
+
+    #[test]
+    fn bubbles_have_three_sizes_rise_faster_when_bigger_and_pop_at_the_surface() {
+        let (mut sim, _) = chest_tank();
+        let mut sizes = [0; 4];
+        let mut popped = false;
+        for step in 1..=30 * 60u64 {
+            sim.advance_to(step);
+            for b in &sim.state.bubbles {
+                assert!((1..=3).contains(&b.size));
+                assert!(b.pos.y > sim.state.terrain.surface);
+                sizes[usize::from(b.size)] += 1;
+            }
+            popped |= step > 30 * 50 && sim.state.bubbles.iter().all(|b| b.pos.y > sim.state.terrain.surface + POP_DEPTH);
+        }
+        assert!(sizes[1] > 0 && sizes[2] > 0 && sizes[3] > 0 && popped, "{sizes:?}");
+        let rise = |size: u8| (RISE_BASE + RISE_PER_SIZE * f64::from(size)) * DT;
+        assert!(rise(3) > rise(2) && rise(2) > rise(1));
+    }
+
+    #[test]
+    fn live_bubbles_stay_bounded_over_thirty_minutes() {
+        let mut sim = Sim::with_population(world_of("docked"), 3, 0, Some(0));
+        let mut most = 0;
+        for step in (0..SEGMENT_STEPS).step_by(3) {
+            sim.advance_to(step);
+            most = most.max(sim.state.bubbles.len());
+        }
+        assert!(most > 10 && most < MAX_BUBBLES, "most live bubbles: {most}");
     }
 }

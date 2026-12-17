@@ -73,6 +73,14 @@ pub struct Scene {
     pub vents: Vec<f64>,
 }
 
+impl Scene {
+    /// Is vent `i` the chest's? A chest's vent stands within its footprint; every other vent is
+    /// kept clear of pieces, so the chest is the only thing that can be this close.
+    pub fn is_chest_vent(&self, i: usize) -> bool {
+        self.vents.get(i).is_some_and(|&v| self.pieces.iter().any(|p| p.kind == PieceKind::Chest && (v - p.x).abs() <= p.footprint().0 / 2.0))
+    }
+}
+
 /// Seed lane of the scene RNG, so placement and the sim's rng stream never influence each other.
 const SCENE_LANE: u64 = 0x5CE1_0001;
 /// Clear water kept between neighbouring pieces when there is room, mm.

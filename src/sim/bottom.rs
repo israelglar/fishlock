@@ -35,6 +35,8 @@ pub struct Crab {
     pub x: f64,
     /// -1 walking left, 1 right.
     pub dir: f64,
+    /// Moved in the last step: the renderer flips its legs only then.
+    pub walking: bool,
 }
 
 /// The eels of a fresh scene, then the crab, from an RNG lane of their own.
@@ -53,7 +55,7 @@ pub fn spawn(t: &Terrain, eel_xs: &[f64], crab: Option<(f64, f64)>, scene_seed: 
     let crab = crab.map(|(lo, hi)| {
         let (a, b) = (lo + CRAB_HALF_W, hi - CRAB_HALF_W);
         let x = if b > a { rng.range(a, b) } else { (lo + hi) / 2.0 };
-        Crab { x, dir: if rng.f64() < 0.5 { -1.0 } else { 1.0 } }
+        Crab { x, dir: if rng.f64() < 0.5 { -1.0 } else { 1.0 }, walking: false }
     });
     (eels, crab)
 }
@@ -76,11 +78,9 @@ pub fn step_eels(eels: &mut [Eel], fish: &[Fish], dt: f64) {
 /// Walks at 10.5 mm/s while sin(0.7 t) is positive, pauses otherwise, turns at the ends of
 /// `range` (kept `CRAB_HALF_W` inside).
 pub fn step_crab(crab: &mut Crab, range: (f64, f64), t: f64) {
-    if (t * 0.7).sin() <= 0.0 {
-        return;
-    }
     let (a, b) = (range.0 + CRAB_HALF_W, range.1 - CRAB_HALF_W);
-    if b <= a {
+    crab.walking = (t * 0.7).sin() > 0.0 && b > a;
+    if !crab.walking {
         return;
     }
     crab.x += crab.dir * CRAB_SPEED * DT;

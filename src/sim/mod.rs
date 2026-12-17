@@ -15,7 +15,7 @@ mod water;
 pub use bottom::{Crab, Eel};
 pub use floor_plan::FloorPlan;
 pub use place::{Piece, PieceKind, Scene};
-pub use plants::{Plant, PlantKind};
+pub use plants::{Plant, PlantKind, SWAY};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
 pub use scene::{new_scene, new_scene_with};
 pub use species::{Species, SpeciesSpec};
@@ -74,8 +74,10 @@ impl Fish {
 
 #[derive(Clone, Debug)]
 pub struct Bubble {
+    /// Centre before the sideways wobble, which the renderer adds from `phase`.
     pub pos: V2,
-    pub r: f64,
+    /// Drawn 1x1, 2x2 or 4x4 art pixels; the bigger, the faster it rises.
+    pub size: u8,
     pub phase: f64,
 }
 
@@ -121,10 +123,10 @@ impl State {
     pub fn plant_tick(&self) -> u64 {
         self.local_step / PLANT_DIV
     }
-    /// Sway factor, quantised to the 10 Hz tick so partial and full redraws agree.
-    pub fn plant_sway(&self, p: &Plant) -> f64 {
-        let t = self.plant_tick() as f64 * (PLANT_DIV as f64 * DT);
-        0.25 * (t * 0.9 + p.phase).sin()
+    /// Seconds on the 10 Hz tick that plants, anemones, eels and far fish animate by, so a
+    /// partial redraw and a full one agree and little of the canvas changes between ticks.
+    pub fn plant_time(&self) -> f64 {
+        self.plant_tick() as f64 * (PLANT_DIV as f64 * DT)
     }
     pub fn hash(&self) -> u64 {
         let mut h = 0xcbf2_9ce4_8422_2325;
@@ -147,6 +149,8 @@ impl State {
         for b in &self.bubbles {
             fnv(&mut h, b.pos.x.to_bits());
             fnv(&mut h, b.pos.y.to_bits());
+            fnv(&mut h, u64::from(b.size));
+            fnv(&mut h, b.phase.to_bits());
         }
         for p in &self.plants {
             fnv(&mut h, p.kind as u64);
@@ -162,6 +166,7 @@ impl State {
         if let Some(c) = &self.crab {
             fnv(&mut h, c.x.to_bits());
             fnv(&mut h, c.dir.to_bits());
+            fnv(&mut h, u64::from(c.walking));
         }
         self.scene.hash_into(&mut h);
         h

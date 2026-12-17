@@ -67,7 +67,7 @@ const KELP_COLUMN: f64 = 0.7;
 const BROAD_H: (f64, f64) = (30.0, 51.0);
 const TUFT_H: (f64, f64) = (12.0, 30.0);
 /// How far giant kelp sways near its top, mm, and how far its top may be from the screen's edge.
-const SWAY: f64 = 25.0;
+pub const SWAY: f64 = 25.0;
 /// A giant's top reaches this far up the screen above, as a share of its height.
 const GIANT_TOP: (f64, f64) = (0.4, 0.7);
 /// The screen above must end at least this far over the root, mm.
