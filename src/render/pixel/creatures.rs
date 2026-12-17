@@ -74,7 +74,13 @@ pub(super) fn crab(c: &mut Canvas, e: &Env, crab: &Crab, scene: &Scene, time: f6
     }
     let pal = [0x8c2a20, 0xd84a30, 0xff8a5a].map(hex);
     let ax = e.col_round(crab.x);
-    let ay = (e.ground_row(ax) + crab_sink(scene)).min(c.h - 1);
+    let g = e.ground_row(ax);
+    // `sees` checks x only: on a screen above the one whose floor this is, the crab is not here.
+    if g >= c.h {
+        return;
+    }
+    // The clamp is for the wreck case: its lower sand may lie just under this canvas.
+    let ay = (g + crab_sink(scene)).min(c.h - 1);
     let l = if crab.walking { (time * 8.0).floor() as i64 & 1 } else { 0 };
     let (x, y) = (f64::from(ax), f64::from(ay));
     for i in -5..=5 {
@@ -267,6 +273,39 @@ mod tests {
             crab(&mut c4, e, &Crab { walking: true, ..still.clone() }, &sim.state.scene, 0.13);
             assert_ne!(drawn(&c3).iter().map(|&(x, y)| (x, y, c3.get(x, y))).collect::<Vec<_>>(), drawn(&c4).iter().map(|&(x, y)| (x, y, c4.get(x, y))).collect::<Vec<_>>());
         });
+    }
+
+    /// `e.sees()` checks only x, so a screen above the one whose floor the crab walks on must not
+    /// pull the crab up to its own bottom row: it draws nothing where its ground is below the canvas.
+    #[test]
+    fn the_crab_is_drawn_only_on_the_screen_that_reaches_its_ground() {
+        let (mut own, mut above) = (0, 0);
+        for name in ["docked", "below-one", "stacked"] {
+            let world = world_of(name);
+            for seed in 0..40 {
+                let state = Sim::new(world.clone(), seed, 0).state;
+                let Some(crab_now) = state.crab.clone() else { continue };
+                for i in 0..world.screens.len() {
+                    let vp = vp_of(&world, i);
+                    with_env(&state, &vp, |c, e| {
+                        if !e.sees(crab_now.x, 9.0 * PX) {
+                            return;
+                        }
+                        let g = e.ground_row(e.col_round(crab_now.x));
+                        crab(c, e, &crab_now, &state.scene, 0.0);
+                        let n = drawn(c).len();
+                        if g >= c.h {
+                            assert_eq!(n, 0, "{name}[{i}] seed {seed}: ghost crab on a screen whose ground is row {g} of {}", c.h);
+                            above += 1;
+                        } else if g >= 0 {
+                            assert!(n > 0, "{name}[{i}] seed {seed}: crab missing from its own screen");
+                            own += 1;
+                        }
+                    });
+                }
+            }
+        }
+        assert!(own >= 10 && above >= 5, "crabs checked: own {own}, above {above}");
     }
 
     /// The wreck's hull is drawn 11 art rows under the ground line, so a crab in front of it on the
