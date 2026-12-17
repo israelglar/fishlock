@@ -43,11 +43,12 @@ impl Renderer for CalibrateRenderer {
         self.drawn = false;
     }
 
-    fn draw(&mut self, _state: &State, fb: &mut Framebuffer) -> Vec<RectPx> {
+    fn draw(&mut self, _state: &State, _hour: f64, fb: &mut Framebuffer) -> Vec<RectPx> {
+        let Some(frame) = self.frame.as_ref() else { return Vec::new() };
         if self.drawn {
             return Vec::new();
         }
-        fb.copy_rect_from(self.frame.as_ref().expect("prepare() first"), fb.bounds());
+        fb.copy_rect_from(frame, fb.bounds());
         self.drawn = true;
         vec![fb.bounds()]
     }
@@ -69,9 +70,9 @@ mod tests {
         r.prepare(&world, &vp);
         let sim = Sim::new(world.clone(), 1, 0);
         let mut fb = Framebuffer::new(vp.w, vp.h);
-        assert_eq!(r.draw(&sim.state, &mut fb).len(), 1);
-        assert!(r.draw(&sim.state, &mut fb).is_empty());
+        assert_eq!(r.draw(&sim.state, 12.0, &mut fb).len(), 1);
+        assert!(r.draw(&sim.state, 12.0, &mut fb).is_empty());
         r.invalidate();
-        assert_eq!(r.draw(&sim.state, &mut fb).len(), 1);
+        assert_eq!(r.draw(&sim.state, 12.0, &mut fb).len(), 1);
     }
 }

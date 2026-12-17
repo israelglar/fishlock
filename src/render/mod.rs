@@ -16,8 +16,8 @@ pub trait Renderer {
     fn prepare(&mut self, world: &World, vp: &Viewport);
     /// Force the next draw to be a full frame (after wake / scene reset).
     fn invalidate(&mut self);
-    /// Draw `state` into `fb`; returns the rects that changed.
-    fn draw(&mut self, state: &State, fb: &mut Framebuffer) -> Vec<RectPx>;
+    /// Draw `state` lit for local `hour` (0..24) into `fb`; returns the rects that changed.
+    fn draw(&mut self, state: &State, hour: f64, fb: &mut Framebuffer) -> Vec<RectPx>;
 }
 pub fn make(name: &str) -> Box<dyn Renderer> {
     match name {

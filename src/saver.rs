@@ -1,4 +1,5 @@
 use crate::config::Config;
+use crate::daylight;
 use crate::monitors;
 use crate::power::{Mode, PowerWatch};
 use crate::present::{locate, pick_screen, window_format, Presenter};
@@ -137,10 +138,12 @@ pub fn run(window: u32) -> Result<()> {
             sleep_checked(PAUSED_POLL, &term);
             continue;
         }
-        if sim.advance_to(step_index(params.epoch_ns, now_ns())) {
+        // One clock read per loop: the step index and the light hour must agree.
+        let now = now_ns();
+        if sim.advance_to(step_index(params.epoch_ns, now)) {
             renderer.invalidate();
         }
-        let dirty = renderer.draw(&sim.state, &mut fb);
+        let dirty = renderer.draw(&sim.state, daylight::hour_at(now), &mut fb);
         if !dirty.is_empty() {
             presenter.push(&conn, &fb, &dirty)?;
         }

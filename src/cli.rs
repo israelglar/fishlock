@@ -12,7 +12,7 @@ use x11rb::connection::Connection as _;
 pub const USAGE: &str = "usage:
   fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
   fishlock monitors             print monitors, EDID keys and a layout.toml profile draft
-  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--renderer pixel|calibrate] [--out DIR]
+  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--renderer pixel|calibrate] [--out DIR]
   fishlock state-hash --fixture NAME --seed N --step S
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
   fishlock calibrate [--secs N] alignment grid on every monitor (takes over displays)
@@ -56,6 +56,15 @@ fn parse_secs(args: &[String], default: f64) -> Result<f64> {
     Ok(secs)
 }
 
+/// `--hour H`: light hour, finite and within 0..=24; noon by default.
+fn parse_hour(args: &[String]) -> Result<f64> {
+    let h = parse_opt::<f64>(args, "--hour")?.unwrap_or(12.0);
+    if !h.is_finite() || !(0.0..=24.0).contains(&h) {
+        return Err(anyhow!("--hour {h}: must be a finite number from 0 to 24"));
+    }
+    Ok(h)
+}
+
 fn layout(args: &[String]) -> Result<(Vec<MonitorInfo>, Config)> {
     match opt(args, "--fixture")? {
         Some(n) => fixtures::by_name(&n).ok_or_else(|| anyhow!("unknown fixture {n}")),
@@ -66,6 +75,7 @@ fn layout(args: &[String]) -> Result<(Vec<MonitorInfo>, Config)> {
 pub fn render_png(args: &[String]) -> Result<()> {
     let seed: u64 = parse_opt(args, "--seed")?.unwrap_or(7);
     let secs = parse_secs(args, 30.0)?;
+    let hour = parse_hour(args)?;
     let renderer = opt(args, "--renderer")?.unwrap_or_else(|| "pixel".into());
     let out = PathBuf::from(opt(args, "--out")?.unwrap_or_else(|| "target/render".into()));
     let (monitors, cfg) = layout(args)?;
@@ -78,7 +88,7 @@ pub fn render_png(args: &[String]) -> Result<()> {
         let mut r = render::make(&renderer);
         r.prepare(&world, &vp);
         let mut fb = Framebuffer::new(s.px.w, s.px.h);
-        r.draw(&sim.state, &mut fb);
+        r.draw(&sim.state, hour, &mut fb);
         write_png(&out.join(format!("screen{i}.png")), &fb)?;
         frames.push((s.px, fb));
     }
@@ -627,6 +637,20 @@ mod tests {
         let text = layout_text(&ms, &Config::default());
         assert!(text.contains("# [[layout]]") && text.contains("mirror"), "{text}");
         assert!(Config::parse(&text).unwrap().profiles().is_empty());
+    }
+
+    #[test]
+    fn hour_must_be_a_finite_number_in_range() {
+        let dir = std::env::temp_dir().join(format!("fishlock-hour-{}", std::process::id()));
+        let out = dir.to_str().unwrap();
+        for bad in ["nan", "inf", "-1", "24.5", "abc"] {
+            assert!(render_png(&a(&["--fixture", "tiny", "--hour", bad, "--out", out])).is_err(), "--hour {bad}");
+        }
+        for ok in ["0", "12", "18.5", "24"] {
+            assert!(render_png(&a(&["--fixture", "tiny", "--secs", "0", "--hour", ok, "--out", out])).is_ok(), "--hour {ok}");
+        }
+        assert!(USAGE.contains("--hour H"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
