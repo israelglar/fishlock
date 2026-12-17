@@ -12,10 +12,11 @@ use x11rb::connection::Connection as _;
 pub const USAGE: &str = "usage:
   fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
   fishlock monitors             print monitors, EDID keys and a layout.toml draft
-  fishlock render-png [--fixture docked|mobile|tiny] [--seed N] [--secs S] [--renderer pixel|calibrate] [--out DIR]
+  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--renderer pixel|calibrate] [--out DIR]
   fishlock state-hash --fixture NAME --seed N --step S
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
-  fishlock calibrate [--secs N] alignment grid on every monitor (takes over displays)";
+  fishlock calibrate [--secs N] alignment grid on every monitor (takes over displays)
+  fixtures (NAME): docked, mobile, tiny, wide-right, wide-left, row3, wide-only";
 
 /// True when invoked as a screen saver: no arguments, or the xscreensaver-style
 /// `-root` that xsecurelock's saver_multiplex passes.
