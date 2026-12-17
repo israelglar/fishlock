@@ -150,6 +150,7 @@ fn place_one(
     per_screen: &mut [usize],
     kind: PieceKind,
     deep_only: bool,
+    flush: bool,
     flats: &mut Vec<Flat>,
 ) -> Option<Piece> {
     let mut order: Vec<(usize, u64, usize)> = plan.screens().into_iter().map(|s| (per_screen[s], rng.next_u64(), s)).collect();
@@ -161,7 +162,13 @@ fn place_one(
             let t: &Terrain = terrain;
             let fl: &[Flat] = flats;
             let ok = |a: f64, b: f64| fit(world, t, fl, kind, s, deep_only, a, b).is_some();
-            let slots = plan.tidy(plan.slots(w, gap, Some(s), &ok), w);
+            let mut slots = plan.tidy(plan.slots(w, gap, Some(s), &ok), w);
+            if flush && !slots.is_empty() {
+                // Against one end of the run (the seed picks which), so the room left is in one piece.
+                slots.sort_by(f64::total_cmp);
+                let end = if rng.f64() < 0.5 { slots[0] } else { slots[slots.len() - 1] };
+                slots = vec![end];
+            }
             let Some(cx) = plan.take_from(&slots, w, rng) else { continue };
             let (x0, x1) = (cx - w / 2.0, cx + w / 2.0);
             let level = fit(world, terrain, flats, kind, s, deep_only, x0, x1)?;
@@ -181,10 +188,11 @@ pub(super) fn shown_width(world: &World) -> f64 {
     world.screens.iter().filter(|s| !s.mirror).map(|s| s.visible.w).sum()
 }
 
-/// Shown width per piece (the spec's rule) and floor per piece (the cap), mm. A divisor of 350
-/// would keep two pieces on `tiny` and `below-one` and give stacked monitors two.
+/// Shown width per piece (the spec's rule) and owned floor per piece (the cap), mm. The cap is
+/// on the floor that is really there, which is narrower than the shown width wherever screens
+/// stack or a laptop sits under one: 450 would take `tiny` and `below-one` down to one piece.
 const SHOWN_PER_PIECE: f64 = 450.0;
-const FLOOR_PER_PIECE: f64 = 450.0;
+const FLOOR_PER_PIECE: f64 = 350.0;
 
 /// `mm` in units of `unit`, rounded, at least one.
 fn units(mm: f64, unit: f64) -> usize {
@@ -215,12 +223,29 @@ fn area(k: PieceKind) -> f64 {
 /// Step 1 of the scene: the set pieces, on a fresh `plan`. Big ones are harder to fit, so the largest goes first;
 /// with a deep zone the chest goes first of all, into it. A piece that fits nowhere is skipped and
 /// another kind tried, so the count is reached whenever it can be.
+/// The chest goes to a random spot of its deep zone; only if that leaves a piece unplaced is the
+/// whole step redone with the chest flush against an end of its run, so the bigger piece fits
+/// beside it (a 344 mm trench holds chest and arch only when the chest is not in the middle).
 pub fn place_pieces(world: &World, terrain: &mut Terrain, plan: &mut FloorPlan, rng: &mut Rng) -> Vec<Piece> {
     let n = wanted_pieces(world, plan.free_width());
-    let mut pieces: Vec<Piece> = Vec::new();
     if n == 0 || plan.screens().is_empty() {
-        return pieces;
+        return Vec::new();
     }
+    let (mut t2, mut p2, mut r2) = (terrain.clone(), plan.clone(), rng.clone());
+    let first = place_pieces_with(world, terrain, plan, rng, n, false);
+    if first.len() >= n || !t2.zones().iter().any(|z| z.deep) {
+        return first;
+    }
+    let second = place_pieces_with(world, &mut t2, &mut p2, &mut r2, n, true);
+    if second.len() <= first.len() {
+        return first;
+    }
+    (*terrain, *plan, *rng) = (t2, p2, r2);
+    second
+}
+
+fn place_pieces_with(world: &World, terrain: &mut Terrain, plan: &mut FloorPlan, rng: &mut Rng, n: usize, flush: bool) -> Vec<Piece> {
+    let mut pieces: Vec<Piece> = Vec::new();
     let has_deep = terrain.zones().iter().any(|z| z.deep);
     let mut kinds = [PieceKind::Wreck, PieceKind::Temple, PieceKind::Arch, PieceKind::Chest];
     shuffle(&mut kinds, rng);
@@ -238,8 +263,8 @@ pub fn place_pieces(world: &World, terrain: &mut Terrain, plan: &mut FloorPlan, 
         chosen.retain(|k| *k != PieceKind::Chest);
         tried.push(PieceKind::Chest);
         // First choice is the deep zone; anywhere is the fallback.
-        let p = place_one(world, terrain, plan, rng, &mut per_screen, PieceKind::Chest, true, &mut flats)
-            .or_else(|| place_one(world, terrain, plan, rng, &mut per_screen, PieceKind::Chest, false, &mut flats));
+        let p = place_one(world, terrain, plan, rng, &mut per_screen, PieceKind::Chest, true, flush, &mut flats)
+            .or_else(|| place_one(world, terrain, plan, rng, &mut per_screen, PieceKind::Chest, false, flush, &mut flats));
         pieces.extend(p);
     }
     for k in chosen.into_iter().chain(spare) {
@@ -250,7 +275,7 @@ pub fn place_pieces(world: &World, terrain: &mut Terrain, plan: &mut FloorPlan, 
             continue;
         }
         tried.push(k);
-        pieces.extend(place_one(world, terrain, plan, rng, &mut per_screen, k, false, &mut flats));
+        pieces.extend(place_one(world, terrain, plan, rng, &mut per_screen, k, false, false, &mut flats));
     }
     pieces.sort_by(|a, b| a.x.total_cmp(&b.x));
     pieces
@@ -441,7 +466,7 @@ fn place_bottom_and_anemones(world: &World, terrain: &mut Terrain, scene: &mut S
         plan = plan_with(world, terrain, &scene.pieces);
         if scene.pieces.is_empty() {
             let (mut per_screen, mut flats) = (vec![0usize; n_screens], Vec::new());
-            let chest = place_one(world, terrain, &mut plan, &mut rng, &mut per_screen, PieceKind::Chest, false, &mut flats);
+            let chest = place_one(world, terrain, &mut plan, &mut rng, &mut per_screen, PieceKind::Chest, false, false, &mut flats);
             scene.pieces.extend(chest);
         }
     }
@@ -536,13 +561,13 @@ mod tests {
         World::build(&m, &c)
     }
 
-    /// Pieces the rules want: the spec's one per 450 mm of shown width, capped by one per 450 mm
+    /// Pieces the rules want: the spec's one per 450 mm of shown width, capped by one per 350 mm
     /// of floor that is really there (a stacked pair has two screens and one floor).
     fn wanted(world: &World) -> usize {
         let shown: f64 = world.screens.iter().filter(|s| !s.mirror).map(|s| s.visible.w).sum();
         let owned = testkit::shown_floor(world, &Terrain::new(world, 0)).len() as f64;
-        let by = |mm: f64| ((mm / 450.0).round() as usize).clamp(1, 3);
-        by(shown).min(by(owned))
+        let by = |mm: f64, unit: f64| ((mm / unit).round() as usize).clamp(1, 3);
+        by(shown, 450.0).min(by(owned, 350.0))
     }
 
     fn scene_of(world: &World, seed: u64) -> (Arc<Scene>, Arc<Terrain>) {
@@ -946,18 +971,29 @@ mod tests {
     }
 
     #[test]
-    fn stacked_monitors_have_one_floor_and_get_the_reef_of_one_screen() {
-        let (st, one) = (world_of("stacked"), world_of("mirrored"));
-        let avg = |w: &World, f: fn(&Scene) -> usize| (0..100u64).map(|s| f(&new_scene(w, s, 0).scene)).sum::<usize>() as f64 / 100.0;
-        for seed in 0..100u64 {
-            let sc = scene_of(&st, seed).0;
-            assert!(sc.pieces.len() == 1 && !sc.anemones.is_empty(), "s{seed}: {} pieces, {} anemones", sc.pieces.len(), sc.anemones.len());
+    fn stacked_monitors_have_one_floor_and_never_lose_their_anemone() {
+        let st = world_of("stacked");
+        let (mut clusters, n) = (0, 100u64);
+        for seed in 0..n {
+            let (sc, _) = scene_of(&st, seed);
+            assert!(sc.pieces.len() <= wanted(&st) && !sc.anemones.is_empty(), "s{seed}: {} pieces, {} anemones", sc.pieces.len(), sc.anemones.len());
+            clusters += sc.clusters.len();
         }
-        // The same 597 mm of floor with the same lone piece: about the same reef.
-        let (a, b) = (avg(&st, |s| s.clusters.len()), avg(&one, |s| s.clusters.len()));
-        assert!(a >= 0.8 * b && a >= 1.5, "stacked {a:.2} clusters, one screen {b:.2}");
-        let (a, b) = (avg(&st, |s| s.corals.len()), avg(&one, |s| s.corals.len()));
-        assert!(a >= 0.8 * b, "stacked {a:.2} corals, one screen {b:.2}");
+        // The reef was 0.2 clusters a tank when three pieces filled the one floor.
+        assert!(clusters as f64 / n as f64 >= 0.8, "{clusters} clusters in {n} tanks");
+    }
+
+    #[test]
+    fn a_laptop_below_one_screen_keeps_two_pieces() {
+        let w = world_of("below-one");
+        assert_eq!(wanted(&w), 2);
+        let two = (0..100u64).filter(|&s| scene_of(&w, s).0.pieces.len() == 2).count();
+        assert!(two >= 90, "two pieces in only {two} of 100 seeds");
+        // tiny also wants two, but its 169 mm screens are too short for any piece but the chest:
+        // an arch drawn in 1.88 mm art pixels is 137 mm tall and would be cut at the top.
+        let t = world_of("tiny");
+        assert_eq!(wanted(&t), 2);
+        assert!((0..100u64).all(|s| scene_of(&t, s).0.pieces.len() == 1));
     }
 
     fn flat_world(w: f64) -> World {
@@ -1111,7 +1147,7 @@ mod tests {
             let w = world_of(name);
             let shown: f64 = w.screens.iter().filter(|s| !s.mirror).map(|s| s.visible.w).sum();
             let owned = testkit::shown_floor(&w, &Terrain::new(&w, 0)).len() as f64;
-            let wanted = ((shown / 600.0).round() as usize).max(1).min(((owned / 450.0).round() as usize).max(1));
+            let wanted = ((shown / 600.0).round() as usize).max(1).min(((owned / 350.0).round() as usize).max(1));
             for seed in 0..50u64 {
                 let n = scene_of(&w, seed).0.anemones.len();
                 assert!(n >= 1 && n <= wanted, "{name} s{seed}: {n} of {wanted}");
