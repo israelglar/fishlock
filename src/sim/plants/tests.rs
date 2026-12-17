@@ -174,7 +174,9 @@ fn giant_kelp_only_in_a_deep_zone_under_another_screen() {
         }
     }
     assert!(docked_with * 10 >= SEEDS as usize * 9, "docked has giants in only {docked_with}/{SEEDS}");
-    assert!(docked_stems.iter().all(|&n| n == 0 || (3..=6).contains(&n)), "{docked_stems:?}");
+    assert!(docked_stems.iter().all(|&n| n <= 6), "{docked_stems:?}");
+    // Both sides having room, 4 to 6 is the usual count.
+    assert!(docked_stems.iter().filter(|&&n| n >= 4).count() * 10 >= SEEDS as usize * 6, "{docked_stems:?}");
     eprintln!("giants on docked per seed: {docked_stems:?}");
 }
 
@@ -342,4 +344,56 @@ fn giants_stand_towards_the_trench_sides() {
         near += usize::from(g.iter().any(|&x| c.state.terrain.cliffs().iter().any(|w| (x - w.x).abs() <= 120.0)));
     }
     assert!(near * 10 >= seeds * 9, "{near}/{seeds} seeds have giants near a wall");
+}
+
+/// The deep zone a plant stands in, when it is a bounded trench: `(x0, width)`.
+fn trench(c: &Case, x: f64) -> Option<(f64, f64)> {
+    let z = c.state.terrain.zone_at(x).filter(|z| z.deep && z.x0.is_finite() && z.x1.is_finite())?;
+    Some((z.x0, z.x1 - z.x0))
+}
+
+#[test]
+fn the_middle_of_the_trench_has_no_giants_and_little_kelp() {
+    let mut seen = 0;
+    for c in cases() {
+        for p in of(c, &KELPS) {
+            let Some((x0, w)) = trench(c, p.x) else { continue };
+            let f = (p.x - x0) / w;
+            if p.kind == PlantKind::GiantKelp {
+                seen += 1;
+                assert!(!(0.35..=0.65).contains(&f), "{} seed {}: giant at {:.0}% of the trench", c.name, c.seed, f * 100.0);
+            } else {
+                assert!(!(1.0 / 3.0..=2.0 / 3.0).contains(&f), "{} seed {}: kelp at {:.0}% of the trench", c.name, c.seed, f * 100.0);
+            }
+        }
+    }
+    assert!(seen > 100, "{seen} giants checked");
+}
+
+/// Docked and under-seam scenes with giants, and how many stand on both sides of the trench.
+#[test]
+fn giants_frame_the_trench_from_both_sides() {
+    for name in ["docked", "under-seam"] {
+        let (mut with, mut both, mut counts) = (0, 0, Vec::new());
+        for c in cases().iter().filter(|c| c.name == name) {
+            let g: Vec<f64> = of(c, &[PlantKind::GiantKelp]).map(|p| p.x).collect();
+            let Some(&x) = g.first() else { continue };
+            let Some((x0, w)) = trench(c, x) else { continue };
+            let left = g.iter().filter(|&&x| x < x0 + w / 2.0).count();
+            with += 1;
+            both += usize::from(left > 0 && left < g.len());
+            assert!(left <= 3 && g.len() - left <= 3, "{name} seed {}: {left} + {} stems", c.seed, g.len() - left);
+            // Stems of a side do not stand like a fence: heights differ and gaps vary.
+            for side in [g.iter().filter(|&&x| x < x0 + w / 2.0).collect::<Vec<_>>(), g.iter().filter(|&&x| x >= x0 + w / 2.0).collect()] {
+                let hs: Vec<f64> = side.iter().filter_map(|&&x| of(c, &[PlantKind::GiantKelp]).find(|p| p.x == x).map(|p| p.height)).collect();
+                for pair in hs.windows(2) {
+                    assert!((pair[0] - pair[1]).abs() >= 10.0, "{name} seed {}: neighbouring giants {:.0} and {:.0} mm tall", c.seed, pair[0], pair[1]);
+                }
+            }
+            counts.push(g.len());
+        }
+        eprintln!("{name}: {both}/{with} scenes with giants on both sides; counts {counts:?}");
+        assert!(with >= 40, "{name}: giants in only {with} scenes");
+        assert!(both * 100 >= with * 80, "{name}: both sides in only {both}/{with}");
+    }
 }

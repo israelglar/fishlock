@@ -68,14 +68,16 @@ const BROAD_H: (f64, f64) = (30.0, 51.0);
 const TUFT_H: (f64, f64) = (12.0, 30.0);
 /// How far giant kelp sways near its top, mm, and how far its top may be from the screen's edge.
 pub const SWAY: f64 = 25.0;
+/// Most giant stems on one side of the trench.
+const GIANT_PER_SIDE: usize = 3;
 /// A giant's top reaches this far up the screen above, as a share of its height.
 const GIANT_TOP: (f64, f64) = (0.4, 0.7);
 /// The screen above must end at least this far over the root, mm.
 const GIANT_ABOVE: f64 = 100.0;
-/// Gaps between the stems of a group, mm.
+/// Gaps between the stems of a kelp group, mm.
 const GROUP_GAP: (f64, f64) = (18.0, 45.0);
-/// Giant stems on a tank, and in a group.
-const GIANTS: (u64, u64) = (3, 6);
+/// Gaps between giant stems of a group, mm: irregular, so the group does not read as a fence.
+const GIANT_GAP: (f64, f64) = (18.0, 35.0);
 /// A kelp group is framed to a piece or cluster end when its anchor is this near it, mm.
 const FRAME_REACH: f64 = 30.0;
 
@@ -175,8 +177,10 @@ fn pools(world: &World, t: &Terrain, scene: &Scene, roots: &[f64]) -> Pools {
         let base = t.ground(x);
         let deep = t.zone_at(x).is_some_and(|z| z.deep);
         let col = base - column_top(world, x);
-        // Kelp that is not giant is rare in a trench: one root in four stays.
+        // Kelp that is not giant is rare in a trench: one root in four stays, and none in its middle third.
         let few = !deep || i % 4 == 0;
+        // Never in the middle third of a trench, where it would hide the view across.
+        let middle = t.zone_at(x).is_some_and(|z| deep && z.x0.is_finite() && z.x1.is_finite() && (x - z.x0) / (z.x1 - z.x0) > 1.0 / 3.0 && (x - z.x0) / (z.x1 - z.x0) < 2.0 / 3.0);
         if !overlaps(&ex, x, KELP_FOOT) {
             if deep && upper_screen(world, x, base).is_some() {
                 let top = giant_top(world, x, base, GIANT_TOP.1).unwrap_or(base);
@@ -184,7 +188,7 @@ fn pools(world: &World, t: &Terrain, scene: &Scene, roots: &[f64]) -> Pools {
                     p.giant.push(x);
                 }
             }
-            if few && col * KELP_COLUMN >= KELP_MIN && clear_above(t, x, base, KELP_UP) {
+            if few && !middle && col * KELP_COLUMN >= KELP_MIN && clear_above(t, x, base, KELP_UP) {
                 p.kelp.push(x);
             }
         }
@@ -296,25 +300,13 @@ fn snap(pool: &[f64], x: f64) -> Option<f64> {
     [i.checked_sub(1), Some(i)].into_iter().flatten().filter_map(|j| pool.get(j)).copied().filter(|p| (p - x).abs() <= SCAN).min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
 }
 
-/// A run of roots 3 mm apart.
-fn runs(pool: &[f64]) -> Vec<(f64, f64)> {
-    let mut out: Vec<(f64, f64)> = Vec::new();
-    for &x in pool {
-        match out.last_mut() {
-            Some(r) if x - r.1 <= SCAN * 1.5 => r.1 = x,
-            _ => out.push((x, x)),
-        }
-    }
-    out
-}
-
-/// Walks from `anchor` in `dir`, one stem per `GROUP_GAP`, up to `size` stems; `plant` takes the root
+/// Walks from `anchor` in `dir`, one stem per `gap`, up to `size` stems; `plant` takes the root
 /// it is offered and says whether it stood. Roots that are not in the pool end the walk.
-fn walk(g: &mut Garden, pool: &[f64], anchor: f64, dir: f64, size: usize, plant: &mut dyn FnMut(&mut Garden, f64) -> bool) -> usize {
+fn walk(g: &mut Garden, pool: &[f64], anchor: f64, dir: f64, size: usize, gap: (f64, f64), plant: &mut dyn FnMut(&mut Garden, f64) -> bool) -> usize {
     let (mut x, mut stood) = (anchor, 0);
     for i in 0..size {
         if i > 0 {
-            x += dir * g.rng.range(GROUP_GAP.0, GROUP_GAP.1);
+            x += dir * g.rng.range(gap.0, gap.1);
         }
         let Some(s) = snap(pool, x) else { break };
         if plant(g, s) {
@@ -326,39 +318,65 @@ fn walk(g: &mut Garden, pool: &[f64], anchor: f64, dir: f64, size: usize, plant:
     stood
 }
 
-/// Giant kelp: 3 to 6 stems in one or two groups at the sides of a deep run, each tip 40 to 70% up the screen above.
-fn giants(g: &mut Garden, pool: &[f64]) {
-    let mut rs: Vec<(f64, f64)> = runs(pool).into_iter().filter(|r| r.1 - r.0 >= GROUP_GAP.1).collect();
-    rs.sort_by(|a, b| (b.1 - b.0).total_cmp(&(a.1 - a.0)));
-    let Some(&(a, b)) = rs.first() else { return };
-    let mut left = (GIANTS.0 + g.rng.next_u64() % (GIANTS.1 - GIANTS.0 + 1)) as usize;
-    // Both ends of the longest run when it is wide enough for two groups, else the ends of the two longest.
-    let ends = if b - a >= 4.0 * GROUP_GAP.1 || rs.len() < 2 { [((a + b) / 2.0, 1.0), ((a + b) / 2.0, -1.0)] } else { [(a, 1.0), (rs[1].1, -1.0)] };
-    let n_groups = if left <= 3 { 1 } else { 2 };
-    let first = (g.rng.next_u64() % 2) as usize;
-    for j in 0..n_groups {
-        let (end, dir) = ends[(first + j) % 2];
-        let size = left.div_ceil(n_groups - j);
-        let anchor = snap(pool, end + dir * g.rng.range(0.0, 15.0)).unwrap_or(end);
-        let stood = walk(g, pool, anchor, dir, size, &mut |g, x| {
-            let (k, base) = (g.rng.range(GIANT_TOP.0, GIANT_TOP.1), g.terrain.ground(x));
-            let top = giant_top(g.world, x, base, k);
-            top.is_some_and(|t| giant_clear(g.terrain, x, base, t)) && g.add(PlantKind::GiantKelp, x, top)
-        });
-        left -= stood.min(left);
+/// The part of a deep zone's width that holds giant kelp on each side; the middle 30% stays open
+/// so the chest, the fish and the view across the trench are not hidden.
+const GIANT_SIDE: f64 = 0.35;
+/// Stems of one side stand low and high in turn, as shares of the screen above: no two neighbours
+/// end at nearly the same height, which would read as a fence.
+const GIANT_LOW: (f64, f64) = (GIANT_TOP.0, 0.5);
+const GIANT_HIGH: (f64, f64) = (0.6, GIANT_TOP.1);
+
+/// One side's group: starts at the wall end of `band` and grows inward (`dir`), up to `size` stems.
+/// A first root that is not legal moves the start on into the band, a few times.
+fn giant_group(g: &mut Garden, band: &[f64], dir: f64, size: usize) -> usize {
+    let mut starts: Vec<f64> = band.to_vec();
+    if dir < 0.0 {
+        starts.reverse();
     }
-    // A group that ran out of floor is made up singly elsewhere in the run.
-    for _ in 0..3 {
-        if left == 0 {
-            break;
-        }
-        for x in g.strata(pool, left * 2, &|g, x| g.apart(PlantKind::GiantKelp, x)) {
-            let (k, base) = (g.rng.range(GIANT_TOP.0, GIANT_TOP.1), g.terrain.ground(x));
+    // The wall end of the band, within 15 mm of the first root; later tries start further in.
+    let mut high = g.rng.next_u64() % 2 == 0;
+    for t in 0..6 {
+        let reach = if t == 0 { 5 } else { 40 };
+        let Some(&start) = starts.get((g.rng.next_u64() % reach.min(starts.len().max(1)) as u64) as usize) else { return 0 };
+        let stood = walk(g, band, start, dir, size, GIANT_GAP, &mut |g, x| {
+            let (lo, hi) = if high { GIANT_HIGH } else { GIANT_LOW };
+            let (k, base) = (g.rng.range(lo, hi), g.terrain.ground(x));
             let top = giant_top(g.world, x, base, k);
-            if left > 0 && g.add(PlantKind::GiantKelp, x, top) {
-                left -= 1;
-            }
+            let ok = top.is_some_and(|t| giant_clear(g.terrain, x, base, t)) && g.add(PlantKind::GiantKelp, x, top);
+            high ^= ok;
+            ok
+        });
+        if stood > 0 {
+            return stood;
         }
+    }
+    0
+}
+
+/// Giant kelp frames the deepest trench: 4 to 6 stems, at most 3 a side, each side a group that
+/// starts near its wall and grows inward. Only legal roots in the outer 35% of the zone are used,
+/// a side without any gets fewer stems (none is made up elsewhere), and the middle stays open.
+fn giants(g: &mut Garden, pool: &[f64]) {
+    // The deep zone with the most legal roots.
+    let mut best: Option<(&crate::terrain::Zone, usize)> = None;
+    for z in g.terrain.zones().iter().filter(|z| z.deep && z.x0.is_finite() && z.x1.is_finite()) {
+        let n = pool.iter().filter(|&&x| x >= z.x0 && x <= z.x1).count();
+        if n > best.map_or(0, |b| b.1) {
+            best = Some((z, n));
+        }
+    }
+    let Some((z, _)) = best else { return };
+    let w = z.x1 - z.x0;
+    let side = |lo: f64, hi: f64| -> Vec<f64> { pool.iter().copied().filter(|&x| x >= lo && x <= hi).collect() };
+    let left = side(z.x0, z.x0 + GIANT_SIDE * w);
+    let right = side(z.x1 - GIANT_SIDE * w, z.x1);
+    let want = (4 + g.rng.next_u64() % 3) as usize;
+    let first_left = g.rng.next_u64() % 2 == 0;
+    let (a, b) = (want / 2, want - want / 2);
+    let sizes = if first_left { [a, b] } else { [b, a] };
+    let sides = if first_left { [(&left, 1.0), (&right, -1.0)] } else { [(&right, -1.0), (&left, 1.0)] };
+    for (j, &(band, dir)) in sides.iter().enumerate() {
+        giant_group(g, band, dir, sizes[j].min(GIANT_PER_SIDE));
     }
 }
 
@@ -395,7 +413,7 @@ fn kelp(g: &mut Garden, pool: &[f64], scene: &Scene, want: usize) {
     for (x, dir) in anchors {
         let size = 2 + (g.rng.next_u64() % 2) as usize;
         let want = size.min(left);
-        left -= walk(g, pool, x, dir, want, &mut |g, x| g.add(PlantKind::Kelp, x, None));
+        left -= walk(g, pool, x, dir, want, GROUP_GAP, &mut |g, x| g.add(PlantKind::Kelp, x, None));
     }
     // Stems that did not fit their group go singly into the floor, strata first.
     for _ in 0..4 {
