@@ -245,6 +245,15 @@ pub(crate) mod testkit {
         World::build(&m, &c)
     }
 
+    /// One screen `w` x `h` mm of `px_w` pixels across, a few mm of bezel: for sizes no fixture has.
+    pub fn sized_world(w: f64, h: f64, px_w: i32) -> World {
+        use crate::geom::{RectMm, RectPx};
+        let visible = RectMm { x: 0.0, y: 0.0, w, h };
+        let outer = visible.grow(8.0, 8.0, 8.0, 8.0);
+        let sc = crate::world::Screen { px: RectPx::new(0, 0, px_w, 1000), visible, outer, mirror: false };
+        World { screens: vec![sc], surface: -8.0, x_min: outer.x, x_max: outer.right(), source: crate::layout::Source::Auto }
+    }
+
     /// 1 mm columns that some screen owns and shows, as x of the column centre. Written from the
     /// terrain's and world's public API, not from `FloorPlan`.
     pub fn shown_floor(w: &World, t: &Terrain) -> Vec<f64> {
@@ -264,7 +273,7 @@ pub(crate) mod testkit {
 
     /// x-ranges that the pieces, anemones, crab and eels take, from the finished scene alone.
     pub fn first_steps(sc: &Scene) -> Vec<(f64, f64)> {
-        let mut v: Vec<(f64, f64)> = sc.pieces.iter().map(|p| (p.x - p.kind.footprint().0 / 2.0, p.x + p.kind.footprint().0 / 2.0)).collect();
+        let mut v: Vec<(f64, f64)> = sc.pieces.iter().map(|p| (p.x - p.footprint().0 / 2.0, p.x + p.footprint().0 / 2.0)).collect();
         v.extend(sc.anemones.iter().map(|&a| (a - 12.5, a + 12.5)));
         v.extend(sc.crab);
         if let (Some(lo), Some(hi)) = (sc.eels.iter().cloned().reduce(f64::min), sc.eels.iter().cloned().reduce(f64::max)) {

@@ -18,7 +18,27 @@ pub struct Screen {
     pub mirror: bool,
 }
 
+/// One art pixel in mm: the unit the sprites and the mockup's lengths are drawn in.
+pub const ART_MM: f64 = 1.5;
+
+/// Device pixels per art pixel on a screen of `ppm` pixels per mm: a whole number, so art pixels
+/// stay square and uniform. The renderer draws with it and the scene places by it.
+pub fn art_px(ppm: f64) -> i32 {
+    (ART_MM * ppm).round().max(1.0) as i32
+}
+
 impl Screen {
+    /// How much bigger than its mm footprint a sprite is drawn on this screen: the art pixel,
+    /// rounded to whole device pixels, in units of 1.5 mm; never below 1, because a smaller art
+    /// pixel only draws the sprite smaller than the room reserved for it.
+    pub fn art_scale(&self) -> f64 {
+        let ppm = f64::from(self.px.w) / self.visible.w;
+        if !(ppm.is_finite() && ppm > 0.0) {
+            return 1.0;
+        }
+        (f64::from(art_px(ppm)) / (ART_MM * ppm)).max(1.0)
+    }
+
     pub fn bezel_bottom(&self) -> f64 {
         self.outer.bottom() - self.visible.bottom()
     }
@@ -373,6 +393,26 @@ mod tests {
             assert!(w.floor(100.0).is_finite());
             assert!(w.seabed(1e6).is_finite());
             assert!(w.water_area_mm2().is_finite());
+        }
+    }
+
+    #[test]
+    fn art_scale_is_the_whole_pixel_art_in_units_of_the_nominal_one() {
+        let scale = |n: &str| {
+            let (m, c) = crate::fixtures::by_name(n).unwrap();
+            World::build(&m, &c).screens.iter().map(Screen::art_scale).collect::<Vec<f64>>()
+        };
+        // Docked: art pixels of 6 and 11 px are 1.40 and 1.48 mm: smaller than 1.5, so scale 1.
+        assert_eq!(scale("docked"), vec![1.0, 1.0, 1.0]);
+        // 1366 px over 310 mm: 4.406 px/mm, 6.61 -> 7 px, 1.589 mm.
+        assert!((scale("lowres")[0] - 7.0 / (1.5 * 1366.0 / 310.0)).abs() < 1e-12);
+        // tiny: 320 px over 300 mm: 1.6 -> 2 px = 1.875 mm.
+        assert!((scale("tiny")[0] - 1.25).abs() < 1e-12);
+        // Broken screens scale by one rather than by infinity or NaN.
+        for (w, px) in [(0.0, 100), (f64::NAN, 100), (100.0, 0)] {
+            let r = RectMm { x: 0.0, y: 0.0, w, h: 50.0 };
+            let s = Screen { px: RectPx::new(0, 0, px, 10), visible: r, outer: r, mirror: false };
+            assert_eq!(s.art_scale(), 1.0);
         }
     }
 }

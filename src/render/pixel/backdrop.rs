@@ -8,7 +8,6 @@ use super::ground;
 use super::props;
 use super::light::{mix, mul, Light, Rgb};
 use super::ridges::{self, Ridges, FULL_DEPTH_MM};
-use super::sprites::ART_MM;
 use crate::noise::{bayer, hash2, n1};
 use crate::render::Viewport;
 use crate::rng::{mix as mix_seed, Rng};
@@ -17,7 +16,7 @@ use crate::terrain::Terrain;
 
 /// Device pixels per art pixel on this screen (whole number → square, uniform art pixels).
 pub fn art_px(vp: &Viewport) -> i32 {
-    (ART_MM * vp.ppm_x).round().max(1.0) as i32
+    crate::world::art_px(vp.ppm_x)
 }
 
 /// Dither levels of the water gradient.

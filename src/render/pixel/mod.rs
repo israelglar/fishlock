@@ -418,6 +418,18 @@ mod tests {
         assert_eq!((art(0), art(1), art(2)), (6, 6, 11));
     }
 
+    #[test]
+    fn the_scene_scales_footprints_by_the_art_pixel_the_renderer_draws_with() {
+        for name in fixtures::scene_worlds() {
+            let world = world_of(name);
+            for (i, s) in world.screens.iter().enumerate() {
+                let vp = vp_of(&world, i);
+                let drawn = f64::from(art_px(&vp)) / vp.ppm_x / crate::world::ART_MM;
+                assert!((s.art_scale() - drawn.max(1.0)).abs() < 1e-9, "{name}[{i}]: {} vs {drawn}", s.art_scale());
+            }
+        }
+    }
+
     fn assert_damage_covers(name: &str, idx: usize, stride: u64) {
         let world = world_of(name);
         let vp = vp_of(&world, idx);

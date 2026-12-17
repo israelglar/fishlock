@@ -34,12 +34,21 @@ pub struct Piece {
     pub x: f64,
     pub flip: bool,
     pub seed: u64,
+    /// How much bigger than `kind.footprint()` it is drawn on its screen (`Screen::art_scale`):
+    /// art pixels are whole device pixels, so a coarse screen draws a sprite wider than its mm.
+    pub scale: f64,
 }
 
 impl Piece {
+    /// What the piece takes on its screen: width and height above the ground, mm.
+    pub fn footprint(&self) -> (f64, f64) {
+        let (w, h) = self.kind.footprint();
+        (w * self.scale, h * self.scale)
+    }
+
     /// x-range of the footprint, mm.
     pub fn span(&self) -> (f64, f64) {
-        let half = self.kind.footprint().0 / 2.0;
+        let half = self.footprint().0 / 2.0;
         (self.x - half, self.x + half)
     }
 }
@@ -81,8 +90,10 @@ const MAX_STEP: f64 = 3.0;
 /// y the ground will be levelled to. There is no wall scan: a rock wall never reaches further than
 /// `WALL_MAX` from its cliff, and the cliff clearance is at least that.
 fn fit(world: &World, terrain: &Terrain, flats: &[Flat], kind: PieceKind, screen: usize, deep_only: bool, x0: f64, x1: f64) -> Option<f64> {
-    let (_, h) = kind.footprint();
-    let v = world.screens.get(screen)?.visible;
+    let scr = world.screens.get(screen)?;
+    let v = scr.visible;
+    // The piece is drawn in this screen's whole art pixels: taller than its mm where they are coarse.
+    let h = kind.footprint().1 * scr.art_scale();
     if terrain.cliffs().iter().any(|c| c.x > x0 - CLIFF_CLEAR && c.x < x1 + CLIFF_CLEAR) {
         return None;
     }
@@ -141,11 +152,12 @@ fn place_one(
     deep_only: bool,
     flats: &mut Vec<Flat>,
 ) -> Option<Piece> {
-    let w = kind.footprint().0;
     let mut order: Vec<(usize, u64, usize)> = plan.screens().into_iter().map(|s| (per_screen[s], rng.next_u64(), s)).collect();
     order.sort();
     for gap in [PIECE_GAP, 0.0] {
         for &(_, _, s) in &order {
+            let scale = world.screens[s].art_scale();
+            let w = kind.footprint().0 * scale;
             let t: &Terrain = terrain;
             let fl: &[Flat] = flats;
             let ok = |a: f64, b: f64| fit(world, t, fl, kind, s, deep_only, a, b).is_some();
@@ -158,7 +170,7 @@ fn place_one(
             flats.push(Flat { x0, x1, level });
             per_screen[s] += 1;
             let flip = rng.f64() < 0.5;
-            return Some(Piece { kind, x: cx, flip, seed: rng.next_u64() });
+            return Some(Piece { kind, x: cx, flip, seed: rng.next_u64(), scale });
         }
     }
     None
@@ -312,7 +324,7 @@ fn bottom_slot(plan: &mut FloorPlan, rng: &mut Rng, fronts: &[(f64, f64)], taken
 }
 
 /// The part of a wreck under its bow, where the hull leaves the sand: the mockup's eels stand
-/// there. mm from the footprint's centre, towards the bow (drawn to the right unless flipped).
+/// there. mm from the footprint's centre at scale 1, towards the bow (drawn to the right unless flipped).
 const BOW: (f64, f64) = (40.0, 125.0);
 
 /// Eel colony then crab path, before the big pieces when there are any (never the chest). Both
@@ -326,7 +338,8 @@ fn place_bottom(world: &World, terrain: &Terrain, plan: &mut FloorPlan, rng: &mu
     let mut eel_xs = Vec::new();
     if eels {
         let bow = |p: &&Piece| {
-            let (a, b) = if p.flip { (p.x - BOW.1, p.x - BOW.0) } else { (p.x + BOW.0, p.x + BOW.1) };
+            let (lo, hi) = (BOW.0 * p.scale, BOW.1 * p.scale);
+            let (a, b) = if p.flip { (p.x - hi, p.x - lo) } else { (p.x + lo, p.x + hi) };
             (p.kind == PieceKind::Wreck).then_some((a, b))
         };
         let fronts: Vec<(f64, f64)> = big.iter().filter_map(bow).chain(big.iter().map(|p| p.span())).collect();
@@ -469,6 +482,7 @@ impl Scene {
             f(h, p.x);
             fnv(h, p.flip as u64);
             fnv(h, p.seed);
+            f(h, p.scale);
         }
         fnv(h, self.clusters.len() as u64);
         for &(a, b) in &self.clusters {
@@ -538,7 +552,7 @@ mod tests {
 
     /// Written out rather than `Piece::span`, which the code under test uses.
     fn span(p: &Piece) -> (f64, f64) {
-        let w = p.kind.footprint().0;
+        let w = p.kind.footprint().0 * p.scale;
         (p.x - w / 2.0, p.x + w / 2.0)
     }
 
@@ -574,11 +588,13 @@ mod tests {
                 let (sc, t) = scene_of(&w, seed);
                 for p in &sc.pieces {
                     let (x0, x1) = span(p);
-                    let h = p.kind.footprint().1;
+                    let h = p.kind.footprint().1 * p.scale;
                     let ok = w.screens.iter().filter(|s| !s.mirror).any(|s| {
                         let v = &s.visible;
+                        // Drawn in whole art pixels of this screen: bigger than its mm where they are coarse.
+                        let k = s.art_scale();
                         let floor = v.bottom() - crate::world::GROUND_MM;
-                        let mut on = x0 >= v.x && x1 <= v.right();
+                        let mut on = x0 >= v.x && x1 <= v.right() && (p.scale - k).abs() < 1e-9;
                         let mut x = x0;
                         while x < x1 {
                             on &= (w.floor(x) - floor).abs() < 1e-6 && t.shown(x);
@@ -614,7 +630,7 @@ mod tests {
                         assert!(!t.zone_at(a0).unwrap().deep && !t.zone_at(a1).unwrap().deep, "{name} s{seed}: {a:?} in deep zone");
                     }
                     let mut y = 0.0;
-                    while y < a.kind.footprint().1 {
+                    while y < a.kind.footprint().1 * a.scale {
                         for x in [a0, a.x, a1] {
                             assert!(t.wall(x, t.ground(x) - 1.0 - y).is_none(), "{name} s{seed}: in a wall");
                         }
@@ -795,6 +811,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn coarse_screens_reserve_the_room_their_art_pixels_really_take() {
+        // 1366x768 over 310 mm: an art pixel is 7 px = 1.59 mm, so every piece is drawn 6% bigger
+        // than its footprint and must be placed with that room, mast and arch top included.
+        let w = world_of("lowres");
+        let k = w.screens[0].art_scale();
+        assert!((k - 7.0 / (1.5 * 1366.0 / 310.0)).abs() < 1e-9 && k > 1.05, "{k}");
+        let v = w.screens[0].visible;
+        for seed in 0..ODD_SEEDS {
+            let (sc, t) = scene_of(&w, seed);
+            for p in &sc.pieces {
+                let (fw, fh) = p.kind.footprint();
+                assert!((p.footprint().0 - fw * k).abs() < 1e-9 && (p.footprint().1 - fh * k).abs() < 1e-9);
+                let (x0, x1) = span(p);
+                assert!(x0 >= v.x && x1 <= v.right(), "s{seed}: {p:?} sticks out of the screen sideways");
+                assert!(t.ground(p.x) - fh * k >= v.y, "s{seed}: {p:?} reaches over the top edge");
+            }
+        }
+    }
+
     /// A footprint of `kind` standing on screen `s` between x0 and x1, with nothing else placed.
     fn fits_alone(w: &World, t: &Terrain, kind: PieceKind, x0: f64, x1: f64) -> bool {
         (0..w.screens.len()).any(|s| !w.screens[s].mirror && fit(w, t, &[], kind, s, false, x0, x1).is_some())
@@ -924,14 +960,8 @@ mod tests {
         assert!(a >= 0.8 * b, "stacked {a:.2} corals, one screen {b:.2}");
     }
 
-    /// One screen `w` x 200 mm, no bezels to speak of: the smallest worlds the placement meets.
     fn flat_world(w: f64) -> World {
-        use crate::geom::{RectMm, RectPx};
-        use crate::layout::Source;
-        let visible = RectMm { x: 0.0, y: 0.0, w, h: 200.0 };
-        let outer = visible.grow(8.0, 8.0, 8.0, 8.0);
-        let sc = crate::world::Screen { px: RectPx::new(0, 0, 1000, 1000), visible, outer, mirror: false };
-        World { screens: vec![sc], surface: -8.0, x_min: outer.x, x_max: outer.right(), source: Source::Auto }
+        testkit::sized_world(w, 200.0, 1000)
     }
 
     #[test]
@@ -1226,7 +1256,8 @@ mod tests {
         let w = world_of("row3");
         let base = new_scene(&w, 5, 0);
         assert!(!base.scene.corals.is_empty() && !base.scene.boulders.is_empty() && !base.scene.anemones.is_empty() && !base.scene.eels.is_empty() && base.scene.crab.is_some());
-        let edits: [(&str, fn(&mut Scene)); 11] = [
+        let edits: [(&str, fn(&mut Scene)); 12] = [
+            ("piece scale", |s| s.pieces[0].scale += 0.1),
             ("piece seed", |s| s.pieces[0].seed ^= 1),
             ("piece flip", |s| s.pieces[0].flip = !s.pieces[0].flip),
             ("piece kind", |s| s.pieces[0].kind = if s.pieces[0].kind == PieceKind::Chest { PieceKind::Arch } else { PieceKind::Chest }),

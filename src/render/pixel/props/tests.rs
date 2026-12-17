@@ -50,6 +50,13 @@ impl Rig {
         None
     }
 
+    /// What a piece takes on screen `s`: its footprint scaled by that screen's art pixel (width, height), mm.
+    fn foot(&self, s: usize, kind: PieceKind) -> (f64, f64) {
+        let (w, h) = kind.footprint();
+        let k = self.world.screens[s].art_scale();
+        (w * k, h * k)
+    }
+
     /// The terrain with the footprint levelled, as `place_one` leaves it.
     fn level(&self, x: f64, w: f64) -> Terrain {
         let mut t = self.terrain.clone();
@@ -91,7 +98,7 @@ fn diff_at(with: &Shot, without: &Shot, x: f64, half: f64) -> Vec<(i32, i32)> {
 }
 
 fn piece_scene(kind: PieceKind, x: f64, flip: bool, seed: u64) -> Scene {
-    Scene { pieces: vec![Piece { kind, x, flip, seed }], ..Scene::default() }
+    Scene { pieces: vec![Piece { kind, x, flip, seed, scale: 1.0 }], ..Scene::default() }
 }
 
 /// (left, right, top) of the drawn cells in mm; top is the y of the highest cell's upper edge.
@@ -104,14 +111,14 @@ fn extent_mm(f: &Frame, cells: &[(i32, i32)]) -> (f64, f64, f64) {
 
 /// Every fixture screen a piece of `kind` fits on: (rig, screen).
 fn fits(kind: PieceKind, seed: u64) -> Vec<(Rig, usize, f64)> {
-    let (w, h) = kind.footprint();
     let mut out = Vec::new();
-    for name in ["docked", "wide-right", "mobile", "row3", "wide-left", ] {
+    for name in ["docked", "wide-right", "mobile", "row3", "wide-left", "tiny", "lowres"] {
         let r = rig(name, seed);
         for s in 0..r.world.screens.len() {
             if r.world.screens[s].mirror {
                 continue;
             }
+            let (w, h) = r.foot(s, kind);
             if let Some(x) = r.spot(s, w, h) {
                 out.push((r.clone_rig(), s, x));
             }
@@ -129,10 +136,10 @@ impl Rig {
 #[test]
 fn every_piece_fits_its_footprint_and_fills_it_on_every_screen() {
     for kind in KINDS {
-        let (w, h) = kind.footprint();
         let mut screens = std::collections::BTreeSet::new();
         for seed in [1u64, 2, 3] {
             for (r, s, x) in fits(kind, seed) {
+                let (w, h) = r.foot(s, kind);
                 let t = r.level(x, w);
                 for flip in [false, true] {
                     for pseed in [11u64, 0xDEAD_BEEF, 77_777 + seed] {
@@ -164,8 +171,8 @@ fn every_piece_fits_its_footprint_and_fills_it_on_every_screen() {
 #[test]
 fn pieces_stand_on_the_ground() {
     for kind in KINDS {
-        let (w, _) = kind.footprint();
         for (r, s, x) in fits(kind, 2) {
+            let (w, _) = r.foot(s, kind);
             let t = r.level(x, w);
             for pseed in [3u64, 99] {
                 let sc = piece_scene(kind, x, false, pseed);
@@ -191,8 +198,8 @@ fn pieces_stand_on_the_ground() {
 #[test]
 fn drawing_twice_gives_the_same_canvas_and_marks_props_near() {
     for kind in KINDS {
-        let (w, _) = kind.footprint();
         let (r, s, x) = fits(kind, 4).into_iter().next().unwrap();
+        let (w, _) = r.foot(s, kind);
         let t = r.level(x, w);
         let sc = piece_scene(kind, x, true, 5);
         let (a, b) = (shot(&r, &t, s, &sc, ITEMS), shot(&r, &t, s, &sc, ITEMS));
@@ -207,8 +214,8 @@ fn drawing_twice_gives_the_same_canvas_and_marks_props_near() {
 #[test]
 fn flip_is_an_exact_mirror_about_the_footprint_centre() {
     for kind in KINDS {
-        let (w, _) = kind.footprint();
         let (r, s, x) = fits(kind, 5).into_iter().next().unwrap();
+        let (w, _) = r.foot(s, kind);
         let t = r.level(x, w);
         let (a, b) = (piece_scene(kind, x, false, 21), piece_scene(kind, x, true, 21));
         let (sa, sb) = (shot(&r, &t, s, &a, ITEMS), shot(&r, &t, s, &b, ITEMS));
@@ -224,9 +231,9 @@ fn flip_is_an_exact_mirror_about_the_footprint_centre() {
 
 #[test]
 fn the_arch_passage_is_open_water_at_least_35_cells_wide() {
-    let (w, _) = PieceKind::Arch.footprint();
     for seed in [1u64, 2, 3] {
         for (r, s, x) in fits(PieceKind::Arch, seed) {
+            let (w, _) = r.foot(s, PieceKind::Arch);
             let t = r.level(x, w);
             for pseed in [1u64, 2, 3, 4, 5, 6, 7, 8] {
                 let sc = piece_scene(PieceKind::Arch, x, pseed % 2 == 0, pseed * 7919);
@@ -379,8 +386,8 @@ fn boulders_are_buried_in_the_sand() {
 
 #[test]
 fn the_arch_is_a_leaning_rock_with_buried_feet_and_not_a_gate() {
-    let (w, _) = PieceKind::Arch.footprint();
     let (r, s, x) = fits(PieceKind::Arch, 2).into_iter().next().unwrap();
+    let (w, _) = r.foot(s, PieceKind::Arch);
     let t = r.level(x, w);
     let mut ratio = 0.0;
     for pseed in (1..=12u64).map(|k| k * 7919) {
@@ -411,8 +418,8 @@ fn the_arch_is_a_leaning_rock_with_buried_feet_and_not_a_gate() {
 
 #[test]
 fn the_chest_is_the_mockups() {
-    let (w, _) = PieceKind::Chest.footprint();
     let (r, s, x) = fits(PieceKind::Chest, 2).into_iter().next().unwrap();
+    let (w, _) = r.foot(s, PieceKind::Chest);
     let t = r.level(x, w);
     let sc = piece_scene(PieceKind::Chest, x, false, 5);
     let (with, without) = (shot(&r, &t, s, &sc, ITEMS), shot(&r, &t, s, &sc, NO_PROPS));
@@ -432,6 +439,43 @@ fn the_chest_is_the_mockups() {
         want.extend((0..7).filter(|&j| !(j > 4 && !(2..=19).contains(&k))).map(|j| (k - 5, 19 + j + tilt)));
     }
     assert_eq!(cells, want);
+}
+
+#[test]
+fn no_prop_is_cut_by_the_edge_of_its_screen() {
+    // Pieces, boulders and corals are drawn in whole art pixels: where those are coarse they are
+    // bigger than their mm, so the placement keeps the room. To see what a screen would cut, draw
+    // on a canvas with a margin on three sides (the same pixel size) and look for props in it.
+    let (mut props, mut cut) = (0usize, Vec::new());
+    for name in fixtures::scene_worlds() {
+        let (m, c) = fixtures::by_name(name).unwrap();
+        let world = World::build(&m, &c);
+        for seed in 1..=8u64 {
+            let st = new_scene(&world, seed, 0);
+            for (i, s) in world.screens.iter().enumerate().filter(|(_, s)| !s.mirror) {
+                let vp = Viewport::new(s, s.px.w, s.px.h);
+                let art = art_px(&vp);
+                let margin = 8 * art;
+                let mut big = s.clone();
+                big.visible = s.visible.grow(f64::from(margin) / vp.ppm_x, f64::from(margin) / vp.ppm_x, f64::from(margin) / vp.ppm_y, 0.0);
+                let bvp = Viewport::new(&big, s.px.w + 2 * margin, s.px.h + margin);
+                assert_eq!(art_px(&bvp), art, "{name}: the margin changed the pixel size");
+                let with = build_with(&st.terrain, &st.scene, st.scene_seed, &bvp, art, &Light::at(12.0), ITEMS);
+                let without = build_with(&st.terrain, &st.scene, st.scene_seed, &bvp, art, &Light::at(12.0), NO_PROPS);
+                let cells = diff_cells(&with, &without);
+                props += cells.len();
+                // One art pixel of slack: the anchor is rounded to a cell and a sprite may overhang its
+                // footprint by one, which is not what the scaling is about (that is 3 to 8 mm).
+                let (edge, right) = (margin / art - 1, margin / art + (s.px.w + art - 1) / art + 1);
+                let out = |&&(cx, cy): &&(i32, i32)| cy < edge || cx < edge || cx >= right;
+                if let Some(&(cx, cy)) = cells.iter().find(out) {
+                    cut.push(format!("{name} seed {seed} screen {i}: drawn cell ({cx},{cy}) outside the screen"));
+                }
+            }
+        }
+    }
+    assert!(props > 100_000, "{props}");
+    assert!(cut.is_empty(), "{} cut: {:?}", cut.len(), &cut[..cut.len().min(5)]);
 }
 
 /// Every starfish of a tank, screen by screen: (screen, x, rows below the ground line).
@@ -464,7 +508,7 @@ fn starfish_lie_on_shown_sand_inside_one_screen() {
                 assert!(r.terrain.shown(x));
                 assert!((4..=13).contains(&rows));
                 assert!(!r.terrain.rocky(x, r.terrain.ground(x) + f64::from(rows) * PX), "{name} seed {seed}: star on rock at {x}");
-                assert!(scene.pieces.iter().all(|p| (p.x - x).abs() > p.kind.footprint().0 / 2.0));
+                assert!(scene.pieces.iter().all(|p| (p.x - x).abs() > p.footprint().0 / 2.0));
                 assert!(scene.clusters.iter().all(|c| x < c.0 || x > c.1), "{name} seed {seed}: star under a reef");
             }
         }

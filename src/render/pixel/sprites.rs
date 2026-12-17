@@ -1,5 +1,5 @@
-/// Physical size of one art pixel.
-pub const ART_MM: f64 = 1.5;
+/// Physical size of one art pixel (defined in `world`: the scene places by it too).
+pub use crate::world::ART_MM;
 pub struct Sprite {
     pub w: usize,
     pub h: usize,

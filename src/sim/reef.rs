@@ -118,6 +118,13 @@ pub struct Bounds {
     pub up: f64,
 }
 
+impl Bounds {
+    /// What the same drawing takes on a screen whose art pixels are `k` times the nominal ones.
+    pub fn scaled(self, k: f64) -> Bounds {
+        Bounds { left: self.left * k, right: self.right * k, up: self.up * k }
+    }
+}
+
 impl Coral {
     /// The strokes of a branch coral: the mockup's `branch` with this coral's own seed. Renderer
     /// and placement share it, so a coral is fitted by what it really draws. The worst case over
@@ -197,10 +204,13 @@ fn coral_size(kind: CoralKind, rng: &mut Rng) -> f64 {
 /// One arranged cluster: its boulders, the biggest first, and its corals.
 type Cluster = (Vec<Boulder>, Vec<Coral>);
 
-/// The site a cluster is arranged on: [x0, x1] of a screen whose visible top is `top`, mm.
+/// The site a cluster is arranged on: [x0, x1] of a screen whose visible top is `top`, mm. Boulders
+/// and corals are fitted at the size they are drawn, `scale` times their mm.
 #[derive(Clone, Copy)]
 struct Site<'a> {
     terrain: &'a Terrain,
+    /// How much bigger than its mm size everything is drawn on this screen (`Screen::art_scale`).
+    scale: f64,
     top: f64,
     x0: f64,
     x1: f64,
@@ -232,6 +242,8 @@ fn boulders(site: Site, rng: &mut Rng) -> Vec<Boulder> {
     // Big enough to carry the cluster: a lower one drowns behind its own corals.
     let rx = rng.range(13.0 * PX, (0.32 * w).clamp(13.0 * PX + 0.1, 22.0 * PX));
     let ry = rng.range(12.0 * PX, 24.0 * PX);
+    // The side margin also covers the boulder drawn up to a third wider (scale 1.33, the coarsest
+    // screens there are); likewise the sand skirt beside the second one.
     let side = 0.3 * (w - 2.0 * rx).max(0.0);
     let x = rng.range(x0 + rx + side, x1 - rx - side);
     let mut out = vec![Boulder { x, rx, ry, seed: rng.next_u64() }];
@@ -251,7 +263,7 @@ fn boulders(site: Site, rng: &mut Rng) -> Vec<Boulder> {
 /// the rock, the others on the sand. `reads_beside` alone spreads them over both sides.
 fn try_cluster(site: Site, rng: &mut Rng, want: usize) -> Option<Cluster> {
     let rocks = boulders(site, rng);
-    if rocks.iter().any(|b| b.base_y(site.terrain) - b.ry < site.top + 2.0) {
+    if rocks.iter().any(|b| b.base_y(site.terrain) - b.ry * site.scale < site.top + 2.0) {
         return None;
     }
     let mut kinds = [CoralKind::Branch, CoralKind::Brain, CoralKind::Tube, CoralKind::Fan, CoralKind::Table];
@@ -271,7 +283,7 @@ fn try_cluster(site: Site, rng: &mut Rng, want: usize) -> Option<Cluster> {
         // Only the narrowest group of tubes has a whole boulder top to stand on.
         let size = if rock && kind == CoralKind::Tube { 15.0 * PX } else { coral_size(kind, rng) };
         let mut c = Coral { kind, x: 0.0, base_y: 0.0, size, palette: palettes[i], seed: rng.next_u64(), glows: false };
-        let b = c.bounds();
+        let b = c.bounds().scaled(site.scale);
         for _ in 0..8 {
             let root = if rock { root_on_rock(site, &rocks, &c, b, rng) } else { root_on_sand(site, &rocks, &c, b, rng) };
             let Some((x, base_y)) = root else { continue };
@@ -392,7 +404,7 @@ pub fn build_reef(world: &World, terrain: &Terrain, plan: &mut FloorPlan, rng: &
                 let slots = plan.slots(w, CLUSTER_GAP, Some(s), &ok);
                 for _ in 0..4.min(slots.len()) {
                     let x0 = slots[(rng.next_u64() % slots.len() as u64) as usize];
-                    let Some(c) = arrange(Site { terrain, top, x0, x1: x0 + w }, rng) else { continue };
+                    let Some(c) = arrange(Site { terrain, scale: world.screens[s].art_scale(), top, x0, x1: x0 + w }, rng) else { continue };
                     plan.reserve(x0, x0 + w);
                     used += w;
                     used_on[s] += w;
@@ -457,8 +469,18 @@ mod tests {
         sc.clusters.iter().position(|c| x >= c.0 && x <= c.1).unwrap_or_else(|| panic!("coral at {x} is in no cluster"))
     }
 
+    fn screen_of(w: &World, c: (f64, f64)) -> &crate::world::Screen {
+        // The screen that owns the floor there: screens of a stack share their x-range.
+        let floor = w.floor((c.0 + c.1) / 2.0);
+        w.screens
+            .iter()
+            .filter(|s| !s.mirror)
+            .find(|s| s.visible.x <= c.0 + 1e-9 && c.1 <= s.visible.right() + 1e-9 && (s.visible.bottom() - crate::world::GROUND_MM - floor).abs() < 1e-6)
+            .expect("cluster inside one screen")
+    }
+
     fn top_of(w: &World, c: (f64, f64)) -> f64 {
-        w.screens.iter().filter(|s| !s.mirror).find(|s| s.visible.x <= c.0 + 1e-9 && c.1 <= s.visible.right() + 1e-9).map(|s| s.visible.y).expect("cluster inside one screen")
+        screen_of(w, c).visible.y
     }
 
     #[test]
@@ -556,10 +578,12 @@ mod tests {
                     let rocks: Vec<&Boulder> = sc.boulders.iter().filter(|b| b.x >= x0 && b.x <= x1).collect();
                     assert!((1..=2).contains(&rocks.len()), "{tag}: cluster {i} has {} boulders", rocks.len());
                     rocks_owned += rocks.len();
+                    // Drawn in whole art pixels of its screen: wider and taller than the mm where they are coarse.
+                    let k = screen_of(&w, (x0, x1)).art_scale();
                     for b in &rocks {
-                        assert!(b.x - b.rx >= x0 && b.x + b.rx <= x1, "{tag}: boulder outside its cluster");
+                        assert!(b.x - b.rx * k >= x0 && b.x + b.rx * k <= x1, "{tag}: boulder outside its cluster");
                         assert!((16.5..=33.0).contains(&b.rx) && (12.0..=36.0).contains(&b.ry), "{tag}: boulder {b:?}");
-                        assert!(b.base_y(&s.terrain) - b.ry >= top_of(&w, (x0, x1)), "{tag}: boulder above the screen");
+                        assert!(b.base_y(&s.terrain) - b.ry * k >= top_of(&w, (x0, x1)), "{tag}: boulder above the screen");
                     }
                     if let [a, b] = rocks[..] {
                         // A pair leans together and is never twins.
@@ -603,12 +627,31 @@ mod tests {
                 let sc = new_scene(&w, seed, 0).scene;
                 for c in &sc.corals {
                     let span = sc.clusters[cluster_of(&sc, c.x)];
-                    let Bounds { left, right, up: h } = c.bounds();
+                    let Bounds { left, right, up: h } = c.bounds().scaled(screen_of(&w, span).art_scale());
                     assert!(c.x - left >= span.0 - 1e-9 && c.x + right <= span.1 + 1e-9, "{name} s{seed}: {c:?} sticks out of {span:?}");
                     assert!(c.base_y - h >= top_of(&w, span), "{name} s{seed}: {c:?} above the screen");
                 }
             }
         }
+    }
+
+    #[test]
+    fn boulders_keep_their_drawn_height_under_the_top_of_a_short_coarse_screen() {
+        // 330 px over 300 mm: art pixels of 2 px = 1.82 mm, 21% over nominal; 72 mm tall, so the
+        // tallest boulders (36 mm, 44 drawn) would reach the top.
+        let w = testkit::sized_world(300.0, 72.0, 330);
+        let k = w.screens[0].art_scale();
+        assert!(k > 1.2, "{k}");
+        let (mut rocks, mut tall) = (0, 0);
+        for seed in 0..200u64 {
+            let s = new_scene(&w, seed, 0);
+            for b in &s.scene.boulders {
+                rocks += 1;
+                tall += (b.ry > 28.0) as usize;
+                assert!(b.base_y(&s.terrain) - b.ry * k >= w.screens[0].visible.y, "s{seed}: {b:?} drawn above the screen");
+            }
+        }
+        assert!(rocks > 50 && tall > 0, "{rocks} boulders, {tall} tall");
     }
 
     #[test]

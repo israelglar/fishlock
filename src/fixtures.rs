@@ -10,7 +10,7 @@ pub const ALL: [&str; 7] = ["docked", "mobile", "tiny", "wide-right", "wide-left
 
 /// Odd desks the scene tests also run on. Kept apart from `ALL`, which the render fixtures and the
 /// snapshots iterate.
-pub const EXTRA: [&str; 5] = ["under-seam", "below-one", "stacked", "mirrored", "small"];
+pub const EXTRA: [&str; 6] = ["under-seam", "below-one", "stacked", "mirrored", "small", "lowres"];
 
 /// Every world the placement tests run over: `ALL` then `EXTRA`.
 pub fn scene_worlds() -> impl Iterator<Item = &'static str> {
@@ -123,6 +123,11 @@ pub fn small() -> Vec<MonitorInfo> {
     vec![mon(0, 0, 800, 600, 120.0, 90.0, "SML-0001-00000000")]
 }
 
+/// A 1366 x 768 laptop panel, 310 x 174 mm: 4.4 px per mm, so an art pixel is 7 px = 1.59 mm.
+pub fn lowres() -> Vec<MonitorInfo> {
+    vec![mon(0, 0, 1366, 768, 310.0, 174.0, "LOW-0001-00000000")]
+}
+
 pub fn by_name(name: &str) -> Option<(Vec<MonitorInfo>, Config)> {
     match name {
         "docked" => Some((docked(), docked_config())),
@@ -137,6 +142,7 @@ pub fn by_name(name: &str) -> Option<(Vec<MonitorInfo>, Config)> {
         "stacked" => Some((stacked(), Config::default())),
         "mirrored" => Some((mirrored(), Config::default())),
         "small" => Some((small(), Config::default())),
+        "lowres" => Some((lowres(), Config::default())),
         _ => None,
     }
 }

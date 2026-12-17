@@ -91,11 +91,13 @@ fn random_water_point(world: &World, terrain: &Terrain, rng: &mut Rng) -> Option
 
 /// x-ranges the props draw in, mm: pieces' footprints, boulders with the sand heaped at their
 /// feet, and what each coral draws.
-fn prop_ranges(scene: &Scene) -> Vec<(f64, f64)> {
+fn prop_ranges(world: &World, scene: &Scene) -> Vec<(f64, f64)> {
+    // Drawn in the art pixels of the screen showing them (the coarsest one where screens overlap in x).
+    let scale = |x: f64| world.screens.iter().filter(|s| !s.mirror && s.visible.contains_x(x)).map(|s| s.art_scale()).fold(1.0, f64::max);
     let mut v: Vec<(f64, f64)> = scene.pieces.iter().map(Piece::span).collect();
-    v.extend(scene.boulders.iter().map(|b| (b.x - b.rx - SAND_SKIRT, b.x + b.rx + SAND_SKIRT)));
+    v.extend(scene.boulders.iter().map(|b| (b.x - b.rx * scale(b.x) - SAND_SKIRT, b.x + b.rx * scale(b.x) + SAND_SKIRT)));
     v.extend(scene.corals.iter().map(|c| {
-        let b = c.bounds();
+        let b = c.bounds().scaled(scale(c.x));
         (c.x - b.left, c.x + b.right)
     }));
     v
@@ -142,7 +144,7 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
     let n_plants = ((shown / 80.0).round() as usize).clamp(3, 14);
     let mut plants = Vec::with_capacity(n_plants);
     // A plant's root cell is drawn over what stands in its column: roots keep out of the props.
-    let props = prop_ranges(&scene);
+    let props = prop_ranges(world, &scene);
     let off_props = |x: f64| props.iter().all(|&(a, b)| x < a || x > b);
     for _ in 0..n_plants {
         let Some(x) = random_open_ground_x(world, &terrain, &mut rng, 3.0, &off_props) else { continue };
@@ -198,10 +200,11 @@ mod tests {
 
     /// Where the props stand, written from the finished scene: pieces' footprints, boulders' ellipses
     /// and what each coral draws.
-    fn prop_ranges(sc: &Scene) -> Vec<(f64, f64, String)> {
-        let mut v: Vec<(f64, f64, String)> = sc.pieces.iter().map(|p| (p.x - p.kind.footprint().0 / 2.0, p.x + p.kind.footprint().0 / 2.0, format!("{:?}", p.kind))).collect();
-        v.extend(sc.boulders.iter().map(|b| (b.x - b.rx, b.x + b.rx, "boulder".to_string())));
-        v.extend(sc.corals.iter().map(|c| (c.x - c.bounds().left, c.x + c.bounds().right, format!("{:?} coral", c.kind))));
+    fn prop_ranges(w: &World, sc: &Scene) -> Vec<(f64, f64, String)> {
+        let k = |x: f64| w.screens.iter().filter(|s| !s.mirror && s.visible.contains_x(x)).map(|s| s.art_scale()).fold(1.0, f64::max);
+        let mut v: Vec<(f64, f64, String)> = sc.pieces.iter().map(|p| (p.x - p.footprint().0 / 2.0, p.x + p.footprint().0 / 2.0, format!("{:?}", p.kind))).collect();
+        v.extend(sc.boulders.iter().map(|b| (b.x - b.rx * k(b.x), b.x + b.rx * k(b.x), "boulder".to_string())));
+        v.extend(sc.corals.iter().map(|c| (c.x - c.bounds().left * k(c.x), c.x + c.bounds().right * k(c.x), format!("{:?} coral", c.kind))));
         v
     }
 
@@ -210,12 +213,12 @@ mod tests {
         // A v1 plant's root cell is drawn over whatever stands there: a green speck on a hull.
         let (mut kept, seeds) = (0usize, 100u64);
         let wanted_each = |w: &World| ((shown_width(w) / 80.0).round() as usize).clamp(3, 14);
-        for name in ["docked", "row3", "wide-right", "under-seam", "mobile"] {
+        for name in ["docked", "row3", "wide-right", "under-seam", "mobile", "lowres", "tiny"] {
             let world = world_of(name);
             let mut total = 0usize;
             for seed in 0..seeds {
                 let s = new_scene(&world, seed, 0);
-                let props = prop_ranges(&s.scene);
+                let props = prop_ranges(&world, &s.scene);
                 for p in &s.plants {
                     total += 1;
                     if let Some(r) = props.iter().find(|r| p.x >= r.0 && p.x <= r.1) {

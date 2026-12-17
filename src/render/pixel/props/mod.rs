@@ -118,8 +118,8 @@ const SINK: i32 = 2;
 /// Paints the pieces, boulders and corals of `scene` that lie on this screen, after the terrain.
 pub fn paint(canvas: &mut Canvas, f: &Frame, light: &Light, terrain: &Terrain, scene: &Scene) {
     for p in &scene.pieces {
-        let (w, _) = p.kind.footprint();
-        if p.x.is_finite() && on_screen(f, p.x - w / 2.0, p.x + w / 2.0) {
+        let (x0, x1) = p.span();
+        if p.x.is_finite() && on_screen(f, x0, x1) {
             piece(canvas, f, light, terrain, p);
         }
     }
