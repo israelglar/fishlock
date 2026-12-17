@@ -62,6 +62,10 @@ fn sane_size(m: &MonitorInfo) -> [f64; 2] {
     if w < MIN_PLAUSIBLE_MM || h < MIN_PLAUSIBLE_MM {
         return [0.0, 0.0];
     }
+    // Some TVs put their aspect ratio times ten (16:9, 16:10) in the EDID: not a size either.
+    if matches!((w, h), (160.0, 90.0) | (160.0, 100.0) | (90.0, 160.0) | (100.0, 160.0)) {
+        return [0.0, 0.0];
+    }
     [w, h]
 }
 
@@ -783,6 +787,22 @@ bezel_mm = [7.0, 7.0, 7.0, 18.0]
         assert!(p.screens[0].visible.w > 300.0, "{p:?}");
         assert!((p.screens[0].visible.w / p.screens[0].visible.h - 16.0 / 9.0).abs() < 0.01);
         assert!((p.screens[1].visible.w - 344.0).abs() < 1e-6);
+    }
+
+    /// Some TVs put 160x90 or 160x100 mm (their aspect ratio times ten) in the EDID: both sides pass
+    /// the 50 mm limit, but it is not a size. Swapped forms (a rotated TV) too.
+    #[test]
+    fn tv_reporting_its_aspect_ratio_times_ten_is_unknown() {
+        let lap = mon(3840, 0, 2560, 1600, 344.0, 215.0);
+        for (px, mm) in [((3840, 2160), (160.0, 90.0)), ((3840, 2160), (90.0, 160.0)), ((2560, 1600), (160.0, 100.0)), ((1600, 2560), (160.0, 100.0)), ((1600, 2560), (100.0, 160.0))] {
+            let tv = mon(0, 0, px.0, px.1, mm.0, mm.1);
+            let p = place(&[tv, lap.clone()], &Config::default());
+            let v = p.screens[0].visible;
+            assert!(v.w.max(v.h) > 300.0, "{px:?} {mm:?}: a {:.0} x {:.0} mm screen", v.w, v.h);
+        }
+        // A real small size stays believed.
+        let p = place(&[mon(0, 0, 1280, 800, 160.0, 91.0)], &Config::default());
+        assert!((p.screens[0].visible.w - 160.0).abs() < 1e-6, "{p:?}");
     }
 
     #[test]
