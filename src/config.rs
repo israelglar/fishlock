@@ -6,6 +6,17 @@ use std::path::PathBuf;
 pub struct Config {
     #[serde(default)]
     pub screen: Vec<ScreenCfg>,
+    /// Named alternatives for different monitor setups (docked, undocked...).
+    #[serde(default)]
+    pub layout: Vec<LayoutCfg>,
+}
+
+/// One named monitor arrangement; both keys required so a typo can't yield a silent empty layout.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutCfg {
+    pub name: String,
+    pub screen: Vec<ScreenCfg>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -33,6 +44,17 @@ pub struct Matcher {
 impl Config {
     pub fn parse(s: &str) -> anyhow::Result<Config> {
         Ok(toml::from_str(s)?)
+    }
+
+    /// "default" (the top-level `[[screen]]` list, if non-empty) first, then every `[[layout]]` in
+    /// file order, so old single-layout files keep working and callers pick the first that matches.
+    pub fn profiles(&self) -> Vec<(&str, &[ScreenCfg])> {
+        let mut v = Vec::new();
+        if !self.screen.is_empty() {
+            v.push(("default", self.screen.as_slice()));
+        }
+        v.extend(self.layout.iter().map(|l| (l.name.as_str(), l.screen.as_slice())));
+        v
     }
 
     /// `$FISHLOCK_CONFIG`, else `~/.config/fishlock/layout.toml`; missing file = empty config.
@@ -99,5 +121,54 @@ mod tests {
     #[test]
     fn empty_is_valid() {
         assert!(Config::parse("").unwrap().screen.is_empty());
+    }
+
+    const SCREEN: &str = r#"
+        match = { edid = "AAA-0001-00000001", x_order = 0 }
+        origin_mm = [0, 0]
+        size_mm = [597, 336]
+        bezel_mm = [7, 7, 7, 18]
+    "#;
+
+    #[test]
+    fn old_format_is_one_default_profile() {
+        let c = Config::parse(&format!("[[screen]]\n{SCREEN}")).unwrap();
+        let p = c.profiles();
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].0, "default");
+        assert_eq!(p[0].1.len(), 1);
+    }
+
+    #[test]
+    fn parses_layout_profiles() {
+        let c = Config::parse(&format!("[[layout]]\nname = \"desk-docked\"\n[[layout.screen]]\n{SCREEN}")).unwrap();
+        let p = c.profiles();
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].0, "desk-docked");
+        assert_eq!(p[0].1[0].size_mm, Some([597.0, 336.0]));
+    }
+
+    #[test]
+    fn default_comes_first_then_layouts_in_order() {
+        let c = Config::parse(&format!(
+            "[[screen]]\n{SCREEN}\n[[layout]]\nname = \"b\"\n[[layout.screen]]\n{SCREEN}\n[[layout]]\nname = \"a\"\n[[layout.screen]]\n{SCREEN}"
+        ))
+        .unwrap();
+        let names: Vec<&str> = c.profiles().iter().map(|p| p.0).collect();
+        assert_eq!(names, ["default", "b", "a"]);
+    }
+
+    #[test]
+    fn layout_rejects_unknown_keys() {
+        assert!(Config::parse("[[layout]]\nname = \"x\"\nscreen = []\nfoo = 1").is_err());
+        assert!(Config::parse(&format!(
+            "[[layout]]\nname = \"x\"\n[[layout.screen]]\n{SCREEN}\nbezels_mm = [1, 1, 1, 1]"
+        ))
+        .is_err());
+    }
+
+    #[test]
+    fn empty_config_has_no_profiles() {
+        assert!(Config::parse("").unwrap().profiles().is_empty());
     }
 }
