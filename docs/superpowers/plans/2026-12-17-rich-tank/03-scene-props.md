@@ -25,19 +25,19 @@ pub struct FloorPlan { .. }
 
 ## Task 1: floor plan and set pieces
 
-- [ ] Tests, all 7 fixtures × 50 seeds: at most the spec's count, and equal to it in ≥ 90% of seeds on `docked`, `row3`, `wide-right`; footprints per spec; whole footprint (width **and** height above ground)
+- [x] Tests, all 7 fixtures × 50 seeds: at most the spec's count, and equal to it in ≥ 90% of seeds on `docked`, `row3`, `wide-right`; footprints per spec; whole footprint (width **and** height above ground)
   visible on one screen; no overlap; ≥ 1 piece; no duplicates; wreck/temple never in a deep zone; docked's laptop gets the
   chest; pieces avoid cliff lips (within 45 mm) and rest on ground that varies ≤ 8 mm under them (flatten the terrain
   LUT under a piece if needed, keeping it visible).
-- [ ] Commit `feat(scene): set pieces placed by rules`
+- [x] Commit `feat(scene): set pieces placed by rules`
 
 ## Task 2: animals' floor, anemones, reef, vents
 
-- [ ] Order and sizes per spec §3 steps 2–4 and 8. Tests: crab and eels present in ≥ 90% of seeds on `docked`, `wide-right`,
+- [x] Order and sizes per spec §3 steps 2–4 and 8. Tests: crab and eels present in ≥ 90% of seeds on `docked`, `wide-right`,
   `row3`; ≥ 1 anemone everywhere (on a small floor, if the first anemone
   has no slot, drop the crab, then the eels, and retry); clusters ≤ 60% of the remaining floor; ≤ 6 `glows`; chest has a vent; everything
   inside `x_min..x_max` and on shown floor; scene identical for identical inputs.
-- [ ] Commit `feat(scene): reefs, anemones and reserved floor`
+- [x] Commit `feat(scene): reefs, anemones and reserved floor`
 
 ## Task 3: props renderer
 
@@ -46,16 +46,16 @@ rock pillars and a bridging top in `rockC` + `MOSS`, about 100×73 art px, with 
 near-masked, so fish show through. Mockup randomness (`R()`) becomes `Rng::new(item.seed)`, so every item looks the same on
 every screen and frame. Draw onto the backdrop with the near mask set. `flip` mirrors wreck and temple.
 
-- [ ] Tests: each prop stays inside its spec footprint (±6 mm; the wreck's bowsprit and mast count: scale or crop if the
+- [x] Tests: each prop stays inside its spec footprint (±6 mm; the wreck's bowsprit and mast count: scale or crop if the
   port exceeds it); drawn twice → identical; near mask set on props; backdrop build still ≤ 100 ms.
-- [ ] Commit `feat(render): wreck, temple, arch, chest and corals`
+- [x] Commit `feat(render): wreck, temple, arch, chest and corals`
 
 ## Task 4: look and bless
 
-- [ ] Render all 7 fixtures at 12, 18.5, 23 with seeds 1–4. An **Opus** reviewer looks at every overview and the full-size
+- [x] Render all 7 fixtures at 12, 18.5, 23 with seeds 1–4. An **Opus** reviewer looks at every overview and the full-size
   laptop and wide screens, against the mockup: floating or buried props, awkward overlaps, empty stretches, cut-off
   pieces, colours. Fix → repeat until clean. Re-bless snapshots.
-- [ ] Commit; run `scripts/install.sh`.
+- [x] Commit; run `scripts/install.sh`.
 
 ## Phase gate
 

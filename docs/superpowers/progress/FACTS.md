@@ -26,3 +26,9 @@
 - `render-png --fixture F --seed N --hour H --out DIR` writes `overview.png` plus `screenN.png`. The overview is downscaled: thin
   stems can look cut off in it, so zoom into `screenN.png` before calling something a bug.
 - The monitor set changes while phases run (the wide screen was unplugged mid-phase on 2026-12-17), so `smoke` may report one saver or two.
+- Judging looks: montage `overview.png` of seeds 1-6 with ImageMagick (`montage ... -tile 2x -geometry 1000x+6+6`), then zoom into
+  `screenN.png`. Six seeds mislead about frequencies (the wreck was on the laptop in 5 of 6, 49% over 500 seeds): count over hundreds.
+- Counting scenes: a scratch crate outside the repo with `fishlock = { path = ... }` can loop `Sim::new(world, seed, 0).state.scene`.
+- A rock wall never reaches further than 45 mm (`WALL_MAX`) from its cliff, so keeping 45 mm from cliffs is enough to avoid walls.
+- Israel's real docked desk has the laptop centred under the seam (`under-seam` fixture); `docked` has it under the right screen.
+- An infinite coordinate in a hand-built `World` hangs `has_shown_water`; `layout.rs` rejects such values before that.
