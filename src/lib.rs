@@ -3,6 +3,7 @@ pub mod config;
 pub mod edid;
 pub mod fixtures;
 pub mod geom;
+pub mod layout;
 pub mod monitors;
 pub mod rng;
 pub mod sim;

@@ -1,5 +1,6 @@
 use crate::config::{Config, ScreenCfg};
 use crate::geom::{RectMm, RectPx};
+use crate::layout::{mm_per_px, size_or};
 use crate::monitors::MonitorInfo;
 
 /// Height of the visible ground strip above a screen's visible bottom edge.
@@ -28,19 +29,6 @@ pub struct World {
     pub surface: f64,
     pub x_min: f64,
     pub x_max: f64,
-}
-
-fn mm_per_px(m: &MonitorInfo) -> f64 {
-    let ax = |mm: f64, px: i32| if mm > 0.0 && px > 0 { Some(mm / px as f64) } else { None };
-    match (ax(m.w_mm, m.w_px), ax(m.h_mm, m.h_px)) {
-        (Some(a), Some(b)) => a.max(b),
-        (Some(a), None) | (None, Some(a)) => a,
-        (None, None) => 0.25,
-    }
-}
-
-fn size_or(mm: f64, px: i32, scale: f64) -> f64 {
-    if mm > 0.0 { mm } else { px as f64 * scale }
 }
 
 /// Index into `cfg.screen` per monitor (monitors sorted left-to-right).
