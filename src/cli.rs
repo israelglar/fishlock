@@ -148,7 +148,15 @@ fn layout_text(monitors: &[MonitorInfo], cfg: &Config) -> String {
         None
     };
     let p = if never.is_some() { "# " } else { "" };
-    let _ = writeln!(o, "# Resolved layout; paste into ~/.config/fishlock/layout.toml and edit:");
+    match &placement.source {
+        // A pasted second block would never be reached: the profile in use wins.
+        crate::layout::Source::Profile(name) => {
+            let _ = writeln!(o, "# Profile \"{name}\" is in use; its resolved values:");
+        }
+        _ => {
+            let _ = writeln!(o, "# Resolved layout; paste into ~/.config/fishlock/layout.toml and edit:");
+        }
+    }
     if let Some(why) = never {
         let _ = writeln!(o, "# Not usable as a profile: {why}.");
     }
@@ -201,13 +209,66 @@ fn stat_cpu_ticks(line: &str) -> Option<u64> {
     Some(utime + stime)
 }
 
-/// `--secs` for smoke: under 1 s a healthy saver could legitimately show 0 ticks.
+/// `--secs` for smoke: CPU is sampled at half time and at the end, and a light frame can cost
+/// well under a 10 ms tick, so each half needs enough time to show growth.
+const SMOKE_MIN_SECS: f64 = 4.0;
+
 fn smoke_secs(args: &[String]) -> Result<f64> {
     let secs = parse_secs(args, 10.0)?;
-    if secs < 1.0 {
-        return Err(anyhow!("--secs {secs}: smoke needs at least 1 second to measure CPU use"));
+    if secs < SMOKE_MIN_SECS {
+        return Err(anyhow!("--secs {secs}: smoke needs at least {SMOKE_MIN_SECS} seconds to measure CPU use"));
     }
     Ok(secs)
+}
+
+/// Savers whose CPU ticks did not grow between the half-time and the final sample
+/// (start-up alone uses CPU, so a frozen or idling saver would pass a single check).
+/// Each sample is (label, ticks at half, ticks at end).
+fn smoke_idle(samples: &[(String, u64, u64)]) -> Vec<String> {
+    samples.iter().filter(|(_, half, end)| end <= half).map(|(g, _, _)| g.clone()).collect()
+}
+
+/// SIGTERM every child, give each up to `grace` to exit (polling `try_wait`), then SIGKILL and
+/// reap the ones still there. Returns the tags of the children that had to be killed.
+fn stop_children(kids: &mut Vec<(u32, std::process::Child)>, grace: std::time::Duration) -> Vec<u32> {
+    use std::time::{Duration, Instant};
+    // Only children still unreaped are signalled, so a recycled pid is never hit.
+    for (_, k) in kids.iter() {
+        unsafe { libc::kill(k.id() as i32, libc::SIGTERM) };
+    }
+    let mut stuck = Vec::new();
+    for (tag, k) in kids.iter_mut() {
+        let deadline = Instant::now() + grace;
+        loop {
+            match k.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+                _ => {
+                    // Stuck, or unqueryable: SIGKILL cannot be ignored or blocked (even SIGSTOP).
+                    stuck.push(*tag);
+                    let _ = k.kill();
+                    let _ = k.wait();
+                    break;
+                }
+            }
+        }
+    }
+    kids.clear();
+    stuck
+}
+
+/// The run's own error wins; else a saver that needed SIGKILL fails smoke (preview only warns).
+fn shutdown_outcome(result: Result<()>, stuck: &[u32], smoke: bool) -> Result<()> {
+    if result.is_ok() && smoke && !stuck.is_empty() {
+        return Err(anyhow!("smoke: saver did not stop on SIGTERM"));
+    }
+    result
+}
+
+fn read_ticks(pid: u32) -> Result<u64> {
+    let path = format!("/proc/{pid}/stat");
+    let line = std::fs::read_to_string(&path).with_context(|| path.clone())?;
+    stat_cpu_ticks(&line).ok_or_else(|| anyhow!("cannot parse {path}"))
 }
 
 /// Windows that are never mapped: invisible, so safe while the user works.
@@ -242,7 +303,11 @@ fn run_savers(args: &[String], kind: Kind) -> Result<()> {
     let (conn, screen) = x11rb::connect(None)?;
     let root = conn.setup().roots[screen].root;
     let monitors = crate::monitors::query(&conn, root)?;
-    let cfg = Config::load_default()?;
+    // Like the saver itself: a broken layout.toml means automatic placement, not an abort.
+    let cfg = Config::load_default().unwrap_or_else(|e| {
+        eprintln!("fishlock: bad layout config, using automatic placement: {e:#}");
+        Config::default()
+    });
     let world = World::build(&monitors, &cfg);
     if calibrate {
         print_layout(&monitors, &cfg);
@@ -307,7 +372,16 @@ fn run_savers(args: &[String], kind: Kind) -> Result<()> {
         }
         let start = Instant::now();
         let end = start + secs;
+        let half = start + secs / 2;
+        let mut half_ticks: Vec<u64> = Vec::new();
+        let mut half_done = !smoke;
         while Instant::now() < end && !term.load(Ordering::Relaxed) {
+            if !half_done && Instant::now() >= half {
+                half_done = true;
+                for (_, k) in &kids {
+                    half_ticks.push(read_ticks(k.id())?);
+                }
+            }
             for i in 0..kids.len() {
                 if let Some(status) = kids[i].1.try_wait()? {
                     let (win, _) = kids.remove(i);
@@ -336,35 +410,34 @@ fn run_savers(args: &[String], kind: Kind) -> Result<()> {
                 return Err(anyhow!("cannot read the clock tick rate"));
             }
             let hz = hz as f64;
-            let mut idle = Vec::new();
-            for ((_, k), geom) in kids.iter().zip(&geoms) {
-                let path = format!("/proc/{}/stat", k.id());
-                let line = std::fs::read_to_string(&path).with_context(|| path.clone())?;
-                let ticks = stat_cpu_ticks(&line).ok_or_else(|| anyhow!("cannot parse {path}"))?;
+            let mut samples = Vec::new();
+            for (i, ((_, k), geom)) in kids.iter().zip(&geoms).enumerate() {
+                let ticks = read_ticks(k.id())?;
+                let first = half_ticks.get(i).copied().unwrap_or(ticks);
                 let cpu = ticks as f64 / hz;
-                println!("smoke: {geom}  cpu {cpu:.2}s  wall {wall:.2}s  {:.1}%", 100.0 * cpu / wall);
-                if ticks == 0 {
-                    idle.push(geom.clone());
-                }
+                println!(
+                    "smoke: {geom}  cpu {cpu:.2}s  wall {wall:.2}s  {:.1}%  second half +{:.2}s",
+                    100.0 * cpu / wall,
+                    ticks.saturating_sub(first) as f64 / hz
+                );
+                samples.push((geom.clone(), first, ticks));
             }
+            let idle = smoke_idle(&samples);
             if !idle.is_empty() {
-                return Err(anyhow!("smoke: no CPU time used by {}", idle.join(", ")));
+                return Err(anyhow!("smoke: no CPU time used in the second half by {}", idle.join(", ")));
             }
         }
         Ok(())
     })();
-    // Only children still unreaped are signalled, so a recycled pid is never hit.
-    for (_, k) in &kids {
-        unsafe { libc::kill(k.id() as i32, libc::SIGTERM) };
-    }
-    for (_, k) in &mut kids {
-        let _ = k.wait();
+    let stuck = stop_children(&mut kids, Duration::from_secs(2));
+    if !smoke && !stuck.is_empty() {
+        eprintln!("fishlock: {} saver(s) ignored SIGTERM and were killed", stuck.len());
     }
     for w in wins {
         let _ = conn.destroy_window(w);
     }
     let _ = conn.flush();
-    result
+    shutdown_outcome(result, &stuck, smoke)
 }
 
 #[cfg(test)]
@@ -424,10 +497,88 @@ mod tests {
 
     #[test]
     fn smoke_rejects_short_runs() {
-        assert!(smoke_secs(&a(&["--secs", "0.5"])).is_err());
-        assert!(smoke_secs(&a(&["--secs", "0"])).is_err());
+        for bad in ["0.5", "0", "1", "3.9"] {
+            assert!(smoke_secs(&a(&["--secs", bad])).is_err(), "{bad}");
+        }
         assert_eq!(smoke_secs(&a(&[])).unwrap(), 10.0);
-        assert_eq!(smoke_secs(&a(&["--secs", "1"])).unwrap(), 1.0);
+        assert_eq!(smoke_secs(&a(&["--secs", "4"])).unwrap(), 4.0);
+    }
+
+    #[test]
+    fn smoke_verdict_needs_cpu_growth_in_the_second_half() {
+        let s = |g: &str, half, end| (g.to_string(), half, end);
+        assert!(smoke_idle(&[s("a", 5, 9), s("b", 0, 1)]).is_empty());
+        // Start-up CPU alone (frozen or idling afterwards) is not a pass.
+        assert_eq!(smoke_idle(&[s("a", 5, 5), s("b", 5, 8), s("c", 0, 0)]), vec!["a".to_string(), "c".to_string()]);
+        assert!(smoke_idle(&[]).is_empty());
+    }
+
+    fn spawn_sh(script: &str) -> std::process::Child {
+        std::process::Command::new("sh").arg("-c").arg(script).spawn().unwrap()
+    }
+
+    fn alive(pid: u32) -> bool {
+        std::path::Path::new(&format!("/proc/{pid}")).exists()
+    }
+
+    #[test]
+    fn stop_children_terminates_and_reaps_cooperative_ones() {
+        let mut kids = vec![(1, spawn_sh("exec sleep 30")), (2, spawn_sh("exec sleep 30"))];
+        let pids: Vec<u32> = kids.iter().map(|k| k.1.id()).collect();
+        let t = std::time::Instant::now();
+        let stuck = stop_children(&mut kids, std::time::Duration::from_secs(2));
+        assert!(stuck.is_empty(), "{stuck:?}");
+        assert!(t.elapsed() < std::time::Duration::from_secs(1));
+        assert!(pids.iter().all(|&p| !alive(p)));
+    }
+
+    #[test]
+    fn stop_children_kills_the_ones_ignoring_sigterm() {
+        let mut kids = vec![(7, spawn_sh("trap '' TERM; exec sleep 30")), (8, spawn_sh("exec sleep 30"))];
+        let pids: Vec<u32> = kids.iter().map(|k| k.1.id()).collect();
+        std::thread::sleep(std::time::Duration::from_millis(300)); // let the trap install
+        let t = std::time::Instant::now();
+        let stuck = stop_children(&mut kids, std::time::Duration::from_millis(400));
+        assert_eq!(stuck, vec![7]);
+        assert!(t.elapsed() < std::time::Duration::from_secs(3));
+        assert!(pids.iter().all(|&p| !alive(p)), "left a process behind");
+    }
+
+    #[test]
+    fn stop_children_copes_with_stopped_children() {
+        // SIGSTOPped: SIGTERM stays pending, so only SIGKILL ends it.
+        let mut kids = vec![(3, spawn_sh("exec sleep 30"))];
+        let pid = kids[0].1.id();
+        std::thread::sleep(std::time::Duration::from_millis(200)); // let it exec
+        unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let stuck = stop_children(&mut kids, std::time::Duration::from_millis(300));
+        assert_eq!(stuck, vec![3]);
+        assert!(!alive(pid));
+    }
+
+    #[test]
+    fn shutdown_outcome_prefers_the_run_error() {
+        let ok = || Ok(());
+        let err = || Err(anyhow!("boom"));
+        assert!(shutdown_outcome(ok(), &[], true).is_ok());
+        assert!(shutdown_outcome(ok(), &[], false).is_ok());
+        assert!(shutdown_outcome(ok(), &[5], false).is_ok()); // preview: warning only
+        let e = shutdown_outcome(ok(), &[5], true).unwrap_err();
+        assert!(format!("{e:#}").contains("saver did not stop on SIGTERM"), "{e:#}");
+        let e = shutdown_outcome(err(), &[5], true).unwrap_err();
+        assert!(format!("{e:#}").contains("boom"), "{e:#}");
+    }
+
+    #[test]
+    fn text_says_so_when_a_profile_is_in_use() {
+        let ms = fixtures::docked();
+        let text = layout_text(&ms, &fixtures::docked_config());
+        assert!(text.contains("# Layout: profile"), "{text}");
+        assert!(text.contains("is in use; its resolved values:"), "{text}");
+        assert!(!text.contains("paste into"), "{text}");
+        let auto = layout_text(&ms, &Config::default());
+        assert!(auto.contains("paste into"), "{auto}");
     }
 
     fn sorted_fixture(name: &str) -> Vec<MonitorInfo> {

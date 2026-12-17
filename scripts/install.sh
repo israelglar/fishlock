@@ -17,9 +17,19 @@ target/release/fishlock smoke --secs 10
 old_size=none
 if [ -e "$DEST" ]; then
   old_size=$(wc -c <"$DEST")
+  if cmp -s target/release/fishlock "$DEST"; then
+    # Same binary: keep the existing rollback copy (.prev) instead of overwriting it with this one.
+    echo "fishlock is already installed ($old_size bytes, identical); nothing to do"
+    exit 0
+  fi
+  # Copies go through a temp name + rename, so an interrupted copy is never kept as a rollback.
   # The pre-project version, kept forever: never overwritten once it exists.
-  [ -e "$DEST.v1" ] || cp -p "$DEST" "$DEST.v1"
-  cp -p "$DEST" "$DEST.prev"
+  if [ ! -e "$DEST.v1" ]; then
+    cp -p "$DEST" "$BIN_DIR/.fishlock.v1.tmp"
+    mv -f "$BIN_DIR/.fishlock.v1.tmp" "$DEST.v1"
+  fi
+  cp -p "$DEST" "$BIN_DIR/.fishlock.prev.tmp"
+  mv -f "$BIN_DIR/.fishlock.prev.tmp" "$DEST.prev"
 fi
 
 # Copy beside the target, then rename: the screen may be locking right now, and
