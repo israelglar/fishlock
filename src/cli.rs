@@ -18,7 +18,7 @@ pub const USAGE: &str = "usage:
   fishlock state-hash --fixture NAME --seed N --step S
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
   fishlock calibrate [--secs N] alignment grid on every monitor (takes over displays)
-  fishlock smoke [--secs N]     savers on invisible windows, prints CPU use (invisible; safe to run)
+  fishlock smoke [--secs N]     savers on invisible windows, prints CPU and memory use (invisible; safe to run)
   fixtures (NAME): docked, mobile, tiny, wide-right, wide-left, row3, wide-only";
 
 /// True when invoked as a screen saver: no arguments, or the xscreensaver-style
@@ -254,6 +254,13 @@ fn stat_cpu_ticks(line: &str) -> Option<u64> {
     Some(utime + stime)
 }
 
+/// Resident memory in kB from the text of `/proc/<pid>/status`. None when there is no
+/// `VmRSS` line (a zombie has none) or its number does not parse.
+fn status_rss_kb(text: &str) -> Option<u64> {
+    let rest = text.lines().find_map(|l| l.strip_prefix("VmRSS:"))?;
+    rest.split_whitespace().next()?.parse().ok()
+}
+
 /// `--secs` for smoke: CPU is sampled at half time and at the end, and a light frame can cost
 /// well under a 10 ms tick, so each half needs enough time to show growth.
 const SMOKE_MIN_SECS: f64 = 4.0;
@@ -314,6 +321,12 @@ fn read_ticks(pid: u32) -> Result<u64> {
     let path = format!("/proc/{pid}/stat");
     let line = std::fs::read_to_string(&path).with_context(|| path.clone())?;
     stat_cpu_ticks(&line).ok_or_else(|| anyhow!("cannot parse {path}"))
+}
+
+fn read_rss_kb(pid: u32) -> Result<u64> {
+    let path = format!("/proc/{pid}/status");
+    let text = std::fs::read_to_string(&path).with_context(|| path.clone())?;
+    status_rss_kb(&text).ok_or_else(|| anyhow!("no VmRSS in {path}"))
 }
 
 /// Windows that are never mapped: invisible, so safe while the user works.
@@ -420,7 +433,17 @@ fn run_savers(args: &[String], kind: Kind) -> Result<()> {
         let half = start + secs / 2;
         let mut half_ticks: Vec<u64> = Vec::new();
         let mut half_done = !smoke;
+        // Early memory sample: fast-forward and the first backdrop are done by then.
+        let rss_at = start + Duration::from_secs(2);
+        let mut rss_done = !smoke;
+        let mut rss_first: Vec<u64> = Vec::new();
         while Instant::now() < end && !term.load(Ordering::Relaxed) {
+            if !rss_done && Instant::now() >= rss_at {
+                rss_done = true;
+                for (_, k) in &kids {
+                    rss_first.push(read_rss_kb(k.id())?);
+                }
+            }
             if !half_done && Instant::now() >= half {
                 half_done = true;
                 for (_, k) in &kids {
@@ -460,10 +483,14 @@ fn run_savers(args: &[String], kind: Kind) -> Result<()> {
                 let ticks = read_ticks(k.id())?;
                 let first = half_ticks.get(i).copied().unwrap_or(ticks);
                 let cpu = ticks as f64 / hz;
+                let rss_end = read_rss_kb(k.id())?;
+                let rss_start = rss_first.get(i).copied().unwrap_or(rss_end);
                 println!(
-                    "smoke: {geom}  cpu {cpu:.2}s  wall {wall:.2}s  {:.1}%  second half +{:.2}s",
+                    "smoke: {geom}  cpu {cpu:.2}s  wall {wall:.2}s  {:.1}%  second half +{:.2}s  rss {:.1} -> {:.1} MB",
                     100.0 * cpu / wall,
-                    ticks.saturating_sub(first) as f64 / hz
+                    ticks.saturating_sub(first) as f64 / hz,
+                    rss_start as f64 / 1024.0,
+                    rss_end as f64 / 1024.0
                 );
                 samples.push((geom.clone(), first, ticks));
             }
@@ -538,6 +565,21 @@ mod tests {
         assert_eq!(stat_cpu_ticks("42 (x) S 1"), None);
         assert_eq!(stat_cpu_ticks("garbage"), None);
         assert_eq!(stat_cpu_ticks("42 (x) S 1 2 3 4 5 6 7 8 9 10 a b"), None);
+    }
+
+    #[test]
+    fn status_rss_reads_vmrss_in_kb() {
+        let text = "Name:\tfishlock\nState:\tS (sleeping)\nVmPeak:\t  200000 kB\nVmSize:\t  190000 kB\nVmHWM:\t   13000 kB\nVmRSS:\t   12610 kB\nRssAnon:\t    9000 kB\nThreads:\t4\n";
+        assert_eq!(status_rss_kb(text), Some(12610));
+    }
+
+    #[test]
+    fn status_rss_is_none_for_zombies_and_garbage() {
+        // A zombie's status has no Vm* lines at all.
+        assert_eq!(status_rss_kb("Name:\tfishlock\nState:\tZ (zombie)\nThreads:\t1\n"), None);
+        assert_eq!(status_rss_kb("VmRSS:\t   lots kB\n"), None);
+        assert_eq!(status_rss_kb("VmRSS:\t\n"), None);
+        assert_eq!(status_rss_kb(""), None);
     }
 
     #[test]
