@@ -47,11 +47,10 @@ const GLINT_EVERY: f64 = 3.0;
 const GLINT_RATE: f64 = 1.3;
 const GLINT: Rgb = [255.0, 255.0, 220.0];
 
-/// The lure of an anglerfish centred on cell (`cx`, `cy`): its bob phase `t` is the 10 Hz clock.
-/// Returns (lure cell, stalk start, stalk end).
 /// Lure cell, stalk start, stalk end.
 type Placed = ((i32, i32), (f64, f64), (f64, f64));
 
+/// Where the lure of an anglerfish centred on cell (`cx`, `cy`) is at 10 Hz time `t`; None for any other fish.
 fn place(f: &Fish, cx: f64, cy: f64, t: f64) -> Option<Placed> {
     if f.species != Species::Angler || !cx.is_finite() || !cy.is_finite() || !f.facing.is_finite() {
         return None;

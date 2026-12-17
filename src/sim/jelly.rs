@@ -11,7 +11,7 @@ use crate::rng::{mix, Rng};
 use crate::terrain::Terrain;
 use crate::world::{World, ART_MM};
 
-const JELLY_LANE: u64 = 0xF15B_0004;
+const JELLY_LANE: u64 = 0xF15B_0006;
 /// One jellyfish per this much shown width, at most `MAX_JELLIES`, mm.
 const PER_JELLY_MM: f64 = 250.0;
 const MAX_JELLIES: usize = 6;

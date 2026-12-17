@@ -88,7 +88,7 @@ fn shallow(t: &Terrain, s: &Screen) -> bool {
 }
 
 /// The window of y (mm) a body of `kind` may swim on so that it stays inside every one of `screens`'
-/// visible rows and below the waterline, and for a turtle above the highest ground: (lo, hi), empty
+/// visible rows, below the waterline and, with `ground`, above the highest ground: (lo, hi), empty
 /// when lo > hi. Bob not included.
 fn band(kind: VisitorKind, t: &Terrain, screens: &[&Screen], ground: bool) -> (f64, f64) {
     let e = kind.extent();
@@ -98,7 +98,7 @@ fn band(kind: VisitorKind, t: &Terrain, screens: &[&Screen], ground: bool) -> (f
         lo = lo.max(s.visible.y + e.up);
         hi = hi.min(s.visible.bottom() - e.down);
     }
-    if ground && kind == VisitorKind::Turtle {
+    if ground {
         let n = (t.x_max - t.x_min).clamp(0.0, 1.0e5) as i32;
         let top = (0..n).map(|i| t.ground(t.x_min + f64::from(i) + 0.5)).fold(f64::INFINITY, f64::min);
         hi = hi.min(top - e.down);
@@ -107,7 +107,8 @@ fn band(kind: VisitorKind, t: &Terrain, screens: &[&Screen], ground: bool) -> (f
 }
 
 /// Where it swims, from a roll in 0..1: (y, bob). All the non-deep screens if some y keeps the whole
-/// body inside all of them, else the widest one, else centred on the widest.
+/// body inside all of them, else the widest one, else centred on the widest. Either may swim above the
+/// highest ground; a whale passes behind the ground anyway, so it does without when that leaves no room.
 fn place(world: &World, t: &Terrain, kind: VisitorKind, roll: f64) -> Option<(f64, f64)> {
     let real: Vec<&Screen> = world.screens.iter().filter(|s| !s.mirror).collect();
     let mut rule: Vec<&Screen> = real.iter().copied().filter(|s| shallow(t, s)).collect();
@@ -116,7 +117,11 @@ fn place(world: &World, t: &Terrain, kind: VisitorKind, roll: f64) -> Option<(f6
     }
     let widest = rule.iter().copied().max_by(|a, b| a.visible.w.total_cmp(&b.visible.w))?;
     let fits = |(lo, hi): (f64, f64)| lo <= hi;
-    let b = [band(kind, t, &rule, true), band(kind, t, &[widest], true)].into_iter().find(|&b| fits(b));
+    let whale = kind == VisitorKind::Whale;
+    let choices = [(&rule[..], true), (&rule[..], !whale), (&[widest][..], true), (&[widest][..], !whale)];
+    let b = choices.into_iter().map(|(screens, ground)| band(kind, t, screens, ground)).find(|&b| fits(b));
+    // A whale is seen behind the reef: the upper half of its band keeps its belly and fin clear of it.
+    let roll = if whale { roll * 0.5 } else { roll };
     match b {
         Some((lo, hi)) => {
             let bob = kind.bob().0.min((hi - lo) / 3.0);
@@ -288,10 +293,10 @@ mod tests {
         assert_ne!(schedule(&world, &t, 9), schedule(&world, &Terrain::new(&world, 10), 10));
     }
 
+    /// Every feature draws from a stream of its own: two equal lanes would tie unrelated choices together.
     #[test]
-    fn the_visitor_lane_is_its_own() {
-        let lane = "0xF15B_0005";
-        let mut hits = 0;
+    fn every_rng_lane_in_the_crate_is_unique() {
+        let mut lanes: Vec<(String, String)> = Vec::new();
         let mut stack = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
         while let Some(p) = stack.pop() {
             for e in std::fs::read_dir(&p).unwrap().flatten() {
@@ -300,11 +305,16 @@ mod tests {
                     stack.push(path);
                 } else if path.extension().is_some_and(|x| x == "rs") {
                     let text = std::fs::read_to_string(&path).unwrap();
-                    hits += text.lines().filter(|l| l.contains(lane) && !l.contains("let lane")).count();
+                    lanes.extend(text.lines().filter_map(|l| Some((l.split_once("LANE: u64 = ")?.1.to_string(), path.display().to_string()))));
                 }
             }
         }
-        assert_eq!(hits, 1, "{lane} must be the visitors' alone");
+        lanes.retain(|(v, _)| v.starts_with("0x"));
+        lanes.sort();
+        assert!(lanes.len() >= 10, "{lanes:?}");
+        for w in lanes.windows(2) {
+            assert_ne!(w[0].0, w[1].0, "{} and {} share a lane", w[0].1, w[1].1);
+        }
     }
 
     #[test]
@@ -371,6 +381,26 @@ mod tests {
                 }
             }
             assert!(seen > 100, "{name}: {seen}");
+        }
+    }
+
+    #[test]
+    fn a_whale_swims_above_the_ground_and_high_in_its_band_where_that_fits() {
+        for name in ["docked", "row3", "wide-right"] {
+            let world = world_of(name);
+            let mut whales = 0;
+            for seed in 0..100u64 {
+                let t = Terrain::new(&world, seed);
+                let highest = (0..width(&t) as i32).map(|i| t.ground(t.x_min + f64::from(i) + 0.5)).fold(f64::INFINITY, f64::min);
+                let ext = VisitorKind::Whale.extent();
+                let lo = rule_screens(&world, &t).iter().map(|s| s.visible.y).fold(t.surface, f64::max) + ext.up;
+                for v in schedule(&world, &t, seed).iter().filter(|v| v.kind == VisitorKind::Whale) {
+                    whales += 1;
+                    assert!(v.y + v.bob + ext.down <= highest + 1e-6, "{name} s{seed}: whale reaches below {highest}");
+                    assert!(v.y <= (lo + highest - ext.down) / 2.0 + 1e-6, "{name} s{seed}: whale at {} in the lower half", v.y);
+                }
+            }
+            assert!(whales > 100, "{name}: {whales}");
         }
     }
 
