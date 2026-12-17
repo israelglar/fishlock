@@ -169,13 +169,30 @@ pub(super) fn shown_width(world: &World) -> f64 {
     world.screens.iter().filter(|s| !s.mirror).map(|s| s.visible.w).sum()
 }
 
-/// How many pieces the tank wants: one per 450 mm of shown width, 1 to 3.
-fn wanted_pieces(world: &World) -> usize {
-    let shown = shown_width(world);
-    if !shown.is_finite() {
+/// Shown width per piece (the spec's rule) and floor per piece (the cap), mm. A divisor of 350
+/// would keep two pieces on `tiny` and `below-one` and give stacked monitors two.
+const SHOWN_PER_PIECE: f64 = 450.0;
+const FLOOR_PER_PIECE: f64 = 450.0;
+
+/// `mm` in units of `unit`, rounded, at least one.
+fn units(mm: f64, unit: f64) -> usize {
+    if mm.is_finite() { ((mm / unit).round() as usize).max(1) } else { 1 }
+}
+
+/// How many pieces the tank wants: one per 450 mm of shown width, 1 to 3, but never more than the
+/// floor that is really there can hold (`owned`, the width of a fresh floor plan). Two stacked
+/// screens are 1100 mm of shown width over a single screen's floor.
+fn wanted_pieces(world: &World, owned: f64) -> usize {
+    if !shown_width(world).is_finite() {
         return 0;
     }
-    ((shown / 450.0).round() as usize).clamp(1, 3)
+    units(shown_width(world), SHOWN_PER_PIECE).min(units(owned, FLOOR_PER_PIECE)).min(3)
+}
+
+/// How many anemones the tank wants: one per 600 mm of shown width, capped by the floor like the
+/// pieces, and never none.
+fn wanted_anemones(world: &World, owned: f64) -> usize {
+    (((shown_width(world) / PER_ANEMONE).round() as usize).max(1)).min(units(owned, FLOOR_PER_PIECE))
 }
 
 fn area(k: PieceKind) -> f64 {
@@ -183,11 +200,11 @@ fn area(k: PieceKind) -> f64 {
     w * h
 }
 
-/// Step 1 of the scene: the set pieces. Big ones are harder to fit, so the largest goes first;
+/// Step 1 of the scene: the set pieces, on a fresh `plan`. Big ones are harder to fit, so the largest goes first;
 /// with a deep zone the chest goes first of all, into it. A piece that fits nowhere is skipped and
 /// another kind tried, so the count is reached whenever it can be.
 pub fn place_pieces(world: &World, terrain: &mut Terrain, plan: &mut FloorPlan, rng: &mut Rng) -> Vec<Piece> {
-    let n = wanted_pieces(world);
+    let n = wanted_pieces(world, plan.free_width());
     let mut pieces: Vec<Piece> = Vec::new();
     if n == 0 || plan.screens().is_empty() {
         return pieces;
@@ -374,6 +391,49 @@ fn place_vents(terrain: &Terrain, plan: &mut FloorPlan, rng: &mut Rng, chest: Op
     vents
 }
 
+/// The floor plan with only `pieces` standing on it.
+fn plan_with(world: &World, terrain: &Terrain, pieces: &[Piece]) -> FloorPlan {
+    let mut plan = FloorPlan::new(world, terrain);
+    for p in pieces {
+        let (a, b) = p.span();
+        plan.reserve(a, b);
+    }
+    plan
+}
+
+/// Step 2 and 3 of the scene: eels, crab and anemones, on the floor the pieces left. A floor too
+/// small for everything gives up the crab, then the eels; if the first anemone still has no
+/// slot, the last non-chest piece goes too (the ground it flattened stays flat) and the animals
+/// are tried again. A lone piece that leaves no room is swapped for the chest, so a small screen
+/// keeps one piece and one anemone. Returns the plan and rng the reef continues from.
+fn place_bottom_and_anemones(world: &World, terrain: &mut Terrain, scene: &mut Scene, (plan, rng): (FloorPlan, Rng), wanted: usize) -> (FloorPlan, Rng) {
+    let (mut plan, mut rng) = (plan, rng);
+    let n_screens = world.screens.len();
+    loop {
+        let droppable = scene.pieces.iter().any(|p| p.kind != PieceKind::Chest);
+        for (eels, crab) in [(true, true), (true, false), (false, false)] {
+            let mut trial = plan.clone();
+            let mut r = rng.clone();
+            let (e, c) = place_bottom(world, terrain, &mut trial, &mut r, &scene.pieces, eels, crab);
+            let anemones = place_anemones(terrain, &mut trial, &mut r, wanted, n_screens);
+            if anemones.is_empty() && (eels || crab || droppable) {
+                continue;
+            }
+            (scene.eels, scene.crab, scene.anemones) = (e, c, anemones);
+            return (trial, r);
+        }
+        // Not even the bare floor holds an anemone beside the pieces: one of them goes.
+        let Some(i) = scene.pieces.iter().rposition(|p| p.kind != PieceKind::Chest) else { return (plan, rng) };
+        scene.pieces.remove(i);
+        plan = plan_with(world, terrain, &scene.pieces);
+        if scene.pieces.is_empty() {
+            let (mut per_screen, mut flats) = (vec![0usize; n_screens], Vec::new());
+            let chest = place_one(world, terrain, &mut plan, &mut rng, &mut per_screen, PieceKind::Chest, false, &mut flats);
+            scene.pieces.extend(chest);
+        }
+    }
+}
+
 /// The seeded scene for one segment, in the spec's order, every step drawing from one floor plan.
 /// Levels the ground under what it places, so it takes the terrain while it is still being built.
 pub fn build_scene(world: &World, terrain: &mut Terrain, scene_seed: u64) -> Scene {
@@ -383,24 +443,13 @@ pub fn build_scene(world: &World, terrain: &mut Terrain, scene_seed: u64) -> Sce
     }
     let mut rng = Rng::new(mix(scene_seed, SCENE_LANE));
     let mut plan = FloorPlan::new(world, terrain);
+    let owned = plan.free_width();
     scene.pieces = place_pieces(world, terrain, &mut plan, &mut rng);
-    let chest = scene.pieces.iter().find(|p| p.kind == PieceKind::Chest).map(|p| p.x);
     let shown = shown_width(world);
     let n_screens = world.screens.len();
-    let wanted = ((shown / PER_ANEMONE).round() as usize).max(1);
-    // A floor too small for everything gives up the crab, then the eels, before the anemone.
-    for (eels, crab) in [(true, true), (true, false), (false, false)] {
-        let mut trial = plan.clone();
-        let mut r = rng.clone();
-        let (e, c) = place_bottom(world, terrain, &mut trial, &mut r, &scene.pieces, eels, crab);
-        let anemones = place_anemones(terrain, &mut trial, &mut r, wanted, n_screens);
-        if anemones.is_empty() && (eels || crab) {
-            continue;
-        }
-        (plan, rng) = (trial, r);
-        (scene.eels, scene.crab, scene.anemones) = (e, c, anemones);
-        break;
-    }
+    let wanted = wanted_anemones(world, owned);
+    (plan, rng) = place_bottom_and_anemones(world, terrain, &mut scene, (plan, rng), wanted);
+    let chest = scene.pieces.iter().find(|p| p.kind == PieceKind::Chest).map(|p| p.x);
     let reef = build_reef(world, terrain, &mut plan, &mut rng);
     scene.boulders = reef.boulders;
     scene.clusters = reef.clusters;
@@ -473,9 +522,13 @@ mod tests {
         World::build(&m, &c)
     }
 
+    /// Pieces the rules want: the spec's one per 450 mm of shown width, capped by one per 450 mm
+    /// of floor that is really there (a stacked pair has two screens and one floor).
     fn wanted(world: &World) -> usize {
         let shown: f64 = world.screens.iter().filter(|s| !s.mirror).map(|s| s.visible.w).sum();
-        ((shown / 450.0).round() as usize).clamp(1, 3)
+        let owned = testkit::shown_floor(world, &Terrain::new(world, 0)).len() as f64;
+        let by = |mm: f64| ((mm / 450.0).round() as usize).clamp(1, 3);
+        by(shown).min(by(owned))
     }
 
     fn scene_of(world: &World, seed: u64) -> (Arc<Scene>, Arc<Terrain>) {
@@ -856,6 +909,44 @@ mod tests {
         assert!(fit(&w, &t, &[Flat { x0: a0 - 400.0, x1: a0 - 250.0, level: hi + 40.0 }], PieceKind::Arch, 0, false, b0, b1).is_some());
     }
 
+    #[test]
+    fn stacked_monitors_have_one_floor_and_get_the_reef_of_one_screen() {
+        let (st, one) = (world_of("stacked"), world_of("mirrored"));
+        let avg = |w: &World, f: fn(&Scene) -> usize| (0..100u64).map(|s| f(&new_scene(w, s, 0).scene)).sum::<usize>() as f64 / 100.0;
+        for seed in 0..100u64 {
+            let sc = scene_of(&st, seed).0;
+            assert!(sc.pieces.len() == 1 && !sc.anemones.is_empty(), "s{seed}: {} pieces, {} anemones", sc.pieces.len(), sc.anemones.len());
+        }
+        // The same 597 mm of floor with the same lone piece: about the same reef.
+        let (a, b) = (avg(&st, |s| s.clusters.len()), avg(&one, |s| s.clusters.len()));
+        assert!(a >= 0.8 * b && a >= 1.5, "stacked {a:.2} clusters, one screen {b:.2}");
+        let (a, b) = (avg(&st, |s| s.corals.len()), avg(&one, |s| s.corals.len()));
+        assert!(a >= 0.8 * b, "stacked {a:.2} corals, one screen {b:.2}");
+    }
+
+    /// One screen `w` x 200 mm, no bezels to speak of: the smallest worlds the placement meets.
+    fn flat_world(w: f64) -> World {
+        use crate::geom::{RectMm, RectPx};
+        use crate::layout::Source;
+        let visible = RectMm { x: 0.0, y: 0.0, w, h: 200.0 };
+        let outer = visible.grow(8.0, 8.0, 8.0, 8.0);
+        let sc = crate::world::Screen { px: RectPx::new(0, 0, 1000, 1000), visible, outer, mirror: false };
+        World { screens: vec![sc], surface: -8.0, x_min: outer.x, x_max: outer.right(), source: Source::Auto }
+    }
+
+    #[test]
+    fn a_small_floor_gives_up_animals_and_pieces_before_its_one_anemone() {
+        // Chest 50, eels 45, crab 80, anemone 25 with gaps: from 120 mm up, something must give.
+        for w in (120..=460).step_by(10) {
+            let world = flat_world(w as f64);
+            for seed in 0..30u64 {
+                let sc = scene_of(&world, seed).0;
+                assert!(!sc.anemones.is_empty(), "{w} mm s{seed}: no anemone, pieces {:?} crab {:?} eels {}", sc.pieces, sc.crab, sc.eels.len());
+                assert!(!sc.pieces.is_empty(), "{w} mm s{seed}: no piece");
+            }
+        }
+    }
+
     const BIG: [&str; 3] = ["docked", "wide-right", "row3"];
 
     fn overlaps(a: (f64, f64), b: (f64, f64)) -> bool {
@@ -986,10 +1077,11 @@ mod tests {
 
     #[test]
     fn anemones_one_per_600mm_at_least_one() {
-        for name in fixtures::ALL {
+        for name in fixtures::scene_worlds() {
             let w = world_of(name);
             let shown: f64 = w.screens.iter().filter(|s| !s.mirror).map(|s| s.visible.w).sum();
-            let wanted = ((shown / 600.0).round() as usize).max(1);
+            let owned = testkit::shown_floor(&w, &Terrain::new(&w, 0)).len() as f64;
+            let wanted = ((shown / 600.0).round() as usize).max(1).min(((owned / 450.0).round() as usize).max(1));
             for seed in 0..50u64 {
                 let n = scene_of(&w, seed).0.anemones.len();
                 assert!(n >= 1 && n <= wanted, "{name} s{seed}: {n} of {wanted}");
