@@ -50,7 +50,7 @@ pub fn preferred_y(w: &Water, t: &Terrain, home: &RectMm, seed: u64, key: u64, e
         return None;
     }
     for _ in 0..TRIES {
-        let Some(&r) = rng.weighted(&parts) else { return None };
+        let &r = rng.weighted(&parts)?;
         let x = rng.range(r.x, r.right());
         let (lo, hi) = (r.y.max(t.surface) + TOP_GAP, (r.bottom() - TOP_GAP).min(t.ground(x) - FLOOR_GAP));
         if hi <= lo {

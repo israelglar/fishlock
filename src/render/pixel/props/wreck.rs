@@ -41,7 +41,7 @@ pub fn draw(p: &mut Pen) {
     mast(p, 28.0, 30.0, true);
     for i in 0..=44 {
         let s = f64::from(i) / 44.0;
-        let pt = t(lerp(-12.0, 56.0, s), lerp(-84.0, -38.0, s) + (s * 3.14).sin() * 6.0);
+        let pt = t(lerp(-12.0, 56.0, s), lerp(-84.0, -38.0, s) + (s * std::f64::consts::PI).sin() * 6.0);
         if i % 9 < 8 {
             p.pl(pt.0, pt.1, wood(1));
         }

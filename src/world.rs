@@ -383,7 +383,7 @@ mod tests {
     fn implausible_edid_tv_shows_water() {
         let tv = MonitorInfo { x: 0, y: 0, w_px: 3840, h_px: 2160, w_mm: 16.0, h_mm: 9.0, edid: None };
         let lap = MonitorInfo { x: 3840, y: 0, w_px: 2560, h_px: 1600, w_mm: 344.0, h_mm: 215.0, edid: None };
-        assert!(World::build(&[tv.clone()], &Config::default()).water_area_mm2() > 0.0);
+        assert!(World::build(std::slice::from_ref(&tv), &Config::default()).water_area_mm2() > 0.0);
         assert!(World::build(&[tv, lap], &Config::default()).water_area_mm2() > 0.0);
     }
 

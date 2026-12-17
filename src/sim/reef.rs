@@ -422,7 +422,7 @@ pub fn build_reef(world: &World, terrain: &Terrain, plan: &mut FloorPlan, rng: &
     for (i, ((rocks, corals), span)) in found.into_iter().enumerate() {
         reef.boulders.extend(rocks);
         reef.clusters.push(span);
-        owner.extend(std::iter::repeat(i).take(corals.len()));
+        owner.extend(std::iter::repeat_n(i, corals.len()));
         reef.corals.extend(corals);
     }
     separate_neighbours(&mut reef.corals, &owner);

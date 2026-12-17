@@ -348,6 +348,8 @@ mod tests {
         sim.advance_to(1);
         let d = r.draw(&sim.state, 12.0, &mut fb);
         assert!(d.iter().all(|x| x.intersect(&fb.bounds()) == Some(*x)));
+        let covered: i64 = d.iter().map(RectPx::area).sum();
+        assert!(covered < fb.bounds().area(), "second draw is not partial: {covered} of {}", fb.bounds().area());
         r.invalidate();
         assert_eq!(r.draw(&sim.state, 12.0, &mut fb), vec![fb.bounds()]);
     }

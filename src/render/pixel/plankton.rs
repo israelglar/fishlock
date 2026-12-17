@@ -259,6 +259,7 @@ mod tests {
             }
         }
         assert!(seen.len() <= 6, "{} colours for one speck", seen.len());
+        assert!(seen.len() > 1, "the speck never lights up: {seen:?}");
         // No harsh pop: just above the threshold the sparks are weaker than at full night.
         let strength = |night: f32| {
             let mut l = Light::at(23.0);

@@ -107,7 +107,6 @@ fn look(sp: Species) -> Look {
                 let reach = 0.32 * if v < 0.0 || u > 0.55 { 1.0 } else { 0.0 };
                 (u > 0.3 && u < 0.85 && v.abs() < p + reach).then(|| hex(if v.abs() > p + 0.16 { K } else { O }))
             }),
-            ..base
         },
         Species::Tang => Look {
             th: 0.62,
@@ -124,7 +123,6 @@ fn look(sp: Species) -> Look {
                 hex(if (a < 1.0 && a > 0.55) || (u > 0.5 && u < 0.9 && (v + 0.2).abs() < 0.26) { K } else { IND })
             },
             finf: Some(|u, v, p| (u > 0.22 && u < 0.92 && v.abs() < p + 0.22).then(|| hex(if v.abs() > p + 0.12 { K } else { IND }))),
-            ..base
         },
         Species::Butterfly => Look {
             th: 0.5,
@@ -193,7 +191,6 @@ fn look(sp: Species) -> Look {
                 })
             },
             finf: Some(|u, v, p| (u > 0.25 && u < 0.9 && v.abs() < p + 0.28).then(|| hex(if v.abs() > p + 0.14 { BL } else { P }))),
-            ..base
         },
         Species::Puffer => Look {
             th: 0.35,
@@ -225,7 +222,6 @@ fn look(sp: Species) -> Look {
                 hex(if h2(u * 9.0, v * 5.0) > 0.75 { 0x6b4a72 } else { 0x4a3454 })
             },
             finf: Some(|u, v, p| (u > 0.5 && u < 0.9 && v.abs() < p + 0.25).then(|| hex(0x5a3f62))),
-            ..base
         },
     }
 }

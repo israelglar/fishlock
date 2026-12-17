@@ -216,7 +216,7 @@ fn place_auto(ms: &[MonitorInfo], sizes: &[[f64; 2]], mirror: &[Option<usize>]) 
             for &p in real.iter().filter(|&&p| vis[p].is_some()) {
                 let (a, b) = (centre(&px_rect(&ms[c])), centre(&px_rect(&ms[p])));
                 let d = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
-                if best.map_or(true, |(bd, _, _)| d < bd) {
+                if best.is_none_or(|(bd, _, _)| d < bd) {
                     best = Some((d, c, p));
                 }
             }
@@ -780,7 +780,7 @@ bezel_mm = [7.0, 7.0, 7.0, 18.0]
     #[test]
     fn implausible_edid_size_falls_back_to_pixels_times_scale() {
         let tv = mon(0, 0, 3840, 2160, 16.0, 9.0);
-        let p = place(&[tv.clone()], &Config::default());
+        let p = place(std::slice::from_ref(&tv), &Config::default());
         assert!(p.screens[0].visible.w > 300.0, "{p:?}");
         let lap = mon(3840, 0, 2560, 1600, 344.0, 215.0);
         let p = place(&[tv, lap], &Config::default());
