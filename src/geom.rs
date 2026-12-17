@@ -37,6 +37,11 @@ impl Mul<f64> for V2 {
     }
 }
 
+/// Some rect contains the point (half-open rects): what "a screen shows this point" means.
+pub fn any_contains(rects: &[RectMm], p: V2) -> bool {
+    rects.iter().any(|r| r.contains(p))
+}
+
 /// Rectangle in millimetres, y grows downward.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RectMm {

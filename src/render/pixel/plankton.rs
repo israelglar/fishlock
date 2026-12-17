@@ -10,6 +10,7 @@
 use super::plants::Env;
 use super::canvas::Canvas;
 use crate::geom::RectMm;
+use crate::noise::smoothstep;
 use crate::rng::{mix, Rng};
 use crate::terrain::Terrain;
 
@@ -79,14 +80,9 @@ pub fn at(s: &Speck, t: f64) -> (f64, f64) {
     (s.x + (t * 0.2 + s.phase).sin() * DRIFT.0, s.y + (t * 0.15 + s.phase * 2.0).sin() * DRIFT.1)
 }
 
-fn smooth(v: f64) -> f64 {
-    let v = v.clamp(0.0, 1.0);
-    v * v * (3.0 - 2.0 * v)
-}
-
 pub(super) fn draw(c: &mut Canvas, e: &Env, specks: &[Speck]) {
     let night = f64::from(e.light.night);
-    let wn = smooth((night - NIGHT_FROM) / (NIGHT_FULL - NIGHT_FROM));
+    let wn = smoothstep((night - NIGHT_FROM) / (NIGHT_FULL - NIGHT_FROM));
     let t = e.t;
     for s in specks.iter().filter(|s| e.sees(s.x, DRIFT.0 + 1.0)) {
         let (x, y) = at(s, t);

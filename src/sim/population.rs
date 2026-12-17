@@ -3,7 +3,7 @@
 //! Everything draws from its own RNG lane, so it never shifts the plants or the bubbles.
 
 use super::{shuffle, Fish, Scene, Species};
-use crate::geom::{RectMm, V2};
+use crate::geom::{any_contains, RectMm, V2};
 use crate::rng::{mix, Rng};
 use crate::terrain::Terrain;
 use crate::world::{World, GROUND_MM};
@@ -52,15 +52,10 @@ struct Cx<'a> {
 }
 
 impl Cx<'_> {
-    /// Some screen shows this point (half-open rects).
-    fn in_view(&self, p: V2) -> bool {
-        self.views.iter().any(|v| v.contains(p))
-    }
-
     /// Water a school member may start in: shown, with a little room to the ground and walls.
     fn valid(&self, p: V2) -> bool {
         let t = self.terrain;
-        self.in_view(p) && p.y >= t.surface + 2.0 && ![(0.0, 0.0), (0.0, 6.0), (-2.0, 0.0), (2.0, 0.0)].iter().any(|&(dx, dy)| t.solid(p.x + dx, p.y + dy))
+        any_contains(&self.views, p) && p.y >= t.surface + 2.0 && ![(0.0, 0.0), (0.0, 6.0), (-2.0, 0.0), (2.0, 0.0)].iter().any(|&(dx, dy)| t.solid(p.x + dx, p.y + dy))
     }
 
     /// A shown, free water point in `home` with `margins` of clearance (the first that works),

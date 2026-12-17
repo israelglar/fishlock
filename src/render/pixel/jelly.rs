@@ -10,6 +10,7 @@
 use super::canvas::{round_half_up, Canvas};
 use super::light::{hex, Rgb};
 use super::plants::Env;
+use crate::noise::smoothstep;
 use crate::sim::Jelly;
 
 /// Colour sets: body, shade, rim.
@@ -34,8 +35,7 @@ fn night_vis(j: &Jelly, night: f64) -> f64 {
     if j.deep {
         return 1.0;
     }
-    let f = ((night - NIGHT_FROM) / (NIGHT_FULL - NIGHT_FROM)).clamp(0.0, 1.0);
-    f * f * (3.0 - 2.0 * f)
+    smoothstep((night - NIGHT_FROM) / (NIGHT_FULL - NIGHT_FROM))
 }
 
 /// Overall opacity multiplier of `j`: wrap fade in a few levels times the darkness ramp.

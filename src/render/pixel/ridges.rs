@@ -5,7 +5,7 @@
 
 use super::frame::{Frame, PX};
 use super::light::{mix, mul, Light};
-use crate::noise::{bayer, f1, n1};
+use crate::noise::{bayer, f1, n1, smoothstep};
 use crate::terrain::Terrain;
 
 /// A floor this much shallower than the mockup's 315 mm gets proportionally smaller hills.
@@ -27,11 +27,6 @@ fn height_px(layer: usize, xp: f64, lane: i32) -> f64 {
         2 => 28.0 + 75.0 * f1(xp / 34.0, 81 + lane).powf(1.5) + 12.0 * n1(xp / 6.0, 82 + lane),
         _ => 11.0 + 70.0 * f1(xp / 22.0, 91 + lane).powf(2.2) + 8.0 * n1(xp / 5.0, 92 + lane),
     }
-}
-
-fn smooth(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 pub struct Ridges {
@@ -69,7 +64,7 @@ impl Ridges {
     /// floor blended in with a smoothstep.
     fn base(&self, x: f64) -> Option<f64> {
         let first = self.flat.first()?;
-        Some(self.steps.iter().fold(first.2, |b, &(m, hw, d)| b + d * smooth((x - (m - hw)) / (2.0 * hw))))
+        Some(self.steps.iter().fold(first.2, |b, &(m, hw, d)| b + d * smoothstep((x - (m - hw)) / (2.0 * hw))))
     }
 
     /// y (mm) of the top of ridge `layer` (0, 1: non-deep, anywhere; 2, 3: deep, only inside a

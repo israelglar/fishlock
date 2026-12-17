@@ -1,22 +1,17 @@
 //! The shipwreck: a listing hull of planks with portholes, a hole in the side, a broken mast
 //! with a torn sail, rope, a crow's nest and a bowsprit. Ports the mockup's `wreck`.
 
-use super::{h2, Pen};
-use crate::noise::{n1, n2};
+use super::{h2, Pen, WOOD};
+use crate::noise::{lerp, n1, n2};
 use crate::render::pixel::ground::MOSS;
 use crate::render::pixel::light::{hex, mul, Rgb};
 
-const WOOD: [u32; 6] = [0x2a1a18, 0x46291f, 0x633b28, 0x835236, 0xa66f48, 0xc79264];
 
 /// Mockup x of the centre of the drawn extent (-73..+103 around the origin, bowsprit included).
 const CENTRE: f64 = 15.0;
 
 fn wood(i: usize) -> Rgb {
     hex(WOOD[i])
-}
-
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
 }
 
 pub fn draw(p: &mut Pen) {

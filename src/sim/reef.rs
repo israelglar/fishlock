@@ -6,10 +6,8 @@ use super::place::open_ground;
 use super::shuffle;
 use crate::rng::Rng;
 use crate::terrain::Terrain;
-use crate::world::World;
+use crate::world::{World, ART_MM as PX};
 
-/// Art pixel in mm.
-const PX: f64 = 1.5;
 /// Cluster widths, mm.
 const CLUSTER_MIN: f64 = 70.0;
 const CLUSTER_MAX: f64 = 130.0;

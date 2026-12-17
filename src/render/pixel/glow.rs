@@ -7,10 +7,12 @@
 //! about once a second at most and never all at once.
 
 use super::canvas::{line, round_half_up, Canvas};
+use super::fish::MIN_SQUASH;
 use super::frame::PX;
 use super::light::{hex, Rgb};
 use super::plants::Env;
 use super::props::glint_spots;
+use crate::noise::smoothstep;
 use crate::sim::{Coral, Fish, Scene, Species};
 use std::f64::consts::TAU;
 
@@ -28,8 +30,6 @@ const HALO_A: f64 = 0.85;
 const DOT: Rgb = [225.0, 255.0, 240.0];
 /// Halo centres snap to multiples of this many cells.
 const SNAP: i32 = 2;
-/// Same as the sprite's narrowest turn.
-const MIN_SQUASH: f64 = 0.3;
 
 /// Coral glow: radius in cells, base strength and its breathing, the night amount it starts at
 /// and where it is complete, breathing steps.
@@ -82,14 +82,9 @@ fn coral_glow(c: &Coral) -> Rgb {
     hex(TONES[usize::from(c.palette) % 6])
 }
 
-fn smooth(v: f64) -> f64 {
-    let v = v.clamp(0.0, 1.0);
-    v * v * (3.0 - 2.0 * v)
-}
-
 /// Strength of coral `c`'s halo at plant time `t` and night amount `night`; 0 by day.
 fn coral_strength(c: &Coral, t: f64, night: f64) -> f64 {
-    let fade = smooth((night - NIGHT_FROM) / (NIGHT_FULL - NIGHT_FROM));
+    let fade = smoothstep((night - NIGHT_FROM) / (NIGHT_FULL - NIGHT_FROM));
     let breath = ((t * 1.0 + c.x / PX).rem_euclid(TAU).sin() + 1.0) / 2.0;
     let q = (breath * BREATH_LEVELS).round() / BREATH_LEVELS * 2.0 - 1.0;
     (CORAL_A.0 + CORAL_A.1 * q) * fade

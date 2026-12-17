@@ -14,23 +14,16 @@ mod corals;
 mod temple;
 mod wreck;
 
-use super::canvas::{line, Canvas};
+use super::canvas::{line, round_half_up as round, Canvas};
 use super::frame::{Frame, PX};
 use super::light::{hex, Light, Rgb};
-use crate::noise::hash2;
+use crate::noise::h2;
 use crate::rng::{mix, Rng};
 use crate::sim::{Bounds, Coral, Piece, PieceKind, Scene};
 use crate::terrain::Terrain;
 
-/// Mockup `h2` with JS `|0` truncation of its arguments.
-pub(super) fn h2(x: f64, y: f64) -> f64 {
-    hash2(x as i32, y as i32)
-}
-
-/// JS `Math.round`: halves go up.
-pub(super) fn round(v: f64) -> f64 {
-    (v + 0.5).floor()
-}
+/// Wood tones, dark to light, shared by the wreck and the chest.
+const WOOD: [u32; 6] = [0x2a1a18, 0x46291f, 0x633b28, 0x835236, 0xa66f48, 0xc79264];
 
 /// Draws in local art pixels: x grows right, y grows down, (0, 0) is the anchor (the footprint
 /// centre on the base row). `off` shifts x so a mockup drawing whose origin is not its centre

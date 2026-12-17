@@ -27,6 +27,24 @@ pub fn art_px(ppm: f64) -> i32 {
     (ART_MM * ppm).round().max(1.0) as i32
 }
 
+/// Index of the screen that owns the floor at `x`, from `(outer, visible)` rects: the lowest outer
+/// bottom among those whose outer rect spans `x`. On a tie the earlier one stays, unless it does
+/// not show the column and the later one does. `World` and `Terrain` both use this one rule.
+pub fn floor_owner(screens: impl Iterator<Item = (RectMm, RectMm)>, x: f64) -> Option<usize> {
+    let mut best: Option<(usize, RectMm, RectMm)> = None;
+    for (i, (outer, visible)) in screens.enumerate() {
+        if !outer.contains_x(x) {
+            continue;
+        }
+        match best {
+            Some((_, bo, _)) if bo.bottom() > outer.bottom() => {}
+            Some((_, bo, bv)) if bo.bottom() == outer.bottom() && (bv.contains_x(x) || !visible.contains_x(x)) => {}
+            _ => best = Some((i, outer, visible)),
+        }
+    }
+    best.map(|b| b.0)
+}
+
 impl Screen {
     /// How much bigger than its mm footprint a sprite is drawn on this screen: the art pixel,
     /// rounded to whole device pixels, in units of 1.5 mm; never below 1, because a smaller art
@@ -86,17 +104,7 @@ impl World {
 
     /// Screen with the lowest outer bottom among those whose outer rect spans x.
     fn defining(&self, x: f64) -> Option<&Screen> {
-        let mut best: Option<&Screen> = None;
-        for s in self.screens.iter().filter(|s| s.outer.contains_x(x)) {
-            match best {
-                Some(b) if b.outer.bottom() > s.outer.bottom() => {}
-                Some(b)
-                    if b.outer.bottom() == s.outer.bottom()
-                        && (b.visible.contains_x(x) || !s.visible.contains_x(x)) => {}
-                _ => best = Some(s),
-            }
-        }
-        best
+        floor_owner(self.screens.iter().map(|s| (s.outer, s.visible)), x).map(|i| &self.screens[i])
     }
 
     fn clamp_x(&self, x: f64) -> f64 {

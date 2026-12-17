@@ -7,7 +7,7 @@ use crate::render::Viewport;
 use crate::terrain::Terrain;
 
 /// Millimetres per mockup art pixel.
-pub const PX: f64 = 1.5;
+pub use crate::world::ART_MM as PX;
 
 #[derive(Clone, Debug)]
 pub struct Frame {

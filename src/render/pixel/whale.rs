@@ -10,7 +10,7 @@ use super::canvas::Canvas;
 use super::frame::PX;
 use super::light::mul;
 use super::plants::Env;
-use super::props::h2;
+use crate::noise::h2;
 use crate::geom::V2;
 
 /// Body length, mockup px.

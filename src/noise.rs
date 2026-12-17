@@ -10,8 +10,19 @@ pub fn hash2(x: i32, y: i32) -> f64 {
     f64::from((h ^ ((h as u32) >> 16) as i32) as u32) / 4_294_967_296.0
 }
 
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
+pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
+}
+
+/// Mockup `h2` on float inputs (`|0` truncates towards zero, like `as i32`).
+pub fn h2(x: f64, y: f64) -> f64 {
+    hash2(x as i32, y as i32)
+}
+
+/// Smoothstep of `v` clamped to 0..1.
+pub fn smoothstep(v: f64) -> f64 {
+    let v = v.clamp(0.0, 1.0);
+    v * v * (3.0 - 2.0 * v)
 }
 
 fn smooth(t: f64) -> f64 {

@@ -2,6 +2,8 @@
 //! `Light` owns the water colours, the tint for lit things and a precomputed
 //! depth ramp, so per-pixel `water()` is a lookup. It never enters the sim.
 
+use crate::noise::lerp;
+
 /// Colour as 0..255 channel values (float so blends do not band before the final pack).
 pub type Rgb = [f32; 3];
 
@@ -25,10 +27,6 @@ pub fn mul(a: Rgb, k: f32) -> Rgb {
 pub fn pack(c: Rgb) -> u32 {
     let ch = |v: f32| if v.is_nan() { 0 } else { v.clamp(0.0, 255.0).round_ties_even() as u32 };
     ch(c[0]) << 16 | ch(c[1]) << 8 | ch(c[2])
-}
-
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
 }
 
 /// One keyframe: hour, top, mid, deep colours, tint, shaft strength, night amount.

@@ -4,7 +4,7 @@
 //! the column's first solid row (also when that row is off canvas), so the highlight lines
 //! have an even thickness on every screen.
 
-use super::canvas::Canvas;
+use super::canvas::{round_half_up as round, Canvas};
 use super::frame::{Frame, PX};
 use super::light::{hex, Light};
 use crate::noise::{bayer, hash2, n2};
@@ -19,11 +19,6 @@ const CELL_W: f64 = 11.0;
 const CELL_H: f64 = 8.0;
 /// A cliff's lip reaches this far, mm (mockup 30 px); also the widest wall.
 const NEAR_CLIFF_MM: f64 = 46.0;
-
-/// JS `Math.round`: halves go up.
-fn round(v: f64) -> f64 {
-    (v + 0.5).floor()
-}
 
 /// The cobble a point lies in, on the jittered 11x8 px grid (16.5 x 12 mm). Coordinates are art px.
 pub struct Cobble {

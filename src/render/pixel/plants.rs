@@ -10,7 +10,8 @@
 use super::canvas::{round_half_up, Canvas};
 use super::frame::{Frame, PX};
 use super::light::{hex, Light, Rgb};
-use super::props::{coral_palette, h2};
+use super::props::coral_palette;
+use crate::noise::h2;
 use crate::sim::{Plant, PlantKind};
 use crate::terrain::Terrain;
 use std::f64::consts::PI;

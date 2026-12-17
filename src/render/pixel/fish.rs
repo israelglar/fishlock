@@ -5,7 +5,7 @@
 
 use super::canvas::{round_half_up, Canvas};
 use super::light::{hex, mix, mul, Light, Rgb};
-use crate::noise::hash2;
+use crate::noise::h2;
 use crate::render::Framebuffer;
 use crate::sim::{Fish, Species};
 use std::sync::OnceLock;
@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 /// Fastest swimmers beat their tail 1.4 times as often, above this cruise speed (mm/s).
 const FAST_MM_S: f64 = 27.0;
 /// A fish never squashes thinner than this while it turns.
-const MIN_SQUASH: f64 = 0.3;
+pub(super) const MIN_SQUASH: f64 = 0.3;
 /// Tail spread per swim frame, as a share of `tail`.
 const TAIL_SPREAD: [f64; 4] = [1.0, 0.72, 0.45, 0.72];
 /// Pectoral fin length (pixels along the diagonal) per swim frame.
@@ -64,11 +64,6 @@ struct Look {
 /// The mockup's `el`: a rounded profile that is 0 at both ends.
 fn el(a: f64, b: f64) -> impl Fn(f64) -> f64 {
     move |u| (std::f64::consts::PI * (u * 0.94 + 0.03).clamp(0.0, 1.0).powf(a)).sin().powf(b)
-}
-
-/// The mockup's `h2` on float inputs (`|0` truncates towards zero, like `as i32`).
-fn h2(x: f64, y: f64) -> f64 {
-    hash2(x as i32, y as i32)
 }
 
 /// One of the mockup's `b(c, w)` bands: a vertical stripe that leans with `v`.

@@ -11,10 +11,8 @@
 use crate::geom::RectMm;
 use crate::noise::{f1, n1, n2};
 use crate::rng::mix;
-use crate::world::{World, GROUND_MM};
+use crate::world::{floor_owner, World, ART_MM as PX, GROUND_MM};
 
-/// Millimetres per art pixel in the mockup.
-const PX: f64 = 1.5;
 /// Largest floor step that is still a slope, mm.
 const SLOPE_MAX_STEP: f64 = 60.0;
 /// A floor must be deeper than this below the surface to count as deep, mm.
@@ -152,22 +150,9 @@ impl Terrain {
         t
     }
 
-    /// Screen with the lowest outer bottom spanning x (same tie rule as `World::defining`).
+    /// Screen with the lowest outer bottom spanning x (the rule is `world::floor_owner`).
     fn defining(&self, x: f64) -> Option<usize> {
-        let mut best: Option<usize> = None;
-        for (i, s) in self.screens.iter().enumerate() {
-            if !s.0.contains_x(x) {
-                continue;
-            }
-            match best {
-                Some(b)
-                    if self.screens[b].0.bottom() > s.0.bottom()
-                        || (self.screens[b].0.bottom() == s.0.bottom()
-                            && (self.screens[b].1.contains_x(x) || !s.1.contains_x(x))) => {}
-                _ => best = Some(i),
-            }
-        }
-        best
+        floor_owner(self.screens.iter().copied(), x)
     }
 
     fn sample_x(&self, i: usize) -> f64 {

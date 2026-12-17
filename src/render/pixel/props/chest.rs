@@ -1,10 +1,8 @@
 //! The treasure chest: banded wooden body, a heap of gold and a lid propped open behind it.
 //! Ports the mockup's `chest`.
 
-use super::{h2, round, Pen};
+use super::{h2, round, Pen, WOOD};
 use crate::render::pixel::light::hex;
-
-const WOOD: [u32; 6] = [0x2a1a18, 0x46291f, 0x633b28, 0x835236, 0xa66f48, 0xc79264];
 
 /// Mockup x of the centre of the drawn extent (lid -5..16, body 0..21).
 const CENTRE: f64 = 8.0;

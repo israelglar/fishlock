@@ -1,7 +1,7 @@
 //! What the fish's rules look up about the water, built once per scene: the rects some screen
 //! shows, and a per-mm table that lets a fish in open water skip every ground and wall test.
 
-use crate::geom::{RectMm, V2};
+use crate::geom::{any_contains, RectMm, V2};
 use crate::terrain::{Terrain, WALL_MAX};
 use crate::world::World;
 
@@ -72,7 +72,7 @@ impl Water {
 
     /// Some screen shows this point (half-open rects).
     pub fn shown(&self, p: V2) -> bool {
-        self.views.iter().any(|v| v.contains(p))
+        any_contains(&self.views, p)
     }
 
     fn above(&self, table: &[f64], p: V2, clearance: f64) -> bool {
