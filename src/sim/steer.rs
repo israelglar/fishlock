@@ -2,6 +2,7 @@
 //! or its neighbours, the ground and walls, its home's edges, and, when it has been out of sight
 //! too long, the way back to visible water. Accelerations are mm/s^2.
 
+use super::depth;
 use super::species::MAX_SPEED;
 use super::water::{Water, SLOPE};
 use super::{Fish, Species};
@@ -10,6 +11,10 @@ use crate::terrain::Terrain;
 
 /// Steps in a row out of sight (4 s) before a fish heads back to visible water.
 pub const HIDDEN_AFTER: u32 = 120;
+/// A fish out of sight for half a second is already nudged back toward visible water, this hard
+/// (mm/s^2): it stops wandering into hidden bands, where the later hurry would only push it down.
+const NUDGE_AFTER: u32 = 3;
+const NUDGE: f64 = 180.0;
 /// A hidden fish swims this much faster than it would: nobody can see it.
 pub const HIDDEN_BOOST: f64 = 3.0;
 
@@ -23,6 +28,10 @@ const SPACE: f64 = 45.0;
 const SPACE_K: V2 = V2 { x: 21.0, y: 27.0 };
 /// Home edges: the push starts this far in (at most a quarter of the region) and is this strong.
 const EDGE: f64 = 30.0;
+/// The side push starts this far inside the shown water: a fast fish carries on a while.
+const SIDE_INSET: f64 = 22.0;
+/// The band under the surface and above the floor is thinner, so fish also swim near the top.
+const EDGE_Y: f64 = 15.0;
 const EDGE_K: V2 = V2 { x: 39.0, y: 21.0 };
 /// Ground: a fish keeps this far above it, pushed up at `GROUND_K`; it looks 1.5 body lengths
 /// ahead for cliffs and rising ground and turns away at `SIDE_K`. Gentle enough that a 10 mm/s
@@ -49,11 +58,17 @@ fn ramp(gap: f64, m: f64) -> f64 {
 
 /// Soft push back inside `r`: it starts `EDGE` mm from each edge, at most a quarter of `r`.
 fn edge_push(r: &RectMm, p: V2) -> V2 {
-    let (mx, my) = (EDGE.min(r.w / 4.0), EDGE.min(r.h / 4.0));
+    let (mx, my) = (EDGE.min(r.w / 4.0), EDGE_Y.min(r.h / 4.0));
     V2::new(
         EDGE_K.x * (ramp(p.x - r.x, mx) - ramp(r.right() - p.x, mx)),
         EDGE_K.y * (ramp(p.y - r.y, my) - ramp(r.bottom() - p.y, my)),
     )
+}
+
+/// The part of `a` inside `b`, so a home that shares an edge with the tank pushes once, not twice.
+fn inside(a: &RectMm, b: &RectMm) -> RectMm {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    RectMm { x, y, w: (a.right().min(b.right()) - x).max(0.0), h: (a.bottom().min(b.bottom()) - y).max(0.0) }
 }
 
 /// Away from the ground, cliff walls and rising ground ahead.
@@ -128,7 +143,7 @@ fn seek(t: &Terrain, w: &Water, f: &Fish) -> V2 {
 }
 
 /// Recompute every fish's held force.
-pub fn hold_forces(t: &Terrain, w: &Water, fish: &mut [Fish]) {
+pub fn hold_forces(t: &Terrain, w: &Water, fish: &mut [Fish], seed: u64, step: u64) {
     let n = fish.len();
     let mut a = 0;
     while a < n {
@@ -144,15 +159,32 @@ pub fn hold_forces(t: &Terrain, w: &Water, fish: &mut [Fish]) {
         }
         a = b;
     }
-    let tank = RectMm { x: t.x_min, y: t.surface, w: t.x_max - t.x_min, h: 1e6 };
-    for f in fish.iter_mut() {
-        let mut a = f.force + edge_push(&tank, f.pos) + edge_push(&f.home, f.pos);
+    // The tank's own edges are the screens' outer edges; the push starts inside what they show.
+    let b = w.bounds();
+    let tank = RectMm { x: b.x.max(t.x_min) + SIDE_INSET, y: b.y.max(t.surface), w: (b.w - 2.0 * SIDE_INSET).max(0.0), h: 1e6 };
+    for (i, f) in fish.iter_mut().enumerate() {
+        // A clownfish's box and an angler's zone are their whole world: only their own edges count.
+        let bounds = if matches!(f.species, Species::Clown | Species::Angler) { f.home } else { inside(&tank, &f.home) };
+        let mut a = f.force + edge_push(&bounds, f.pos);
         // Clownfish live in a box that is water to its edges: nothing to avoid.
         if f.species != Species::Clown && !w.open_far(f.pos, OPEN_BELOW) {
             a = a + ground_push(t, f.pos, f.len);
         }
         if f.hidden_steps >= HIDDEN_AFTER {
             a = a + seek(t, w, f);
+        } else if f.hidden_steps >= NUDGE_AFTER && f.species != Species::Clown {
+            if let Some(q) = w.nearest_view(t, &f.home, f.pos) {
+                let d = q - f.pos;
+                a = a + d * (NUDGE / (d.len() + 1e-6));
+            }
+        } else if let Some(key) = depth::key(f, i) {
+            let epoch = depth::epoch_of(seed, key, step);
+            if epoch != f.pref_epoch {
+                (f.pref, f.pref_epoch) = (depth::preferred_y(w, t, &f.home, seed, key, epoch), epoch);
+            }
+            if let Some(y) = f.pref {
+                a.y += depth::pull(w, t, f.pos, y);
+            }
         }
         f.force = a;
     }
@@ -174,7 +206,7 @@ mod tests {
 
     fn force_on(t: &Terrain, w: &Water, f: Fish) -> V2 {
         let mut v = vec![f];
-        hold_forces(t, w, &mut v);
+        hold_forces(t, w, &mut v, 1, 0);
         v[0].force
     }
 
@@ -183,7 +215,7 @@ mod tests {
         let (_, t, w) = setup("docked");
         let x = 300.0;
         let g = t.ground(x);
-        let at = |gap: f64| force_on(&t, &w, Fish::new(Species::Tang, V2::new(x, g - gap), V2::new(15.0, 0.0)));
+        let at = |gap: f64| force_on(&t, &w, Fish::new(Species::Angler, V2::new(x, g - gap), V2::new(15.0, 0.0)));
         assert_eq!(at(60.0), V2::ZERO, "open water pushes nothing");
         let (near, close) = (at(20.0), at(8.0));
         assert!(near.y < 0.0 && close.y <= near.y, "{near:?} {close:?}");
@@ -209,10 +241,10 @@ mod tests {
         let (_, t, w) = setup("docked");
         let mk = |x: f64, y: f64| Fish { school: 1, ..Fish::new(Species::Tetra, V2::new(x, y), V2::new(30.0, 0.0)) };
         let mut close = vec![mk(300.0, 100.0), mk(310.0, 100.0)];
-        hold_forces(&t, &w, &mut close);
+        hold_forces(&t, &w, &mut close, 1, 0);
         assert!(close[0].force.x < 0.0 && close[1].force.x > 0.0, "too close: {:?}", close.iter().map(|f| f.force).collect::<Vec<_>>());
         let mut far = vec![mk(300.0, 100.0), mk(380.0, 100.0)];
-        hold_forces(&t, &w, &mut far);
+        hold_forces(&t, &w, &mut far, 1, 0);
         assert!(far[0].force.x > 0.0 && far[1].force.x < 0.0, "too far");
     }
 
@@ -222,11 +254,11 @@ mod tests {
         let tang = || Fish::new(Species::Tang, V2::new(300.0, 100.0), V2::new(15.0, 0.0));
         let other = |sp| Fish::new(sp, V2::new(320.0, 100.0), V2::new(15.0, 0.0));
         let mut with_tang = vec![tang(), other(Species::Butterfly)];
-        hold_forces(&t, &w, &mut with_tang);
+        hold_forces(&t, &w, &mut with_tang, 1, 0);
         assert!(with_tang[0].force.x < 0.0);
         let mut with_clown = vec![tang(), other(Species::Clown)];
-        hold_forces(&t, &w, &mut with_clown);
-        assert_eq!(with_clown[0].force, V2::ZERO);
+        hold_forces(&t, &w, &mut with_clown, 1, 0);
+        assert_eq!(with_clown[0].force.x, 0.0);
     }
 
     #[test]
@@ -238,5 +270,18 @@ mod tests {
         // 40 mm tall: the soft band is 10 mm, so 15 mm from the top edge is outside it.
         assert_eq!(edge_push(&r, V2::new(300.0, 115.0)).y, 0.0);
         assert!(edge_push(&r, V2::new(300.0, 104.0)).y > 0.0);
+    }
+
+    #[test]
+    fn a_fish_just_out_of_sight_is_nudged_back_but_a_clownfish_is_left_alone() {
+        let (_, t, w) = setup("wide-right");
+        // Above the laptop (shown only from y=118), under the wide screen's right edge.
+        let at = |sp| Fish { hidden_steps: NUDGE_AFTER, ..Fish::new(sp, V2::new(1000.0, 60.0), V2::new(0.0, 0.0)) };
+        let a = force_on(&t, &w, at(Species::Tang));
+        assert!(a.y > 0.5 * NUDGE, "should be nudged down toward the laptop's water: {a:?}");
+        let c = force_on(&t, &w, at(Species::Clown));
+        assert!(c.y.abs() < 1.0, "clownfish are not nudged: {c:?}");
+        let seen = force_on(&t, &w, Fish { hidden_steps: 0, ..at(Species::Tang) });
+        assert!(seen.y.abs() < NUDGE * 0.5, "not nudged before it has been hidden: {seen:?}");
     }
 }

@@ -1,5 +1,6 @@
 //! Pure deterministic tank. No X, no clock reads (except `now_ns`, used by callers), no HashMap.
 mod bottom;
+mod depth;
 mod floor_plan;
 mod place;
 mod population;
@@ -52,6 +53,9 @@ pub struct Fish {
     pub hidden_steps: u32,
     /// Steering force of the last step, kept for the rules that read it.
     pub force: V2,
+    /// The depth it likes in epoch `pref_epoch` (see `depth`); None for none. A cache of a pure function.
+    pub pref: Option<f64>,
+    pub pref_epoch: u64,
 }
 
 /// A home that holds everything: for fish placed by hand.
@@ -62,7 +66,7 @@ impl Fish {
     pub fn new(species: Species, pos: V2, vel: V2) -> Fish {
         let sp = species.spec();
         let facing = if vel.x < 0.0 { -1.0 } else { 1.0 };
-        Fish { pos, vel, species, school: 0, len: sp.len(), facing, phase: 0.0, cruise: sp.speed, home: UNBOUNDED, hidden_steps: 0, force: V2::ZERO }
+        Fish { pos, vel, species, school: 0, len: sp.len(), facing, phase: 0.0, cruise: sp.speed, home: UNBOUNDED, hidden_steps: 0, force: V2::ZERO, pref: None, pref_epoch: u64::MAX }
     }
 }
 
@@ -143,6 +147,8 @@ impl State {
             fnv(&mut h, f.species as u64);
             fnv(&mut h, u64::from(f.school));
             fnv(&mut h, u64::from(f.hidden_steps));
+            fnv(&mut h, f.pref.map_or(u64::MAX, f64::to_bits));
+            fnv(&mut h, f.pref_epoch);
         }
         for b in &self.bubbles {
             fnv(&mut h, b.pos.x.to_bits());

@@ -141,3 +141,26 @@ fn a_fish_in_hidden_water_is_back_in_view_within_fifteen_seconds() {
         }
     }
 }
+
+/// Schools used to sink out of the big screen's upper half (a one-way hidden band above the
+/// laptop pushed them down): over half an hour they must spend a fair share of time up there.
+#[test]
+fn schools_spend_time_in_the_upper_part_of_the_water() {
+    for name in ["wide-right", "row3"] {
+        let world = world_of(name);
+        let (mut up, mut all) = (0u32, 0u32);
+        for seed in 1..=4u64 {
+            let mut sim = Sim::new(world.clone(), seed, 0);
+            let t = sim.state.terrain.clone();
+            for step in (300..54_000u64).step_by(300) {
+                sim.advance_to(step);
+                for f in sim.state.fish.iter().filter(|f| f.school != 0) {
+                    all += 1;
+                    up += u32::from((f.pos.y - world.surface) / (t.ground(f.pos.x) - world.surface) < 0.4);
+                }
+            }
+        }
+        let share = f64::from(up) / f64::from(all);
+        assert!(share >= 0.15, "{name}: schools in the upper 40% of the water only {:.1}% of the time", share * 100.0);
+    }
+}

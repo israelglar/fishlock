@@ -23,6 +23,8 @@ pub struct Water {
     /// Visible rects of every screen that shows its own picture (mirrors excluded).
     views: Vec<RectMm>,
     x0: f64,
+    /// The smallest rect holding every view: the water the screens show, bezels left out.
+    bounds: RectMm,
     /// Per column: the highest solid y (smallest) within `NEAR` / `FAR` columns either side.
     near: Vec<f64>,
     far: Vec<f64>,
@@ -56,7 +58,19 @@ impl Water {
                 *r = r.min(y - 1.0);
             }
         }
-        Water { views, x0: t.x_min, near: window_min(&raw, NEAR), far: window_min(&raw, FAR) }
+        let bounds = views.iter().copied().reduce(|a, b| {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            RectMm { x, y, w: a.right().max(b.right()) - x, h: a.bottom().max(b.bottom()) - y }
+        });
+        Water { views, bounds: bounds.unwrap_or(RectMm { x: t.x_min, y: t.surface, w: 0.0, h: 0.0 }), x0: t.x_min, near: window_min(&raw, NEAR), far: window_min(&raw, FAR) }
+    }
+
+    pub fn bounds(&self) -> RectMm {
+        self.bounds
+    }
+
+    pub fn views(&self) -> &[RectMm] {
+        &self.views
     }
 
     /// Some screen shows this point (half-open rects).

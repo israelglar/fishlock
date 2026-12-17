@@ -27,10 +27,10 @@ const VY_DAMP: f64 = 0.5;
 const TURN_PER_STEP: f64 = 5.0 * DT;
 
 pub fn step(s: &mut State) {
-    let State { terrain, water, fish, eels, crab, rng, scene, local_step, .. } = s;
+    let State { terrain, water, fish, eels, crab, rng, scene, local_step, scene_seed, .. } = s;
     if *local_step % FORCE_DIV == 0 {
         note_hidden(water, fish);
-        hold_forces(terrain, water, fish);
+        hold_forces(terrain, water, fish, *scene_seed, *local_step);
         bottom::step_eels(eels, fish, FORCE_DIV as f64 * DT);
     }
     move_fish(terrain, water, fish, rng);
