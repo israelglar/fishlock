@@ -190,7 +190,7 @@ impl Renderer for PixelRenderer {
 mod tests {
     use super::*;
     use crate::fixtures;
-    use crate::sim::{Sim, SEGMENT_STEPS};
+    use crate::sim::{Fish, Sim, SEGMENT_STEPS};
 
     fn world_of(name: &str) -> World {
         let (m, c) = fixtures::by_name(name).unwrap();
@@ -352,6 +352,45 @@ mod tests {
                 assert!(seen > 0 || name == "docked", "{name}[{i}]: no plant on screen to check");
             }
         }
+    }
+
+    #[test]
+    fn fish_pass_behind_rock_and_sand() {
+        let world = world_of("mobile");
+        let vp = vp_of(&world, 0);
+        let mut sim = Sim::new(world.clone(), 3, 0);
+        sim.state.fish.clear();
+        sim.state.plants.clear();
+        sim.state.bubbles.clear();
+        let x = vp.screen.visible.x + vp.screen.visible.w / 2.0;
+        let g = sim.state.terrain.ground(x);
+        let fish_at = |y: f64| Fish { pos: V2::new(x, y), vel: V2::new(30.0, 0.0), species: 2, school: 2, len: 33.0 };
+        let draw = |sim: &Sim| {
+            let mut r = PixelRenderer::default();
+            r.prepare(&world, &vp);
+            r.draw(&sim.state, 12.0, &mut Framebuffer::new(vp.w, vp.h));
+            (r.backdrop.clone().unwrap(), r.prev.clone().unwrap())
+        };
+        // Control: in open water the fish is drawn.
+        sim.state.fish.push(fish_at(g - 40.0));
+        let (bd, cur) = draw(&sim);
+        let drawn = (0..bd.h).flat_map(|y| (0..bd.w).map(move |x| (x, y))).filter(|&(x, y)| cur.get(x, y) != bd.get(x, y)).count();
+        assert!(drawn > 20, "control fish not drawn: {drawn}");
+        // Sunk into the sand: every near cell keeps the backdrop colour.
+        sim.state.fish[0] = fish_at(g + 10.0);
+        let (bd, cur) = draw(&sim);
+        let mut near = 0;
+        for y in 0..bd.h {
+            for x in 0..bd.w {
+                if bd.is_near(x, y) {
+                    near += 1;
+                    assert_eq!(cur.get(x, y), bd.get(x, y), "near cell ({x},{y}) was painted over");
+                }
+            }
+        }
+        assert!(near > 100);
+        let hidden = (0..bd.h).flat_map(|y| (0..bd.w).map(move |x| (x, y))).filter(|&(x, y)| cur.get(x, y) != bd.get(x, y)).count();
+        assert!(hidden < drawn, "fish in the sand should be mostly hidden: {hidden} vs {drawn}");
     }
 
     #[test]
