@@ -1,0 +1,242 @@
+//! What pushes a fish, worked out every third step (10 Hz) and held in `Fish::force`: its school
+//! or its neighbours, the ground and walls, its home's edges, and, when it has been out of sight
+//! too long, the way back to visible water. Accelerations are mm/s^2.
+
+use super::species::MAX_SPEED;
+use super::water::{Water, SLOPE};
+use super::{Fish, Species};
+use crate::geom::{RectMm, V2};
+use crate::terrain::Terrain;
+
+/// Steps in a row out of sight (4 s) before a fish heads back to visible water.
+pub const HIDDEN_AFTER: u32 = 120;
+/// A hidden fish swims this much faster than it would: nobody can see it.
+pub const HIDDEN_BOOST: f64 = 3.0;
+
+/// School rules (the mockup's, in mm): pull to the mates' centre, match their velocity, keep apart.
+const COHESION: (f64, f64) = (0.7, 0.9);
+const ALIGN: f64 = 1.2;
+const APART: f64 = 19.5;
+const APART_K: f64 = 4.0;
+/// Loners keep this far from every fish but a clownfish, and shove away at this strength.
+const SPACE: f64 = 45.0;
+const SPACE_K: V2 = V2 { x: 21.0, y: 27.0 };
+/// Home edges: the push starts this far in (at most a quarter of the region) and is this strong.
+const EDGE: f64 = 30.0;
+const EDGE_K: V2 = V2 { x: 39.0, y: 21.0 };
+/// Ground: a fish keeps this far above it, pushed up at `GROUND_K`; it looks 1.5 body lengths
+/// ahead for cliffs and rising ground and turns away at `SIDE_K`. Gentle enough that a 10 mm/s
+/// fish takes a second or so to turn, not a snap.
+const GROUND_GAP: f64 = 28.0;
+const GROUND_K: f64 = 36.0;
+const SIDE_K: f64 = 36.0;
+const SIDE_GAP: f64 = 14.0;
+/// Nothing solid within this far below means the fish is in open water.
+const OPEN_BELOW: f64 = 34.0;
+/// A hidden fish this much closer than this in x does not turn round to reach its target, mm.
+const TURN_MIN_DX: f64 = 15.0;
+/// How hard a hidden fish steers onto its course, per second.
+const SEEK_GAIN: f64 = 3.0;
+
+/// 0 at `m` mm from an edge, 1 from a third of the way in (and beyond the edge itself).
+fn ramp(gap: f64, m: f64) -> f64 {
+    if gap >= m {
+        0.0
+    } else {
+        (3.0 * (1.0 - gap / m)).min(1.0)
+    }
+}
+
+/// Soft push back inside `r`: it starts `EDGE` mm from each edge, at most a quarter of `r`.
+fn edge_push(r: &RectMm, p: V2) -> V2 {
+    let (mx, my) = (EDGE.min(r.w / 4.0), EDGE.min(r.h / 4.0));
+    V2::new(
+        EDGE_K.x * (ramp(p.x - r.x, mx) - ramp(r.right() - p.x, mx)),
+        EDGE_K.y * (ramp(p.y - r.y, my) - ramp(r.bottom() - p.y, my)),
+    )
+}
+
+/// Away from the ground, cliff walls and rising ground ahead.
+fn ground_push(t: &Terrain, p: V2, len: f64) -> V2 {
+    let below = [-0.5 * len, 0.0, 0.5 * len].iter().map(|dx| t.ground(p.x + dx) - p.y).fold(f64::INFINITY, f64::min);
+    let mut a = V2::new(0.0, -GROUND_K * ramp(below, GROUND_GAP));
+    for dx in [-1.5 * len, 1.5 * len] {
+        let x = p.x + dx;
+        if t.solid(x, p.y) || t.solid(x, p.y + 0.4 * len) || t.ground(x) - p.y < SIDE_GAP {
+            a.x -= dx.signum() * SIDE_K;
+        }
+    }
+    a
+}
+
+/// Pair forces inside one school (`g` is all of it).
+fn school(g: &mut [Fish]) {
+    let n = g.len();
+    if n < 2 {
+        g.iter_mut().for_each(|f| f.force = V2::ZERO);
+        return;
+    }
+    let m = (n - 1) as f64;
+    let (mut sp, mut sv) = (V2::ZERO, V2::ZERO);
+    for f in g.iter() {
+        sp = sp + f.pos;
+        sv = sv + f.vel;
+    }
+    for i in 0..n {
+        let (p, v) = (g[i].pos, g[i].vel);
+        let (mx, my) = ((sp.x - p.x) / m - p.x, (sp.y - p.y) / m - p.y);
+        let mut a = V2::new(mx * COHESION.0, my * COHESION.1) + ((sv - v) * (1.0 / m) - v) * ALIGN;
+        for (j, o) in g.iter().enumerate() {
+            let d = o.pos - p;
+            let dist = d.len();
+            if j != i && dist < APART && dist > 1e-6 {
+                a = a - d * (APART_K * (APART - dist) / dist);
+            }
+        }
+        g[i].force = a;
+    }
+}
+
+/// A loner's personal space against everyone but the clownfish.
+fn space(fish: &[Fish], i: usize) -> V2 {
+    let p = fish[i].pos;
+    let mut a = V2::ZERO;
+    for (j, o) in fish.iter().enumerate() {
+        let d = o.pos - p;
+        let dist2 = d.x * d.x + d.y * d.y;
+        if j != i && o.species != Species::Clown && dist2 < SPACE * SPACE {
+            let dist = dist2.sqrt() + 0.01;
+            a = a - V2::new(d.x / dist * SPACE_K.x, d.y / dist * SPACE_K.y);
+        }
+    }
+    a
+}
+
+/// Course of a fish that has been out of sight: toward the nearest visible water in its home,
+/// as a velocity that lets it get there as fast as `HIDDEN_BOOST` allows (dives are slower).
+fn seek(t: &Terrain, w: &Water, f: &Fish) -> V2 {
+    let Some(q) = w.nearest_view(t, &f.home, f.pos) else { return V2::ZERO };
+    let d = q - f.pos;
+    let vmax = HIDDEN_BOOST * f.cruise * MAX_SPEED;
+    let time = (d.x.abs().max(d.y.abs() / SLOPE) / vmax).max(0.5);
+    let mut want = d * (1.0 / time);
+    // Straight up or down it keeps the way it faces instead of flickering left and right.
+    if d.x.abs() < TURN_MIN_DX {
+        want.x = f.vel.x.signum() * want.x.abs().max(0.5 * f.cruise);
+    }
+    (want - f.vel) * SEEK_GAIN
+}
+
+/// Recompute every fish's held force.
+pub fn hold_forces(t: &Terrain, w: &Water, fish: &mut [Fish]) {
+    let n = fish.len();
+    let mut a = 0;
+    while a < n {
+        let id = fish[a].school;
+        let mut b = a + 1;
+        while id != 0 && b < n && fish[b].school == id {
+            b += 1;
+        }
+        if id != 0 {
+            school(&mut fish[a..b]);
+        } else {
+            fish[a].force = space(fish, a);
+        }
+        a = b;
+    }
+    let tank = RectMm { x: t.x_min, y: t.surface, w: t.x_max - t.x_min, h: 1e6 };
+    for f in fish.iter_mut() {
+        let mut a = f.force + edge_push(&tank, f.pos) + edge_push(&f.home, f.pos);
+        // Clownfish live in a box that is water to its edges: nothing to avoid.
+        if f.species != Species::Clown && !w.open_far(f.pos, OPEN_BELOW) {
+            a = a + ground_push(t, f.pos, f.len);
+        }
+        if f.hidden_steps >= HIDDEN_AFTER {
+            a = a + seek(t, w, f);
+        }
+        f.force = a;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures;
+    use crate::world::World;
+
+    fn setup(name: &str) -> (World, Terrain, Water) {
+        let (m, c) = fixtures::by_name(name).unwrap();
+        let world = World::build(&m, &c);
+        let t = Terrain::new(&world, 1);
+        let w = Water::new(&world, &t);
+        (world, t, w)
+    }
+
+    fn force_on(t: &Terrain, w: &Water, f: Fish) -> V2 {
+        let mut v = vec![f];
+        hold_forces(t, w, &mut v);
+        v[0].force
+    }
+
+    #[test]
+    fn ground_pushes_up_gently_and_only_when_close() {
+        let (_, t, w) = setup("docked");
+        let x = 300.0;
+        let g = t.ground(x);
+        let at = |gap: f64| force_on(&t, &w, Fish::new(Species::Tang, V2::new(x, g - gap), V2::new(15.0, 0.0)));
+        assert_eq!(at(60.0), V2::ZERO, "open water pushes nothing");
+        let (near, close) = (at(20.0), at(8.0));
+        assert!(near.y < 0.0 && close.y <= near.y, "{near:?} {close:?}");
+        assert!(close.y > -40.0, "a calm push, not a snap: {close:?}");
+    }
+
+    #[test]
+    fn a_cliff_ahead_turns_the_fish_away() {
+        let (_, t, w) = setup("docked");
+        let c = t.cliffs().iter().max_by(|a, b| (a.bottom_y - a.top_y).total_cmp(&(b.bottom_y - b.top_y))).unwrap();
+        let y = c.bottom_y - 60.0;
+        let mut d = 0.0;
+        while t.wall(c.x + c.low_side * d, y).is_some() {
+            d += 0.5;
+        }
+        let f = Fish::new(Species::Tang, V2::new(c.x + c.low_side * (d + 15.0), y), V2::new(-c.low_side * 15.0, 0.0));
+        let a = force_on(&t, &w, f);
+        assert!(a.x * c.low_side > 0.0, "should be pushed off the wall: {a:?}");
+    }
+
+    #[test]
+    fn school_mates_keep_apart_and_come_together() {
+        let (_, t, w) = setup("docked");
+        let mk = |x: f64, y: f64| Fish { school: 1, ..Fish::new(Species::Tetra, V2::new(x, y), V2::new(30.0, 0.0)) };
+        let mut close = vec![mk(300.0, 100.0), mk(310.0, 100.0)];
+        hold_forces(&t, &w, &mut close);
+        assert!(close[0].force.x < 0.0 && close[1].force.x > 0.0, "too close: {:?}", close.iter().map(|f| f.force).collect::<Vec<_>>());
+        let mut far = vec![mk(300.0, 100.0), mk(380.0, 100.0)];
+        hold_forces(&t, &w, &mut far);
+        assert!(far[0].force.x > 0.0 && far[1].force.x < 0.0, "too far");
+    }
+
+    #[test]
+    fn loners_shove_each_other_but_ignore_clownfish() {
+        let (_, t, w) = setup("docked");
+        let tang = || Fish::new(Species::Tang, V2::new(300.0, 100.0), V2::new(15.0, 0.0));
+        let other = |sp| Fish::new(sp, V2::new(320.0, 100.0), V2::new(15.0, 0.0));
+        let mut with_tang = vec![tang(), other(Species::Butterfly)];
+        hold_forces(&t, &w, &mut with_tang);
+        assert!(with_tang[0].force.x < 0.0);
+        let mut with_clown = vec![tang(), other(Species::Clown)];
+        hold_forces(&t, &w, &mut with_clown);
+        assert_eq!(with_clown[0].force, V2::ZERO);
+    }
+
+    #[test]
+    fn home_edge_pushes_back_from_30_mm_but_never_more_than_a_quarter() {
+        let r = RectMm { x: 100.0, y: 100.0, w: 400.0, h: 40.0 };
+        assert_eq!(edge_push(&r, V2::new(300.0, 120.0)), V2::ZERO);
+        assert!(edge_push(&r, V2::new(110.0, 120.0)).x > 0.0);
+        assert!(edge_push(&r, V2::new(490.0, 120.0)).x < 0.0);
+        // 40 mm tall: the soft band is 10 mm, so 15 mm from the top edge is outside it.
+        assert_eq!(edge_push(&r, V2::new(300.0, 115.0)).y, 0.0);
+        assert!(edge_push(&r, V2::new(300.0, 104.0)).y > 0.0);
+    }
+}

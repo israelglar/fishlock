@@ -1,4 +1,6 @@
 use super::place::{build_scene, shown_width};
+use super::water::Water;
+use super::bottom;
 use super::reef::SAND_SKIRT;
 use super::{population, Piece, Plant, Scene, State};
 use crate::rng::{mix, Rng};
@@ -81,6 +83,9 @@ pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option
             fish: Vec::new(),
             bubbles: Vec::new(),
             plants: Vec::new(),
+            eels: Vec::new(),
+            crab: None,
+            water: Arc::new(Water::new(world, &terrain)),
             scene: Arc::new(Scene::default()),
             terrain,
             scene_seed,
@@ -103,7 +108,9 @@ pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option
         let height = rng.range(40.0, 140.0).min(base_y - world.surface - 30.0).max(10.0);
         plants.push(Plant { x, base_y, height, phase: rng.range(0.0, std::f64::consts::TAU) });
     }
-    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, scene, terrain, scene_seed, rng }
+    let (eels, crab) = bottom::spawn(&terrain, &scene.eels, scene.crab, scene_seed);
+    let water = Arc::new(Water::new(world, &terrain));
+    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, eels, crab, water, scene, terrain, scene_seed, rng }
 }
 
 #[cfg(test)]

@@ -1,12 +1,16 @@
 //! Pure deterministic tank. No X, no clock reads (except `now_ns`, used by callers), no HashMap.
+mod bottom;
 mod floor_plan;
 mod place;
 mod population;
 mod reef;
 mod scene;
 mod species;
+mod steer;
 mod step;
+mod water;
 
+pub use bottom::{Crab, Eel};
 pub use floor_plan::FloorPlan;
 pub use place::{Piece, PieceKind, Scene};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
@@ -18,6 +22,7 @@ use crate::rng::Rng;
 use crate::terrain::Terrain;
 use crate::world::World;
 use std::sync::Arc;
+use water::Water;
 
 pub const STEP_HZ: u64 = 30;
 pub const DT: f64 = 1.0 / STEP_HZ as f64;
@@ -83,6 +88,11 @@ pub struct State {
     pub fish: Vec<Fish>,
     pub bubbles: Vec<Bubble>,
     pub plants: Vec<Plant>,
+    /// The eels of the colony, in `Scene::eels` order.
+    pub eels: Vec<Eel>,
+    pub crab: Option<Crab>,
+    /// What the steering rules look up: visible rects and the open-water table.
+    water: Arc<Water>,
     /// Set pieces, reef and bottom animals: fixed for the whole segment, built once in `new_scene`.
     pub scene: Arc<Scene>,
     /// Solid boundary of this scene. Built once in `new_scene`, never rebuilt while stepping.
@@ -131,7 +141,6 @@ impl State {
                 fnv(&mut h, v.to_bits());
             }
             fnv(&mut h, f.species as u64);
-            
             fnv(&mut h, u64::from(f.school));
             fnv(&mut h, u64::from(f.hidden_steps));
         }
@@ -141,6 +150,13 @@ impl State {
         }
         for p in &self.plants {
             fnv(&mut h, p.x.to_bits());
+        }
+        for e in &self.eels {
+            fnv(&mut h, e.out.to_bits());
+        }
+        if let Some(c) = &self.crab {
+            fnv(&mut h, c.x.to_bits());
+            fnv(&mut h, c.dir.to_bits());
         }
         self.scene.hash_into(&mut h);
         h
