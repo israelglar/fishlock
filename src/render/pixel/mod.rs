@@ -112,7 +112,7 @@ impl PixelRenderer {
             plants::anemones(&mut cur, &env, &state.scene.anemones);
             self.fish(&mut cur, state, vp, light, &frame);
             if let Some(crab) = &state.crab {
-                creatures::crab(&mut cur, &env, crab, state.time());
+                creatures::crab(&mut cur, &env, crab, &state.scene, state.time());
             }
             plants::tufts(&mut cur, &env, &state.plants);
             creatures::bubbles(&mut cur, &env, &state.bubbles, state.time());

@@ -7,11 +7,15 @@ use super::frame::PX;
 use super::light::{hex, mix, mul};
 use super::plants::Env;
 use crate::rng::{mix as mix_seed, Rng};
-use crate::sim::{Bubble, Crab, Eel};
+use crate::sim::{Bubble, Crab, Eel, PieceKind, Scene};
 use crate::terrain::Terrain;
 
 const EEL_SINK: i32 = 1;
 const CRAB_SINK: i32 = 1;
+/// Where the crab's feet stand when its range lies in front of a wreck, in art rows under the
+/// ground line: the hull is drawn up to 11 rows under it (`props::SINK` and the keel), so the
+/// crab walks on the foreground sand below the keel instead of hanging on the planks.
+const CRAB_SINK_AT_WRECK: i32 = 12;
 /// Lanes of the far fish's own RNG.
 const FAR_LANE: u64 = 0xFA20_0001;
 /// One shoal per this much tank width (two per 800 mm), at least one, mm.
@@ -55,14 +59,22 @@ pub(super) fn eels(c: &mut Canvas, e: &Env, eels: &[Eel]) {
     }
 }
 
+/// Rows under the ground line the crab walks at: the same for its whole range, so it never jumps
+/// while it walks.
+fn crab_sink(scene: &Scene) -> i32 {
+    let Some((lo, hi)) = scene.crab else { return CRAB_SINK };
+    let wreck = scene.pieces.iter().any(|p| p.kind == PieceKind::Wreck && p.span().0 < hi && p.span().1 > lo);
+    if wreck { CRAB_SINK_AT_WRECK } else { CRAB_SINK }
+}
+
 /// The crab: a 11 x 5 body with eyes, claws and two legs a side that alternate while it walks.
-pub(super) fn crab(c: &mut Canvas, e: &Env, crab: &Crab, time: f64) {
+pub(super) fn crab(c: &mut Canvas, e: &Env, crab: &Crab, scene: &Scene, time: f64) {
     if !e.sees(crab.x, 9.0 * PX) {
         return;
     }
     let pal = [0x8c2a20, 0xd84a30, 0xff8a5a].map(hex);
     let ax = e.col_round(crab.x);
-    let ay = e.ground_row(ax) + CRAB_SINK;
+    let ay = (e.ground_row(ax) + crab_sink(scene)).min(c.h - 1);
     let l = if crab.walking { (time * 8.0).floor() as i64 & 1 } else { 0 };
     let (x, y) = (f64::from(ax), f64::from(ay));
     for i in -5..=5 {
@@ -241,20 +253,68 @@ mod tests {
         let x = vp.screen.visible.x + vp.screen.visible.w / 2.0;
         let still = Crab { x, dir: 1.0, walking: false };
         with_env(&sim.state, &vp, |c, e| {
-            crab(c, e, &still, 0.0);
+            crab(c, e, &still, &sim.state.scene, 0.0);
             let g = e.ground_row(e.col_round(x));
             let low = drawn(c).iter().map(|p| p.1).max().unwrap();
             assert!(low >= g && low <= g + 2, "lowest {low}, ground {g}");
             let a = c.clone();
             let mut c2 = Canvas::new(c.w, c.h);
-            crab(&mut c2, e, &still, 0.2);
+            crab(&mut c2, e, &still, &sim.state.scene, 0.2);
             assert_eq!(drawn(&a), drawn(&c2), "a standing crab must not move its legs");
             let mut c3 = Canvas::new(c.w, c.h);
-            crab(&mut c3, e, &Crab { walking: true, ..still.clone() }, 0.0);
+            crab(&mut c3, e, &Crab { walking: true, ..still.clone() }, &sim.state.scene, 0.0);
             let mut c4 = Canvas::new(c.w, c.h);
-            crab(&mut c4, e, &Crab { walking: true, ..still.clone() }, 0.13);
+            crab(&mut c4, e, &Crab { walking: true, ..still.clone() }, &sim.state.scene, 0.13);
             assert_ne!(drawn(&c3).iter().map(|&(x, y)| (x, y, c3.get(x, y))).collect::<Vec<_>>(), drawn(&c4).iter().map(|&(x, y)| (x, y, c4.get(x, y))).collect::<Vec<_>>());
         });
+    }
+
+    /// The wreck's hull is drawn 11 art rows under the ground line, so a crab in front of it on the
+    /// ordinary sand row would hang on its planks: it walks on the foreground sand, its feet at or
+    /// below the hull's lowest row where it is, whole on the canvas.
+    #[test]
+    fn a_crab_in_front_of_the_wreck_walks_below_the_hull() {
+        use super::super::backdrop::{build_with, Paint};
+        use crate::sim::{PieceKind, Scene};
+        let paint = Paint { stars: false, ..Paint::ALL };
+        let bare = Paint { props: false, stars: false, ..Paint::ALL };
+        let mut checked = 0;
+        for name in ["mobile", "wide-only"] {
+            let world = world_of(name);
+            for seed in 0..60 {
+                let state = Sim::new(world.clone(), seed, 0).state;
+                let (Some((lo, hi)), Some(wreck)) = (state.scene.crab, state.scene.pieces.iter().find(|p| p.kind == PieceKind::Wreck)) else { continue };
+                let (wa, wb) = wreck.span();
+                if !(lo < wb && hi > wa) {
+                    continue;
+                }
+                let only_wreck = Scene { pieces: vec![*wreck], ..Scene::default() };
+                for i in (0..world.screens.len()).filter(|&i| !world.screens[i].mirror && world.screens[i].visible.contains_x((lo + hi) / 2.0)) {
+                    let vp = vp_of(&world, i);
+                    let art = super::super::backdrop::art_px(&vp);
+                    let light = crate::render::pixel::light::Light::at(12.0);
+                    let (with, without) = (build_with(&state.terrain, &only_wreck, state.scene_seed, &vp, art, &light, paint), build_with(&state.terrain, &only_wreck, state.scene_seed, &vp, art, &light, bare));
+                    let hull: Vec<(i32, i32)> = (0..with.h).flat_map(|y| (0..with.w).map(move |x| (x, y))).filter(|&(x, y)| with.get(x, y) != without.get(x, y)).collect();
+                    for x in [lo + 12.0, (lo + hi) / 2.0, hi - 12.0] {
+                        let c = Crab { x, dir: 1.0, walking: false };
+                        with_env(&state, &vp, |cv, e| {
+                            super::crab(cv, e, &c, &state.scene, 0.0);
+                            let d = drawn(cv);
+                            let (low, top) = (d.iter().map(|p| p.1).max().unwrap(), d.iter().map(|p| p.1).min().unwrap());
+                            let col = e.col_round(x);
+                            let hull_low = hull.iter().filter(|p| (p.0 - col).abs() <= 8).map(|p| p.1).max();
+                            let ctx = format!("{name}[{i}] seed {seed} x {x:.0}: crab rows {top}..{low}, hull lowest {hull_low:?}, canvas {}", cv.h);
+                            if let Some(h) = hull_low {
+                                assert!(low >= h, "{ctx}: crab hangs on the hull");
+                            }
+                            assert!(low < cv.h && top >= 0 && low - top == 8, "{ctx}: crab cut by the canvas");
+                            checked += 1;
+                        });
+                    }
+                }
+            }
+        }
+        assert!(checked >= 10, "only {checked} crabs in front of a wreck");
     }
 
     #[test]
