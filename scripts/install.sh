@@ -8,9 +8,11 @@ BIN_DIR="${FISHLOCK_BIN_DIR:-$HOME/.cargo/bin}"
 DEST="$BIN_DIR/fishlock"
 TMP="$BIN_DIR/.fishlock.new"
 
-cargo test
-cargo build --release
-cargo test --release
+# Always build into ./target: the smoke test and the copy below read target/release, never a CARGO_TARGET_DIR or config target-dir.
+unset CARGO_TARGET_DIR
+cargo test --target-dir target
+cargo build --release --target-dir target
+cargo test --release --target-dir target
 # Invisible windows: safe while working, fails if a saver dies or never draws.
 target/release/fishlock smoke --secs 10
 
