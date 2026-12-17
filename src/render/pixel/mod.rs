@@ -3,6 +3,7 @@ pub mod canvas;
 pub mod frame;
 pub mod ground;
 pub mod light;
+pub mod props;
 pub mod ridges;
 pub mod sprites;
 
@@ -161,7 +162,7 @@ impl PixelRenderer {
     fn compose(&mut self, vp: &Viewport, light: &Light, rebuild: bool, state: &State, fb: &mut Framebuffer) -> Vec<RectPx> {
         let art = self.art.max(1);
         if rebuild {
-            self.backdrop = Some(build(&state.terrain, state.scene_seed, vp, art, light));
+            self.backdrop = Some(build(&state.terrain, &state.scene, state.scene_seed, vp, art, light));
             self.last_scene = Some((state.segment, state.scene_seed));
         }
         let Some(backdrop) = self.backdrop.as_ref() else { return Vec::new() };
@@ -377,6 +378,8 @@ mod tests {
         sim.state.fish.clear();
         sim.state.plants.clear();
         sim.state.bubbles.clear();
+        // No props: a wreck in the middle would hide the control fish.
+        sim.state.scene = std::sync::Arc::new(crate::sim::Scene::default());
         let x = vp.screen.visible.x + vp.screen.visible.w / 2.0;
         let g = sim.state.terrain.ground(x);
         let fish_at = |y: f64| Fish { pos: V2::new(x, y), vel: V2::new(30.0, 0.0), species: 2, school: 2, len: 33.0 };

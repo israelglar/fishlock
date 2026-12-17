@@ -5,12 +5,14 @@
 use super::canvas::Canvas;
 use super::frame::{Frame, PX};
 use super::ground;
+use super::props;
 use super::light::{mix, mul, Light, Rgb};
 use super::ridges::{self, Ridges, FULL_DEPTH_MM};
 use super::sprites::ART_MM;
 use crate::noise::{bayer, hash2, n1};
 use crate::render::Viewport;
 use crate::rng::{mix as mix_seed, Rng};
+use crate::sim::Scene;
 use crate::terrain::Terrain;
 
 /// Device pixels per art pixel on this screen (whole number → square, uniform art pixels).
@@ -50,18 +52,22 @@ pub struct Paint {
     pub ridges: bool,
     pub kelp: bool,
     pub ground: bool,
+    /// Set pieces, boulders and corals, after the ground.
+    pub props: bool,
+    /// Starfish lying on the sand.
+    pub stars: bool,
 }
 
 impl Paint {
-    pub const ALL: Paint = Paint { shafts: true, dither: true, ridges: true, kelp: true, ground: true };
+    pub const ALL: Paint = Paint { shafts: true, dither: true, ridges: true, kelp: true, ground: true, props: true, stars: true };
 }
 
 /// Canvas of `ceil(vp.w / art) x ceil(vp.h / art)` cells.
-pub fn build(terrain: &Terrain, scene_seed: u64, vp: &Viewport, art: i32, light: &Light) -> Canvas {
-    build_with(terrain, scene_seed, vp, art, light, Paint::ALL)
+pub fn build(terrain: &Terrain, scene: &Scene, scene_seed: u64, vp: &Viewport, art: i32, light: &Light) -> Canvas {
+    build_with(terrain, scene, scene_seed, vp, art, light, Paint::ALL)
 }
 
-pub fn build_with(terrain: &Terrain, scene_seed: u64, vp: &Viewport, art: i32, light: &Light, paint: Paint) -> Canvas {
+pub fn build_with(terrain: &Terrain, scene: &Scene, scene_seed: u64, vp: &Viewport, art: i32, light: &Light, paint: Paint) -> Canvas {
     let Some(f) = Frame::new(terrain, scene_seed, vp, art) else {
         return Canvas::new(if art > 0 { (vp.w + art - 1) / art } else { 0 }, if art > 0 { (vp.h + art - 1) / art } else { 0 });
     };
@@ -76,6 +82,12 @@ pub fn build_with(terrain: &Terrain, scene_seed: u64, vp: &Viewport, art: i32, l
     }
     if paint.ground {
         ground::paint(&mut canvas, &f, light, terrain);
+    }
+    if paint.props {
+        props::paint(&mut canvas, &f, light, terrain, scene);
+    }
+    if paint.stars {
+        props::paint_stars(&mut canvas, &f, light, terrain, scene, scene_seed);
     }
     canvas
 }
@@ -228,7 +240,7 @@ mod tests {
             for s in &world.screens {
                 let vp = Viewport::new(s, s.px.w, s.px.h);
                 let art = art_px(&vp);
-                let c = build(&terrain, 3, &vp, art, &light);
+                let c = build(&terrain, &Scene::default(), 3, &vp, art, &light);
                 let f = Frame::new(&terrain, 3, &vp, art).unwrap();
                 assert_eq!((c.w, c.h), ((vp.w + art - 1) / art, (vp.h + art - 1) / art));
                 for cy in 0..c.h {
@@ -256,7 +268,7 @@ mod tests {
                 for s in &world.screens {
                     let vp = Viewport::new(s, s.px.w, s.px.h);
                     let art = art_px(&vp);
-                    let c = build(&terrain, seed, &vp, art, &Light::at(12.0));
+                    let c = build(&terrain, &Scene::default(), seed, &vp, art, &Light::at(12.0));
                     let f = Frame::new(&terrain, seed, &vp, art).unwrap();
                     for cx in 0..c.w {
                         let x = f.col_x(cx);
@@ -288,19 +300,19 @@ mod tests {
         let t = Terrain::new(&empty, 1);
         let (_, s) = one_screen(RectMm { x: 0.0, y: 0.0, w: 300.0, h: 200.0 }, 100, 60);
         let vp = Viewport::new(&s, 100, 60);
-        let c = build(&t, 1, &vp, art_px(&vp), &Light::at(12.0));
+        let c = build(&t, &Scene::default(), 1, &vp, art_px(&vp), &Light::at(12.0));
         assert!(c.w > 0);
         let world = world_of("docked");
         let t = Terrain::new(&world, 2);
         for s in &world.screens {
             let vp = Viewport::new(s, 1, 1);
-            let c = build(&t, 2, &vp, art_px(&vp), &Light::at(3.0));
+            let c = build(&t, &Scene::default(), 2, &vp, art_px(&vp), &Light::at(3.0));
             assert_eq!((c.w, c.h), (1, 1));
         }
         // Zero-sized and nonsense viewports give an empty canvas.
         let vp0 = Viewport::new(&world.screens[0], 0, 0);
-        assert_eq!(build(&t, 2, &vp0, 1, &Light::at(3.0)).w, 0);
-        let _ = build(&t, 2, &vp, 0, &Light::at(3.0));
+        assert_eq!(build(&t, &Scene::default(), 2, &vp0, 1, &Light::at(3.0)).w, 0);
+        let _ = build(&t, &Scene::default(), 2, &vp, 0, &Light::at(3.0));
     }
 
     /// The same visible rect through two viewports with different art pixels (6 and 11). The test
@@ -317,8 +329,8 @@ mod tests {
         let (aa, ab) = (art_px(&va), art_px(&vb));
         assert_eq!((aa, ab), (6, 11));
         let (fa, fb) = (Frame::new(&terrain, 9, &va, aa).unwrap(), Frame::new(&terrain, 9, &vb, ab).unwrap());
-        let both = |paint: Paint| (build_with(&terrain, 9, &va, aa, &light, paint), build_with(&terrain, 9, &vb, ab, &light, paint));
-        let bare = Paint { shafts: false, dither: false, ridges: false, kelp: false, ground: false };
+        let both = |paint: Paint| (build_with(&terrain, &Scene::default(), 9, &va, aa, &light, paint), build_with(&terrain, &Scene::default(), 9, &vb, ab, &light, paint));
+        let bare = Paint { shafts: false, dither: false, ridges: false, kelp: false, ground: false, props: false, stars: false };
         // One art pixel of the larger screen, in mm (cells are square in mm to within a few %).
         let art_mm = fa.kx.max(fb.kx).max(fa.ky).max(fb.ky);
 
@@ -443,9 +455,9 @@ mod tests {
         let t = Terrain::new(&world, 5);
         let s = &world.screens[0];
         let vp = Viewport::new(s, s.px.w, s.px.h);
-        let a = build(&t, 5, &vp, art_px(&vp), &Light::at(12.0));
-        let b = build(&t, 5, &vp, art_px(&vp), &Light::at(12.0));
-        let n = build(&t, 5, &vp, art_px(&vp), &Light::at(23.0));
+        let a = build(&t, &Scene::default(), 5, &vp, art_px(&vp), &Light::at(12.0));
+        let b = build(&t, &Scene::default(), 5, &vp, art_px(&vp), &Light::at(12.0));
+        let n = build(&t, &Scene::default(), 5, &vp, art_px(&vp), &Light::at(23.0));
         assert_eq!(a.diff(&b), vec![]);
         assert!(!a.diff(&n).is_empty());
     }

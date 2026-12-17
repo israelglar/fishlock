@@ -1,0 +1,390 @@
+//! Props are measured from pixels: a backdrop with props against one without. Pieces are put on
+//! flat spots found on real fixture screens, so footprints, ground and bezels are the real ones.
+use super::*;
+use crate::fixtures;
+use crate::render::pixel::backdrop::{art_px, build_with, Paint};
+use crate::render::pixel::light::Light;
+use crate::render::Viewport;
+use crate::sim::{new_scene, Boulder, Coral, CoralKind};
+use crate::world::World;
+
+const NO_PROPS: Paint = Paint { props: false, stars: false, ..Paint::ALL };
+/// Everything but the starfish, which are measured on their own.
+const ITEMS: Paint = Paint { stars: false, ..Paint::ALL };
+const KINDS: [PieceKind; 4] = [PieceKind::Wreck, PieceKind::Temple, PieceKind::Arch, PieceKind::Chest];
+/// Tolerance of every extent check, mm.
+const TOL: f64 = 6.0;
+
+struct Rig {
+    name: &'static str,
+    world: World,
+    terrain: Terrain,
+}
+
+fn rig(name: &'static str, seed: u64) -> Rig {
+    let (m, c) = fixtures::by_name(name).unwrap();
+    let world = World::build(&m, &c);
+    let terrain = Terrain::new(&world, seed);
+    Rig { name, world, terrain }
+}
+
+impl Rig {
+    /// Centre of a footprint of `w` x `h` mm on screen `s`: shown, no cliff near, gentle ground, room above.
+    fn spot(&self, s: usize, w: f64, h: f64) -> Option<f64> {
+        let v = self.world.screens[s].visible;
+        let (t, mid) = (&self.terrain, v.x + v.w / 2.0);
+        let mut k = 0.0;
+        while k < v.w / 2.0 - w / 2.0 - 8.0 {
+            for x in [mid + k, mid - k] {
+                let (x0, x1) = (x - w / 2.0, x + w / 2.0);
+                let Some((lo, hi)) = t.ground_range(x0, x1) else { continue };
+                let shown = samples(x0 - 8.0, x1 + 8.0).iter().all(|&s| t.shown(s));
+                let cliffs = t.cliffs().iter().any(|c| c.x > x0 - 50.0 && c.x < x1 + 50.0);
+                let level = (lo + hi) / 2.0;
+                if shown && !cliffs && hi - lo < 14.0 && level - h > v.y + 2.0 && level < v.bottom() - 4.0 && t.zone_at(x).is_some_and(|z| !z.deep) {
+                    return Some(x);
+                }
+            }
+            k += 5.0;
+        }
+        None
+    }
+
+    /// The terrain with the footprint levelled, as `place_one` leaves it.
+    fn level(&self, x: f64, w: f64) -> Terrain {
+        let mut t = self.terrain.clone();
+        let (lo, hi) = t.ground_range(x - w / 2.0, x + w / 2.0).unwrap();
+        t.flatten(x - w / 2.0, x + w / 2.0, (lo + hi) / 2.0, &[]);
+        t
+    }
+}
+
+struct Shot {
+    canvas: Canvas,
+    frame: Frame,
+}
+
+fn shot(rig: &Rig, terrain: &Terrain, s: usize, scene: &Scene, paint: Paint) -> Shot {
+    let vp = Viewport::new(&rig.world.screens[s], rig.world.screens[s].px.w, rig.world.screens[s].px.h);
+    let art = art_px(&vp);
+    let canvas = build_with(terrain, scene, 7, &vp, art, &Light::at(12.0), paint);
+    Shot { canvas, frame: Frame::new(terrain, 7, &vp, art).unwrap() }
+}
+
+/// Cells whose colour differs between two canvases (starfish included: use `diff_at` to look at one item).
+fn diff_cells(a: &Canvas, b: &Canvas) -> Vec<(i32, i32)> {
+    let mut v = Vec::new();
+    for cy in 0..a.h {
+        for cx in 0..a.w {
+            if a.get(cx, cy) != b.get(cx, cy) {
+                v.push((cx, cy));
+            }
+        }
+    }
+    v
+}
+
+/// The differing cells within 25 mm of `x` plus half the item's width: starfish elsewhere do not count.
+fn diff_at(with: &Shot, without: &Shot, x: f64, half: f64) -> Vec<(i32, i32)> {
+    let f = &with.frame;
+    diff_cells(&with.canvas, &without.canvas).into_iter().filter(|&(cx, _)| (f.col_x(cx) - x).abs() <= half + 25.0).collect()
+}
+
+fn piece_scene(kind: PieceKind, x: f64, flip: bool, seed: u64) -> Scene {
+    Scene { pieces: vec![Piece { kind, x, flip, seed }], ..Scene::default() }
+}
+
+/// (left, right, top) of the drawn cells in mm; top is the y of the highest cell's upper edge.
+fn extent_mm(f: &Frame, cells: &[(i32, i32)]) -> (f64, f64, f64) {
+    let l = cells.iter().map(|c| c.0).min().unwrap();
+    let r = cells.iter().map(|c| c.0).max().unwrap();
+    let t = cells.iter().map(|c| c.1).min().unwrap();
+    (f.ox + f64::from(l) * f.kx, f.ox + f64::from(r + 1) * f.kx, f.oy + f64::from(t) * f.ky)
+}
+
+/// Every fixture screen a piece of `kind` fits on: (rig, screen).
+fn fits(kind: PieceKind, seed: u64) -> Vec<(Rig, usize, f64)> {
+    let (w, h) = kind.footprint();
+    let mut out = Vec::new();
+    for name in ["docked", "wide-right", "mobile", "row3", "wide-left", ] {
+        let r = rig(name, seed);
+        for s in 0..r.world.screens.len() {
+            if r.world.screens[s].mirror {
+                continue;
+            }
+            if let Some(x) = r.spot(s, w, h) {
+                out.push((r.clone_rig(), s, x));
+            }
+        }
+    }
+    out
+}
+
+impl Rig {
+    fn clone_rig(&self) -> Rig {
+        Rig { name: self.name, world: self.world.clone(), terrain: self.terrain.clone() }
+    }
+}
+
+#[test]
+fn every_piece_fits_its_footprint_and_fills_it_on_every_screen() {
+    for kind in KINDS {
+        let (w, h) = kind.footprint();
+        let mut screens = std::collections::BTreeSet::new();
+        for seed in [1u64, 2, 3] {
+            for (r, s, x) in fits(kind, seed) {
+                let t = r.level(x, w);
+                for flip in [false, true] {
+                    for pseed in [11u64, 0xDEAD_BEEF, 77_777 + seed] {
+                        let sc = piece_scene(kind, x, flip, pseed);
+                        let (with, without) = (shot(&r, &t, s, &sc, ITEMS), shot(&r, &t, s, &sc, NO_PROPS));
+                        let cells = diff_at(&with, &without, x, w / 2.0);
+                        assert!(!cells.is_empty(), "{kind:?} on {}[{s}] drew nothing", r.name);
+                        let f = &with.frame;
+                        let (l, rt, top) = extent_mm(f, &cells);
+                        let ground = t.ground(x);
+                        let ctx = format!("{kind:?} {}[{s}] seed {seed} flip {flip} pseed {pseed}: l {:.1} r {:.1} top {:.1}", r.name, l - x, rt - x, ground - top);
+                        assert!(l >= x - w / 2.0 - TOL && rt <= x + w / 2.0 + TOL, "{ctx}: wider than {w} mm");
+                        assert!(ground - top <= h + TOL, "{ctx}: taller than {h} mm");
+                        assert!(rt - l >= 0.85 * w, "{ctx}: fills only {:.0}% of the width", 100.0 * (rt - l) / w);
+                        assert!(ground - top >= 0.85 * h, "{ctx}: fills only {:.0}% of the height", 100.0 * (ground - top) / h);
+                        // Centred on the footprint.
+                        assert!(((l + rt) / 2.0 - x).abs() <= TOL, "{ctx}: off centre by {:.1}", (l + rt) / 2.0 - x);
+                    }
+                }
+                screens.insert(format!("{}[{s}]", r.name));
+            }
+        }
+        assert!(screens.len() >= 4, "{kind:?} was only measured on {screens:?}");
+    }
+}
+
+#[test]
+fn pieces_stand_on_the_ground() {
+    for kind in KINDS {
+        let (w, _) = kind.footprint();
+        for (r, s, x) in fits(kind, 2) {
+            let t = r.level(x, w);
+            for pseed in [3u64, 99] {
+                let sc = piece_scene(kind, x, false, pseed);
+                let (with, without) = (shot(&r, &t, s, &sc, ITEMS), shot(&r, &t, s, &sc, NO_PROPS));
+                let cells = diff_at(&with, &without, x, w / 2.0);
+                let lowest = cells.iter().map(|c| c.1).max().unwrap();
+                let f = &with.frame;
+                let mut anchored = 0;
+                for cx in cells.iter().map(|c| c.0).collect::<std::collections::BTreeSet<_>>() {
+                    let bottom = cells.iter().filter(|c| c.0 == cx).map(|c| c.1).max().unwrap();
+                    if bottom + 3 >= lowest {
+                        // The lowest pixels of the piece rest on ground, not in water.
+                        assert!(t.solid(f.col_x(cx), f.row_y(bottom + 1)), "{kind:?} {}[{s}] floats at column {cx}, row {bottom}", r.name);
+                        anchored += 1;
+                    }
+                }
+                assert!(anchored >= 4, "{kind:?} {}[{s}]: only {anchored} columns touch the ground", r.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn drawing_twice_gives_the_same_canvas_and_marks_props_near() {
+    for kind in KINDS {
+        let (w, _) = kind.footprint();
+        let (r, s, x) = fits(kind, 4).into_iter().next().unwrap();
+        let t = r.level(x, w);
+        let sc = piece_scene(kind, x, true, 5);
+        let (a, b) = (shot(&r, &t, s, &sc, ITEMS), shot(&r, &t, s, &sc, ITEMS));
+        assert!(diff_cells(&a.canvas, &b.canvas).is_empty());
+        let without = shot(&r, &t, s, &sc, NO_PROPS);
+        for (cx, cy) in diff_at(&a, &without, x, w / 2.0) {
+            assert!(a.canvas.is_near(cx, cy), "{kind:?}: prop cell ({cx},{cy}) is not near");
+        }
+    }
+}
+
+#[test]
+fn flip_is_an_exact_mirror_about_the_footprint_centre() {
+    for kind in KINDS {
+        let (w, _) = kind.footprint();
+        let (r, s, x) = fits(kind, 5).into_iter().next().unwrap();
+        let t = r.level(x, w);
+        let (a, b) = (piece_scene(kind, x, false, 21), piece_scene(kind, x, true, 21));
+        let (sa, sb) = (shot(&r, &t, s, &a, ITEMS), shot(&r, &t, s, &b, ITEMS));
+        let base = shot(&r, &t, s, &a, NO_PROPS);
+        let ax = sa.frame.u(x).round() as i32;
+        let cells = diff_at(&sa, &base, x, w / 2.0);
+        assert!(cells.len() > 100);
+        for (cx, cy) in cells {
+            assert_eq!(sa.canvas.get(cx, cy), sb.canvas.get(2 * ax - 1 - cx, cy), "{kind:?} cell ({cx},{cy})");
+        }
+    }
+}
+
+#[test]
+fn the_arch_passage_is_open_water_at_least_35_cells_wide() {
+    let (w, _) = PieceKind::Arch.footprint();
+    for seed in [1u64, 2, 3] {
+        for (r, s, x) in fits(PieceKind::Arch, seed) {
+            let t = r.level(x, w);
+            for pseed in [1u64, 2, 3, 4, 5, 6, 7, 8] {
+                let sc = piece_scene(PieceKind::Arch, x, pseed % 2 == 0, pseed * 7919);
+                let (with, without) = (shot(&r, &t, s, &sc, ITEMS), shot(&r, &t, s, &sc, NO_PROPS));
+                let cells = diff_at(&with, &without, x, w / 2.0);
+                let drawn: std::collections::BTreeSet<(i32, i32)> = cells.iter().copied().collect();
+                let ground = with.frame.first_row(t.ground(x));
+                let mut wide_rows = 0;
+                for cy in (ground - 80)..ground {
+                    // Longest run of undrawn cells with drawn rock on both sides.
+                    let xs: Vec<i32> = drawn.iter().filter(|c| c.1 == cy).map(|c| c.0).collect();
+                    let best = xs.windows(2).map(|p| p[1] - p[0] - 1).max().unwrap_or(0);
+                    if best >= 35 {
+                        wide_rows += 1;
+                        let at = xs.windows(2).find(|p| p[1] - p[0] - 1 == best).unwrap();
+                        for cx in at[0] + 1..at[1] {
+                            assert!(!with.canvas.is_near(cx, cy), "{}[{s}] passage cell ({cx},{cy}) is near", r.name);
+                        }
+                    }
+                }
+                assert!(wide_rows >= 20, "{}[{s}] pseed {pseed}: passage 35+ wide on only {wide_rows} rows", r.name);
+            }
+        }
+    }
+}
+
+fn coral_scene(c: Coral) -> Scene {
+    Scene { corals: vec![c], ..Scene::default() }
+}
+
+#[test]
+fn every_coral_stays_inside_its_extent() {
+    let kinds = [CoralKind::Branch, CoralKind::Brain, CoralKind::Tube, CoralKind::Fan, CoralKind::Table];
+    let r = rig("docked", 3);
+    let x = r.spot(0, 80.0, 60.0).unwrap();
+    let t = r.level(x, 80.0);
+    let base = t.ground(x) + 3.0;
+    for kind in kinds {
+        for seed in 0..24u64 {
+            let size = match kind {
+                CoralKind::Branch => 6.0 + (seed % 4) as f64,
+                CoralKind::Brain => 6.0 + (seed % 5) as f64,
+                CoralKind::Tube => 5.0 * (3 + seed % 3) as f64,
+                CoralKind::Fan => 15.0 + (seed % 5) as f64,
+                CoralKind::Table => 14.0 + (seed % 3) as f64,
+            } * PX;
+            let hw0 = 30.0;
+            let c = Coral { kind, x, base_y: base, size, palette: (seed % 6) as u8, seed: seed * 0x9E37_79B9 + 1, glows: false };
+            let sc = coral_scene(c);
+            let (with, without) = (shot(&r, &t, 0, &sc, ITEMS), shot(&r, &t, 0, &sc, NO_PROPS));
+            let cells = diff_at(&with, &without, x, hw0);
+            assert!(cells.len() > 20, "{kind:?} seed {seed} drew {} cells", cells.len());
+            let (l, rt, top) = extent_mm(&with.frame, &cells);
+            let (hw, h) = c.extent();
+            assert!(l >= x - hw - TOL && rt <= x + hw + TOL, "{kind:?} seed {seed}: l {:.1} r {:.1} hw {hw:.1}", l - x, rt - x);
+            assert!(base - top <= h + TOL, "{kind:?} seed {seed}: height {:.1} > {h:.1}", base - top);
+            for &(cx, cy) in &cells {
+                assert!(with.canvas.is_near(cx, cy));
+            }
+        }
+    }
+}
+
+#[test]
+fn boulders_fill_their_ellipse_and_stay_inside_it() {
+    let r = rig("docked", 3);
+    let x = r.spot(0, 80.0, 60.0).unwrap();
+    let t = r.level(x, 80.0);
+    for (i, (rx, ry)) in [(11.0, 8.0), (16.0, 14.0), (22.0, 24.0)].into_iter().enumerate() {
+        let b = Boulder { x, rx: rx * PX, ry: ry * PX, seed: 1000 + i as u64 };
+        let sc = Scene { boulders: vec![b], ..Scene::default() };
+        let (with, without) = (shot(&r, &t, 0, &sc, ITEMS), shot(&r, &t, 0, &sc, NO_PROPS));
+        let cells = diff_at(&with, &without, x, b.rx);
+        let by = b.base_y(&t);
+        let (l, rt, top) = extent_mm(&with.frame, &cells);
+        assert!(l >= x - b.rx - TOL && rt <= x + b.rx + TOL, "boulder {i}: l {:.1} r {:.1}", l - x, rt - x);
+        assert!(by - top <= b.ry + TOL && by - top >= 0.85 * b.ry, "boulder {i}: height {:.1} of {:.1}", by - top, b.ry);
+        // Everything the placement counts on as inside the silhouette is rock.
+        let f = &with.frame;
+        let mut held = 0;
+        for cy in 0..with.canvas.h {
+            for cx in 0..with.canvas.w {
+                if b.holds(by, f.col_x(cx), f.row_y(cy)) {
+                    held += 1;
+                    assert_ne!(with.canvas.get(cx, cy), without.canvas.get(cx, cy), "boulder {i}: ({cx},{cy}) inside `holds` is not drawn; by row {} anchor col {} u {:.2}", f.first_row(by), f.u(b.x).floor(), f.u(b.x));
+                }
+            }
+        }
+        assert!(held > 50);
+    }
+}
+
+#[test]
+fn starfish_lie_on_shown_sand_inside_one_screen() {
+    let mut seen = 0;
+    for name in ["docked", "wide-right", "row3", "wide-left"] {
+        for seed in 1..=6u64 {
+            let (m, c) = fixtures::by_name(name).unwrap();
+            let world = World::build(&m, &c);
+            let st = new_scene(&world, seed, 0);
+            let r = Rig { name, world, terrain: (*st.terrain).clone() };
+            for s in 0..r.world.screens.len() {
+                let vp = Viewport::new(&r.world.screens[s], r.world.screens[s].px.w, r.world.screens[s].px.h);
+                let f = Frame::new(&r.terrain, st.scene_seed, &vp, art_px(&vp)).unwrap();
+                for (x, rows, _) in starfish(&st.scene, &r.terrain, &f, st.scene_seed) {
+                    seen += 1;
+                    assert!(r.terrain.shown(x) && x - STAR_HALF_MM >= f.ox && x + STAR_HALF_MM <= f.ox + f64::from(f.w) * f.kx);
+                    assert!((3..=8).contains(&rows));
+                    assert!(!r.terrain.rocky(x, r.terrain.ground(x) + f64::from(rows) * PX), "{name} seed {seed}: star on rock at {x}");
+                    assert!(st.scene.pieces.iter().all(|p| (p.x - x).abs() > p.kind.footprint().0 / 2.0));
+                }
+            }
+        }
+    }
+    assert!(seen > 10, "only {seen} starfish in all scenes");
+}
+
+#[test]
+fn whole_scenes_draw_without_panic_and_leave_the_rest_alone() {
+    for name in fixtures::ALL {
+        let (m, c) = fixtures::by_name(name).unwrap();
+        let world = World::build(&m, &c);
+        for seed in 1..=3u64 {
+            let st = new_scene(&world, seed, 0);
+            for s in world.screens.iter() {
+                let vp = Viewport::new(s, s.px.w, s.px.h);
+                let art = art_px(&vp);
+                let a = build_with(&st.terrain, &st.scene, st.scene_seed, &vp, art, &Light::at(18.5), Paint::ALL);
+                let b = build_with(&st.terrain, &st.scene, st.scene_seed, &vp, art, &Light::at(18.5), Paint::ALL);
+                assert!(diff_cells(&a, &b).is_empty(), "{name} seed {seed}");
+            }
+        }
+    }
+}
+
+/// Writes 4x crops of every prop kind into /tmp/fl03/task3-dev for looking at. Run on purpose:
+/// `SHOWCASE=1 cargo test --release showcase -- --ignored`.
+#[test]
+#[ignore = "writes PNGs for a human to look at"]
+fn showcase() {
+    use crate::render::Framebuffer;
+    let dir = std::path::Path::new("/tmp/fl03/task3-dev");
+    std::fs::create_dir_all(dir).unwrap();
+    let mut jobs: Vec<(String, PieceKind, u64, bool)> = Vec::new();
+    for k in 0..6u64 {
+        jobs.push((format!("arch{k}"), PieceKind::Arch, k * 7919 + 1, k % 2 == 1));
+    }
+    jobs.push(("wreck".into(), PieceKind::Wreck, 5, false));
+    jobs.push(("wreckf".into(), PieceKind::Wreck, 5, true));
+    jobs.push(("temple".into(), PieceKind::Temple, 5, false));
+    jobs.push(("templef".into(), PieceKind::Temple, 5, true));
+    jobs.push(("chest".into(), PieceKind::Chest, 5, false));
+    for (name, kind, seed, flip) in jobs {
+        let (w, _) = kind.footprint();
+        let (r, s, x) = fits(kind, 2).into_iter().find(|(r, _, _)| r.name == "docked").unwrap();
+        let t = r.level(x, w);
+        let sc = piece_scene(kind, x, flip, seed);
+        let sh = shot(&r, &t, s, &sc, ITEMS);
+        let mut fb = Framebuffer::new(sh.canvas.w * 4, sh.canvas.h * 4);
+        sh.canvas.upscale(crate::geom::RectPx::new(0, 0, sh.canvas.w, sh.canvas.h), 4, &mut fb);
+        crate::png_out::write_png(&dir.join(format!("{name}.png")), &fb).unwrap();
+    }
+}

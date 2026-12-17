@@ -2,7 +2,7 @@ use fishlock::fixtures;
 use fishlock::render::pixel::backdrop::{art_px, build};
 use fishlock::render::pixel::light::Light;
 use fishlock::render::Viewport;
-use fishlock::terrain::Terrain;
+use fishlock::sim::new_scene;
 use fishlock::world::World;
 use std::time::Instant;
 
@@ -16,11 +16,11 @@ fn backdrop_builds_in_under_100ms_on_every_screen() {
     for name in fixtures::ALL {
         let (m, c) = fixtures::by_name(name).unwrap();
         let world = World::build(&m, &c);
-        let terrain = Terrain::new(&world, 7);
+        let state = new_scene(&world, 7, 0);
         for (i, s) in world.screens.iter().enumerate() {
             let vp = Viewport::new(s, s.px.w, s.px.h);
             let t = Instant::now();
-            let canvas = build(&terrain, 7, &vp, art_px(&vp), &light);
+            let canvas = build(&state.terrain, &state.scene, state.scene_seed, &vp, art_px(&vp), &light);
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             println!("{name}[{i}] {}x{} px, canvas {}x{}: {ms:.1} ms", s.px.w, s.px.h, canvas.w, canvas.h);
             worst = worst.max(ms);
