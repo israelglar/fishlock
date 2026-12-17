@@ -1,7 +1,7 @@
 # fishlock — rich tank: auto layouts, scenery, life, clock light
 
 Date: 2026-12-17
-Status: look approved by the user on the live mockup; awaiting spec review
+Status: look approved by the user on the live mockup; spec review done; awaiting the user's OK
 Extends `2026-11-06-fishlock-design.md`. Anything not changed here still holds.
 
 ## Goal
@@ -87,7 +87,9 @@ bezel_mm = [7, 7, 7, 18]
      sits at the same fraction of the parent's width as in X.
 3. A monitor touching nothing is attached to the nearest placed one (centre
    distance), by the axis with the larger separation.
-4. If two outer rects would overlap by more than 1 mm, discard the result and
+4. Monitors with overlapping X rects (mirrored) get the same mm rect; only the first
+   one is used for terrain, population and placement.
+5. If two outer rects of non-mirrored monitors would overlap by more than 1 mm, discard the result and
    use v1's shared-scale fallback for all screens.
 
 Sizes come from EDID, else pixels × the shared fallback scale (v1 rule).
@@ -115,9 +117,16 @@ boundary** for the sim, scene placement and renderer, replacing direct calls to
   side is raised at 35°. A **larger step** becomes a rock cliff: the low side gets
   an uneven wall, 6–45 mm thick, wider at the base. The sim treats the wall as
   solid through `solid(x, y)`.
-- `zones()` lists floor stretches between steps, each with its x-range, depth
-  below the surface and `deep: bool`. A zone is deep when its floor is more than
-  400 mm below the surface **and** it is at least 150 mm lower than a neighbour.
+- A column is **shown** only if the screen that defines its floor also shows it.
+  Hidden columns (bezels, gaps) take the interpolated ground of the nearest shown
+  columns on each side, unless a cliff runs through them. So the sea floor has no
+  bezel troughs, unlike v1's `floor(x)`.
+- `zones()` lists the floor stretches between **cliffs** only; slopes do not split a
+  zone. Each has its x-range, shown floor depth below the surface and `deep: bool`.
+  A zone is deep when its shown floor is more than 400 mm below the surface **and**
+  at least 150 mm lower than an adjacent zone's shown floor. Docked: the laptop is
+  550–620 mm deep and 230–300 mm below the externals, so it is deep. Screens in a
+  row: one zone, not deep.
 
 ## 3. Scene generation (`src/sim/scene.rs`)
 
@@ -125,7 +134,8 @@ Pure function of (world, terrain, seed, segment), so every saver builds the same
 scene. All randomness comes from the scene RNG. A new segment (30 min) means a
 new scene and a new backdrop.
 
-Placement order, each step avoiding what is already placed:
+`shown_width` is the sum of the screens' visible widths, as in v1. Placement order,
+each step avoiding what is already placed unless it says otherwise:
 
 1. **Set pieces**, `clamp(round(shown_width / 450 mm), 1, 3)` of them, never two
    of the same kind:
@@ -139,21 +149,37 @@ Placement order, each step avoiding what is already placed:
 
    The whole footprint must be inside **one** screen's visible area. A piece that
    fits nowhere is skipped. The chest fits every supported screen, so there is
-   always at least one piece.
-2. **Reef clusters**, one per 130 mm of free shown floor: a boulder plus 2–4
-   corals (branch, brain, tube, fan, table). One anemone with two clownfish per
-   600 mm of shown width, at least one.
-3. **Plants**: kelp, broad-leaf and grass tufts in free stretches, never in
-   front of a set piece's central half. **Giant kelp** grows only where a deep
-   zone lies under another screen; its height reaches 40–70% up that screen.
-4. **Bottom animals**: one crab and one eel colony (4–6) on free sand. Skipped
-   if no free stretch of 80 mm exists.
-5. **Fish**, by water area: `clamp(round(area_m2 * 55), 8, 40)`. Roughly 70%
-   small schooling fish in groups of 6–12, the rest medium and large singles.
-   The anglerfish exists only in deep zones. Screens shorter than 250 mm get no
-   fish longer than 45 mm.
-6. **Jellyfish**, 1 per 250 mm of shown width, at most 6. They fade in with
+   always at least one piece. The arch is not in the mockup: it uses the cliff's rock
+   texture and moss, and the user sees it in the stage 2 renders.
+2. **Bottom animals** reserve floor before the reef does: one eel colony (4–6 eels,
+   45 mm wide) and one crab path (80 mm). Either may overlap the front of a set
+   piece, as the eels and wreck do in the mockup.
+3. **Anemones** (25 mm), one per 600 mm of shown width, at least one, each with two
+   clownfish.
+4. **Reef clusters** (70–130 mm): a boulder plus 2–4 corals (branch, brain, tube,
+   fan, table), placed until 60% of the remaining shown floor is used.
+5. **Plants** may overlap clusters but not a set piece's central half, the chest or
+   the crab path: kelp (15 mm) and broad-leaf (30 mm), one per 70 mm of shown width
+   together, and grass tufts (12 mm), one per 45 mm. **Giant kelp** grows only where
+   a deep zone lies under another screen; its height reaches 40–70% up that screen.
+6. **Swimming fish**: `clamp(round(area_m2 * 100), 10, 60)`, close to the mockup's
+   density (docked 49, three in a row 51, laptop beside wide 36, laptop only 10).
+   About 70% are small schooling fish in groups of 6–12, the rest medium and large
+   singles. Clownfish and the anglerfish come on top.
+7. **Jellyfish**, 1 per 250 mm of shown width, at most 6. They fade in with
    darkness; the ones in deep zones are always visible.
+8. **Bubble vents**: one at the chest, plus one per 600 mm on free floor.
+
+**Home regions.** Each fish has a home rectangle in mm, kept in the sim state:
+
+| Fish | Home |
+|---|---|
+| Anglerfish (one per deep zone) | Its deep zone, below the neighbouring floor |
+| Clownfish | 70 × 30 mm box over their anemone |
+| Longer than 45 mm | Visible areas of screens at least 250 mm tall; whole tank if there are none, but then at most one such fish |
+| All others | Whole tank |
+
+Fish spawn only in water that some screen shows.
 
 Species: tetra, silver dart, clownfish, blue tang, yellow butterfly, moorish
 idol, parrotfish, pufferfish, anglerfish.
@@ -162,23 +188,31 @@ idol, parrotfish, pufferfish, anglerfish.
 
 - New state: facing value (−1..1) per fish for a 0.4 s turn animation, eel
   extension, jellyfish, crab, visitors. All of it is in `State::hash`.
-- Pair forces (schooling, separation) run every 3rd step (10 Hz); movement stays
-  at 30 Hz. The existing 0.5 s fast-forward test must pass on the worst case,
-  40 fish in three side-by-side screens.
+- Pair forces (schooling, separation) are computed every 3rd step (10 Hz) and held in
+  between; the held force is part of `State` and its hash. Movement stays at 30 Hz.
+  The 0.5 s fast-forward test runs with a **forced maximum population** (60 swimming
+  fish plus 6 clownfish and an anglerfish) on `row3`. If it fails, pair forces drop
+  to 6 Hz.
+- **Home regions:** a soft push starts 30 mm from the edge, and the edge itself is a
+  hard limit.
 - **Hidden water:** a fish that no screen has shown for 4 s steers to the nearest
-  visible water. This matters above a short laptop beside a tall screen.
+  visible water **inside its home region**. This matters above a short laptop beside a tall screen.
 - Eels retract within 30 mm of a fish and come back slowly.
 - **Visitors:** each segment's schedule comes from its RNG. First visit 20–90 s
   into the segment, then one every 4–8 min. The whale (285 mm) needs a tank at
   least 800 mm wide; otherwise it is the turtle (70 mm). They cross the full tank
-  width at 33 mm/s.
+  width at 33 mm/s. None starts in a segment's last 60 s. Their depth is chosen so
+  that the whole body is inside the visible rows of every non-deep screen if such a
+  depth exists, else of the widest screen.
 
 ## 5. Light (`src/render/pixel/light.rs`)
 
-- `Light::at(hour)` interpolates the mockup's keyframes: night until 04:48,
-  sunrise 06:45, full day 09:30–15:30, sunset 18:36, night from 21:48. It gives
-  water colours, tint, shaft strength and night amount. `lit(color, y_mm)` applies
-  tint plus depth haze to everything except glowing things.
+- `Light::at(hour)` interpolates the mockup's `TOD` table, copied as is (nine
+  keyframes: night to 04:48, sunrise 06:48, day 09:30–15:30, sunset 18:36, dusk
+  20:12, night from 21:48). It gives water colours, tint, shaft strength and night
+  amount. `lit(color, y_mm)` applies tint plus depth haze to everything except
+  glowing things.
+- Night glows sit on up to 6 tube or fan corals per tank, chosen by the scene.
 - The hour is local wall time (`libc::localtime_r`), taken from the same clock as
   the step index and **quantised to 3 minutes**, so all savers agree. A new light
   step whose colours differ rebuilds the backdrop and pushes one full frame; in
@@ -205,6 +239,14 @@ Damage is therefore exact by construction, and the `prev_dynamic` / `prev_plants
 bookkeeping goes away. Above `FULL_FRAME_RATIO` (40%) the full frame is pushed, as
 today. Plants keep the 10 Hz tick.
 
+`invalidate()` stays in the trait: the next draw pushes the full frame **whatever the
+diff says**. The saver needs it after Expose/Map (picom loses the area under the
+password box) and after display-off, where an unchanged canvas would otherwise
+report no damage.
+
+Far ridges follow the zones: two layers rising 20–65 mm above each non-deep zone's
+floor, and two taller ones (up to 110 mm) inside each deep zone.
+
 When the device size is not a whole number of art pixels, the last column or row
 is cut off, as in v1.
 
@@ -212,7 +254,7 @@ is cut off, as in v1.
 
 Art pixels differ slightly in mm between screens (1.39–1.48). So:
 
-- Anything **wider than one screen's bezel gap could hide** (whale, ridges, light
+- Anything **that can appear on two screens at once** (whale, ridges, light
   shafts, dunes, rock texture, kelp stems) is computed from mm coordinates per art
   pixel, so it lines up on every screen.
 - Small sprites (fish, corals, crab) are drawn in whole art pixels around an anchor
@@ -241,6 +283,7 @@ when the segment or light step changes:
 
 ```rust
 fn prepare(&mut self, world: &World, vp: &Viewport);
+fn invalidate(&mut self);
 fn draw(&mut self, state: &State, hour: f64, fb: &mut Framebuffer) -> Vec<RectPx>;
 ```
 
@@ -265,14 +308,18 @@ New fixtures: `wide-right` (wide + laptop on its right), `wide-left`, `row3`
   floor; the docked profile is rejected for `row3` and for `wide-right`; the old
   top-level `[[screen]]` format still parses.
 - **Scene, all fixtures × 50 seeds:** every set piece fully visible on one screen
-  and not overlapping another; at least one set piece; plants rooted in the
+  and not overlapping another; at least one set piece; crab and eels in at least 90%
+  of seeds on `docked`, `wide-right` and `row3`; plants rooted in the
   ground; anglerfish and giant kelp only where allowed; populations within limits.
 - **Sim:** the existing determinism, segment and cross-process tests; 1 h
   invariants (no fish inside `solid`, none outside the tank); no fish hidden for
-  more than 15 s in a row; fast-forward under 0.5 s on `row3`.
+  more than 15 s in a row; every fish inside its home region; fast-forward under 0.5 s
+  on `row3` with the forced maximum population.
 - **Render:** incremental frames equal full redraws, including across a light step
-  and a segment change; damage covers every changed pixel; ridges and kelp line up
-  across a seam (same mm → same shade on both screens).
+  and a segment change; damage covers every changed pixel; drawing after
+  `invalidate()` with an unchanged state returns the full frame. Continuity: the same
+  mm area drawn through two viewports with different art grids gives ridge heights
+  and kelp centre lines within 1 art pixel, and equal colours before dithering.
 - **Cost gates (release):** average changed-tile area over 10 s at most 8% on
   externals and 14% on the laptop (docked, noon and night, no visitor); compose +
   diff p99 at most 4 ms; backdrop build at most 100 ms on every fixture screen.
@@ -292,7 +339,8 @@ a working lock screen.
 1. **Layouts:** profiles, automatic placement, fixtures, `fishlock monitors`
    output. Fixes the laptop-beside-wide bug with today's graphics.
 2. **Scenery:** canvas + tile diff, light, terrain, backdrop, set pieces, corals.
-   v1 fish and plants are ported to the canvas unchanged.
+   v1 fish and plants keep their looks on the new canvas, but their avoidance,
+   confinement, roots and bubbles move from `world.floor` to `Terrain` in this stage.
 3. **Life:** new fish, schools and population, plants, anemones, crab, eels,
    bubbles, sim changes.
 4. **Magic:** jellyfish, glows, plankton, anglerfish light, whale and turtle.
