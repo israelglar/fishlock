@@ -23,14 +23,24 @@ pub fn new_scene_with(world, seed, segment, population: Option<usize>) -> State
 Species length, height and speed come from the mockup's `SP` table and `add(...)` calls (×1.5 to mm). The sim owns the
 table; the renderer's frames must match `len` (test).
 
-## Task 1: population and homes
+## Task 1: fish renderer
 
-- [ ] Spec §3 step 6 and the home table. Tests: counts (docked 49±2, row3 51±2, wide-right 36±2, mobile 10) excluding
+First, so no later task spawns a species the renderer can't draw. The species table (all nine) goes into the sim now;
+`new_scene` keeps v1's population, mapped to Tetra, Clown and Idol.
+
+Port `mk`, `el`, `SP`, `SILV`, `spr`: 4 frames per species built once, turn squash from `facing`, coloured through `lit`.
+- [ ] Tests: frame size matches `len`; eye visible in every frame; mirrored and squashed draws stay in bounds.
+- [ ] Contact sheet: `render-png --sheet` writes every species × 4 frames × 3 facings at 8× scale. Look at it.
+- [ ] Commit `feat(render): nine fish species with swim and turn animation`
+
+## Task 2: population and homes
+
+- [ ] Spec §3 step 6 and the home table. `area_m2` is `world.water_area_mm2() / 1e6`. Tests: counts (docked 49±2, row3 51±2, wide-right 36±2, mobile 10) excluding
   clownfish and angler; two clownfish per anemone; angler only in deep zones; spawn positions shown by a screen and not
   solid; long fish homes span a run of tall screens, bezels included, and exclude the docked laptop.
 - [ ] Commit `feat(sim): species, schools and home regions`
 
-## Task 2: motion
+## Task 3: motion
 
 - [ ] Facing turn (0.4 s), pair forces every 3rd step and held, home push (30 mm, at most a quarter of the region) and hard
   limit, hidden-water steering after 4 s, eels, crab. Solo fish keep the mockup's personal space. Everything in `hash()`.
@@ -40,14 +50,15 @@ table; the renderer's frames must match `len` (test).
   profile (`ground()` LUT, per-school lists) before anything else.
 - [ ] Commit `feat(sim): turning, homes, hidden water, eels and crab`
 
-## Task 3: fish renderer
+## Task 4: plant generation
 
-Port `mk`, `el`, `SP`, `SILV`, `spr`: 4 frames per species built once, turn squash from `facing`, overlapped by `lit`.
-- [ ] Tests: frame size matches `len`; eye visible in every frame; mirrored and squashed draws stay in bounds.
-- [ ] Contact sheet: `render-png --sheet` writes every species × 4 frames × 3 facings at 8× scale. Look at it.
-- [ ] Commit `feat(render): nine fish species with swim and turn animation`
+- [ ] Spec §3 step 5, replacing v1's random plants. Tests, all fixtures × 50 seeds: counts (kelp + broad-leaf one per 70 mm of shown
+  width, tufts one per 45 mm, ±20% where floor is short); none in a set piece's central half, over the chest or the crab path;
+  roots on shown ground; giant kelp only in a deep zone under another screen (so only `docked`), top at 40–70% of that
+  screen's height. Until Task 5 the old plant drawing may render all kinds.
+- [ ] Commit `feat(scene): kelp, broad-leaf and tufts placed by rules`
 
-## Task 4: plants, anemones, small creatures
+## Task 5: plants, anemones, small creatures
 
 Port `drawKelp` (stems from mm so giant kelp is continuous across screens), `drawBroad`, `drawTuft`, `drawAnem`, eels, crab,
 bubbles (3 sizes, chest bursts), far fish shoals (two per 800 mm of tank, from time and seed only, behind the near mask).
@@ -56,7 +67,7 @@ Plants keep the 10 Hz tick. Draw order: spec §6.
   within 1 art px; plants rooted in ground.
 - [ ] Commit `feat(render): kelp, plants, anemones, eels, crab and bubbles`
 
-## Task 5: cost gates and look
+## Task 6: cost gates and look
 
 - [ ] `tests/cost.rs` (release-only): spec §8 cost gates on `docked` at 12 and 23; print the numbers. If over: smaller sway
   first, then fewer plants; never bigger tiles or weaker gates.

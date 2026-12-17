@@ -18,7 +18,7 @@ pub fn visitor_at(visit: &Visit, terrain: &Terrain, local_step: u64) -> Option<V
 
 ## Task 1: jellyfish
 
-- [ ] Rise and drift as in the mockup's `step`, wrap inside their zone, stay out of solid ground (test, 1 h). Port `drawJel`:
+- [ ] Count: 1 per 250 mm of shown width, at most 6; ones in deep zones are always visible (test both). Rise and drift as in the mockup's `step`, wrap inside their zone, stay out of solid ground (test, 1 h). Port `drawJel`:
   translucent, dithered glow by `night`; non-deep ones fade in with `night` (none at noon). Commit
   `feat: jellyfish that glow at night`
 

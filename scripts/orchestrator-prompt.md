@@ -2,7 +2,7 @@ You are the orchestrator for one phase of plan `{{PLAN}}` in this repo (fishlock
 design and asked for all stages to be built without stopping for reviews. He is using this computer now.
 
 1. Read `docs/superpowers/plans/{{PLAN}}/00-index.md`, `docs/superpowers/progress/{{PLAN}}.md`, `docs/superpowers/progress/FACTS.md`.
-   Pick the first phase that is `in-progress` or `todo` (the one before it must be `done`). Mark it `in-progress`. Read its
+   Pick the first phase that is `in-progress` or `todo` (the one before it must be `done`; if it isn't, exit without committing). Mark it `in-progress`. Read its
    phase file and the spec sections it names. Do only that phase, then exit.
 2. Work through subagents (superpowers:subagent-driven-development): one implementer per task, `model: "sonnet"`, given the task
    text, the interfaces, the ground rules, the file paths and the names of the mockup functions to port. Run them one at a

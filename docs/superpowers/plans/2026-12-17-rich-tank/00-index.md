@@ -39,6 +39,8 @@ Each phase depends on the one before it.
 - **TDD:** failing test → run it red → implement → green → commit. `cargo test` must be green before every commit
   (takes about a minute; release-only tests: `cargo test --release`). Never weaken a test to pass; a test that asserts
   behaviour the spec replaces is rewritten to the new behaviour, and the progress file says so.
+- **Snapshots:** a task that changes pixels on purpose opens the renders, then re-blesses
+  (`UPDATE_SNAPSHOTS=1 cargo test --test snapshot`) **in the same commit**. Never bless unseen.
 - **Commits:** Conventional Commits, English, on `master`, **no `Co-Authored-By`**, no push (no remote).
 - **Match the code around you:** small files, doc comments that say why, tests in the same file.
 

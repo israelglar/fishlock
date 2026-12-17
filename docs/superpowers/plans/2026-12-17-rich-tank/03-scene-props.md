@@ -25,7 +25,7 @@ pub struct FloorPlan { .. }
 
 ## Task 1: floor plan and set pieces
 
-- [ ] Tests, all 7 fixtures × 50 seeds: count and footprints per spec; whole footprint (width **and** height above ground)
+- [ ] Tests, all 7 fixtures × 50 seeds: at most the spec's count, and equal to it in ≥ 90% of seeds on `docked`, `row3`, `wide-right`; footprints per spec; whole footprint (width **and** height above ground)
   visible on one screen; no overlap; ≥ 1 piece; no duplicates; wreck/temple never in a deep zone; docked's laptop gets the
   chest; pieces avoid cliff lips (within 45 mm) and rest on ground that varies ≤ 8 mm under them (flatten the terrain
   LUT under a piece if needed, keeping it visible).
@@ -34,7 +34,8 @@ pub struct FloorPlan { .. }
 ## Task 2: animals' floor, anemones, reef, vents
 
 - [ ] Order and sizes per spec §3 steps 2–4 and 8. Tests: crab and eels present in ≥ 90% of seeds on `docked`, `wide-right`,
-  `row3`; ≥ 1 anemone everywhere; clusters ≤ 60% of the remaining floor; ≤ 6 `glows`; chest has a vent; everything
+  `row3`; ≥ 1 anemone everywhere (on a small floor, if the first anemone
+  has no slot, drop the crab, then the eels, and retry); clusters ≤ 60% of the remaining floor; ≤ 6 `glows`; chest has a vent; everything
   inside `x_min..x_max` and on shown floor; scene identical for identical inputs.
 - [ ] Commit `feat(scene): reefs, anemones and reserved floor`
 

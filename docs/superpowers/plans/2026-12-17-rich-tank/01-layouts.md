@@ -87,7 +87,9 @@ visible rects, 1 mm tolerance). Rejection reasons are short sentences, e.g. `no 
 
 - [ ] Replace placement in `World::build`. Rewrite the `world.rs` tests that covered the old mixing of configured and
   fallback screens and the warnings; keep every floor/seabed test that still applies. `shown_width` in `sim/scene.rs`
-  skips mirrors. `mobile`, `docked` and `tiny` tests elsewhere stay green; **`tests/snapshots/pixel_docked.txt`
+  skips mirrors. Expect to rewrite `mobile_fallback_uses_edid_size` and `mobile_floor_and_area` (8 mm bezels now).
+  `no_water_makes_empty_scene` would break, because hidden bezel columns now hold "water": make the empty-scene guard in
+  `new_scene` require at least one **shown** column with water; leave `water_area_mm2` alone (docked keeps 12 fish). `mobile`, `docked` and `tiny` tests elsewhere stay green; **`tests/snapshots/pixel_docked.txt`
   unchanged**.
 - [ ] `fishlock monitors` on the live X server prints sensible output (read-only).
 - [ ] `render-png` every fixture, look at each `overview.png`.
@@ -98,9 +100,12 @@ visible rects, 1 mm tolerance). Rejection reasons are short sentences, e.g. `no 
 - [ ] `fishlock smoke [--secs N]` (default 10): like `preview` but the windows are **never mapped** (extract the shared
   part of `preview`; a `map: bool` parameter is enough). Sets `FISHLOCK_SEED`/`EPOCH` as preview does. At the end it
   prints, per saver, CPU seconds used / wall seconds (from `/proc/<pid>/stat` before SIGTERM), and fails if any saver
-  exited early. Update `USAGE` with "invisible; safe to run".
+  exited early **or used no CPU time**. It sets `FISHLOCK_FORCE_FULL=1`, which makes `PowerWatch` report `Mode::Full`;
+  otherwise a blanked display or battery would pause the savers and smoke would pass without drawing (test the override).
+  Update `USAGE` with "invisible; safe to run".
 - [ ] `scripts/install.sh` (`set -eu`): `cargo test` → `cargo build --release` → `cargo test --release` →
-  `target/release/fishlock smoke --secs 10` → copy current `~/.cargo/bin/fishlock` to `fishlock.prev` → copy the new one
+  `target/release/fishlock smoke --secs 10` → if `~/.cargo/bin/fishlock.v1` doesn't exist, copy the
+  current binary there (the pre-project version, never overwritten) → copy current `~/.cargo/bin/fishlock` to `fishlock.prev` → copy the new one
   to `~/.cargo/bin/.fishlock.new` and `mv -f` it into place (atomic, safe if the screen is locking right now) → print both
   sizes and the rollback command.
 - [ ] Run `smoke` on the live X server; run `scripts/install.sh`; commit `feat: invisible smoke run and atomic install`

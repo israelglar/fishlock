@@ -17,6 +17,10 @@ while [ "$i" -le "$max" ]; do
     echo "orchestrate: $plan has no todo/in-progress phases left"
     break
   fi
+  if grep -q '| blocked |' "$progress"; then
+    echo "orchestrate: $plan is blocked; see the progress file"
+    break
+  fi
   log="logs/$plan-$(date +%Y%m%d-%H%M%S).jsonl"
   echo "orchestrate: run $i of $max → $log"
   before=$(git rev-parse HEAD)
@@ -24,10 +28,11 @@ while [ "$i" -le "$max" ]; do
     --model "${MODEL:-opus}" --permission-mode bypassPermissions --output-format stream-json --verbose > "$log" 2>&1 || true
   after=$(git rev-parse HEAD)
   # A usage/session limit ends the run early: wait for the reset and retry the same run number.
-  if tail -n 1 "$log" | grep -Eqi 'hit your (session|usage|weekly) limit|usage limit|rate.?limit'; then
+  result=$(grep '"type":"result"' "$log" | tail -n 1 || true)
+  if printf '%s' "$result" | grep -Eqi 'hit your (session|usage|weekly) limit|usage limit|rate.?limit'; then
     waits=$(( ${waits:-0} + 1 ))
     if [ "$waits" -gt 24 ]; then echo "orchestrate: still limited after 24 waits; stopping"; break; fi
-    echo "orchestrate: usage limit ($(tail -n 1 "$log" | jq -r '.result // empty' 2>/dev/null)); sleeping 20 min (wait $waits)"
+    echo "orchestrate: usage limit ($(printf '%s' "$result" | jq -r '.result // empty' 2>/dev/null)); sleeping 20 min (wait $waits)"
     sleep 1200
     continue
   fi

@@ -70,7 +70,8 @@ Follow spec §2 exactly. Noise inputs in mm, offset by a seed-derived shift. Cli
 
 - [ ] `State.terrain` built in `new_scene` from `mix(seed, segment)`. `avoid`, `confine`, bubbles and plant roots use
   `ground`/`solid`. Port the cliff-teleport test. Invariants test: no fish where `solid`, 1 h, on `docked`, `mobile`,
-  `wide-right`. Fast-forward still far below 0.5 s (`tests/budget.rs`). Commit `feat(sim): terrain is the solid boundary`
+  `wide-right`. The v1 backdrop still draws `world.floor`, so in this task also build it from `state.terrain` (in `draw`,
+  since `prepare` has no `State`) and re-bless the docked snapshot; otherwise plants float and the tree is red. Fast-forward still far below 0.5 s (`tests/budget.rs`). Commit `feat(sim): terrain is the solid boundary`
 
 ## Task 4: canvas and diff
 
