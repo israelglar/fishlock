@@ -66,10 +66,12 @@ const ANEMONE_SINK: i32 = 1;
 const THICK_MM: f64 = 280.0;
 /// One leaf node per this many mm of stem (7 art px), the first one a node up.
 const NODE_MM: f64 = 7.0 * PX;
-/// Giants sway 1.15 times the mockup's amount, the rest 0.8; no stem leaves this many mm of its root
-/// (what the placement rules keep clear).
-const GIANT_SWAY: f64 = 1.15;
+/// Share of the mockup's sway amount. The mockup gives its tallest kelp 1.15; here giants sway like the
+/// rest, which keeps the changed area under the cost gate with every seed.
 const KELP_SWAY: f64 = 0.8;
+/// Kelp sways and flicks its leaves at this share of the mockup's pace: calmer, and less of the screen changes.
+const KELP_PACE: f64 = 0.7;
+/// No stem leaves its root by more than this (what the placement rules keep clear), mm.
 const SWAY_CAP: f64 = crate::sim::SWAY;
 /// How far a kelp's stem and leaves can reach to the side of its root, mm.
 const KELP_REACH: f64 = SWAY_CAP + 3.0 * PX + 17.0 * 0.82 * PX + 2.0 * PX;
@@ -77,20 +79,19 @@ const KELP_REACH: f64 = SWAY_CAP + 3.0 * PX + 17.0 * 0.82 * PX + 2.0 * PX;
 /// Stem and leaves of one kelp or giant kelp, per canvas row from mm.
 fn kelp(c: &mut Canvas, e: &Env, p: &Plant) {
     let f = e.f;
-    let giant = p.kind == PlantKind::GiantKelp;
     // `w` is the mockup's stem width: the stem is `w + 1` cells.
     let w: i32 = if p.height >= THICK_MM { 2 } else { 1 };
     let root_col = e.col_round(p.x);
     let base = e.ground_row(root_col) + KELP_SINK;
     let rows = (p.height / f.ky).ceil().clamp(0.0, 4000.0) as i32;
-    let sway = if giant { GIANT_SWAY } else { KELP_SWAY };
     let key = f64::from((p.seed % 997) as u32);
+    let t = e.t * KELP_PACE;
     // Left cell of the stem at canvas row `cy`, from the mm it stands at there.
     let left = |cy: i32| -> i32 {
         let up = f64::from(base - cy) * f.ky;
         let fr = (up / p.height).clamp(0.0, 1.0);
         let i = up / PX;
-        let off = ((e.t * 0.7 + p.phase + i * 0.022).sin() * 13.0 * fr + (e.t * 0.35 + p.phase).sin() * 9.0 * fr * fr) * sway * PX;
+        let off = ((t * 0.7 + p.phase + i * 0.022).sin() * 13.0 * fr + (t * 0.35 + p.phase).sin() * 9.0 * fr * fr) * KELP_SWAY * PX;
         let off = off.clamp(-SWAY_CAP, SWAY_CAP);
         round_half_up(f.u(p.x + off) - f64::from(w + 1) / 2.0).clamp(-1.0e6, 1.0e6) as i32
     };
@@ -122,7 +123,7 @@ fn leaf(c: &mut Canvas, e: &Env, p: &Plant, x: i32, y: i32, w: i32, k: i32, key:
     let right = k & 1 == 1;
     let long = if w > 1 { 17.0 } else { 12.0 };
     let l = round_half_up(long * (1.0 - 0.4 * fr) * (0.8 + 0.4 * h2(i, key))).max(0.0) as i32;
-    let fl = (e.t * 1.3 + p.phase + i * 0.21).sin();
+    let fl = (e.t * KELP_PACE * 1.3 + p.phase + i * 0.21).sin();
     for j in 0..l {
         let (u, jf) = (f64::from(j) / f64::from(l), f64::from(j));
         let xx = if right { f64::from(x + w + 1) + jf * 0.82 } else { f64::from(x - 1) - jf * 0.82 };
