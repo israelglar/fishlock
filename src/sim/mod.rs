@@ -11,6 +11,7 @@ mod scene;
 mod species;
 mod steer;
 mod step;
+mod visitors;
 mod water;
 
 pub use bottom::{Crab, Eel};
@@ -21,6 +22,7 @@ pub use plants::{Plant, PlantKind, SWAY};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
 pub use scene::{new_scene, new_scene_with};
 pub use species::{Species, SpeciesSpec};
+pub use visitors::{crossing_steps, forced as forced_visit, visitor_at, Extent, Visit, VisitorKind};
 
 use crate::geom::{RectMm, V2};
 use crate::rng::Rng;
@@ -215,6 +217,18 @@ impl Sim {
         let state = new_scene_with(&world, seed, step / SEGMENT_STEPS, population);
         let mut sim = Sim { world, seed, population, state };
         sim.advance_to(step);
+        sim
+    }
+
+    /// A sim at the step where a visitor of `kind` is at `progress` (0..=1) of its crossing, the
+    /// segment's own schedule replaced by that one visit; `min_step` or later. For `render-png --visitor`.
+    pub fn with_forced_visit(world: World, seed: u64, min_step: u64, kind: VisitorKind, progress: f64) -> Sim {
+        let mut sim = Sim::new(world.clone(), seed, 0);
+        let (visit, step) = forced_visit(&world, &sim.state.terrain, kind, progress, min_step.min(SEGMENT_STEPS - 1));
+        sim.advance_to(step);
+        let mut scene = (*sim.state.scene).clone();
+        scene.visits = vec![visit];
+        sim.state.scene = Arc::new(scene);
         sim
     }
 

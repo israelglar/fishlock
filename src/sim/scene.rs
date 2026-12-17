@@ -1,7 +1,7 @@
 use super::place::build_scene;
 use super::plants;
 use super::water::Water;
-use super::{bottom, jelly};
+use super::{bottom, jelly, visitors};
 use super::{population, Scene, State};
 use crate::rng::{mix, Rng};
 use crate::terrain::Terrain;
@@ -48,8 +48,10 @@ pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option
         };
     }
     // Before anything stands on the ground: pieces flatten it under themselves.
-    let scene = Arc::new(build_scene(world, &mut terrain, scene_seed));
+    let mut scene = build_scene(world, &mut terrain, scene_seed);
     let terrain = Arc::new(terrain);
+    scene.visits = visitors::schedule(world, &terrain, scene_seed);
+    let scene = Arc::new(scene);
     let fish = population::spawn(world, &terrain, &scene, scene_seed, population);
     let plants = plants::place_plants(world, &terrain, &scene, scene_seed);
     let (eels, crab) = bottom::spawn(&terrain, &scene.eels, scene.crab, scene_seed);
@@ -66,6 +68,16 @@ mod tests {
     fn world_of(name: &str) -> World {
         let (m, c) = fixtures::by_name(name).unwrap();
         World::build(&m, &c)
+    }
+
+    #[test]
+    fn the_scene_carries_the_schedule_of_its_terrain() {
+        let world = world_of("docked");
+        for seed in 0..5u64 {
+            let s = new_scene(&world, seed, 0);
+            assert!(!s.scene.visits.is_empty());
+            assert_eq!(s.scene.visits, visitors::schedule(&world, &s.terrain, s.scene_seed));
+        }
     }
 
     #[test]

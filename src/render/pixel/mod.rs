@@ -11,6 +11,10 @@ pub mod plankton;
 pub mod plants;
 pub mod props;
 pub mod ridges;
+mod turtle;
+mod whale;
+#[cfg(test)]
+mod testrig;
 
 use self::backdrop::{art_px, build};
 use self::canvas::Canvas;
@@ -18,7 +22,7 @@ use self::light::Light;
 use crate::geom::RectPx;
 use crate::render::damage::FULL_FRAME_RATIO;
 use crate::render::{Framebuffer, Renderer, Viewport};
-use crate::sim::State;
+use crate::sim::{visitor_at, State, VisitorKind, DT};
 use crate::world::World;
 
 #[derive(Default)]
@@ -55,6 +59,19 @@ impl PixelRenderer {
             spots.extend(glow::lure(f, x / art, y / art, env.t));
         }
         spots
+    }
+}
+
+/// Draws the visitors of `kind` that are crossing the tank at this step, on the 30 Hz clock.
+fn visit(c: &mut Canvas, env: &plants::Env, state: &State, kind: VisitorKind) {
+    for v in state.scene.visits.iter().filter(|v| v.kind == kind) {
+        if let Some(pos) = visitor_at(v, &state.terrain, state.local_step) {
+            let t = (state.local_step - v.start_step) as f64 * DT;
+            match kind {
+                VisitorKind::Whale => whale::draw(c, env, pos, t, v.left_to_right),
+                VisitorKind::Turtle => turtle::draw(c, env, pos, t, v.left_to_right),
+            }
+        }
     }
 }
 
@@ -118,12 +135,14 @@ impl PixelRenderer {
         // Cell -> depth for the dynamic things: same mapping as the backdrop.
         if let Some(frame) = frame::Frame::new(&state.terrain, state.scene_seed, vp, art) {
             let env = plants::Env { f: &frame, light, terrain: &state.terrain, t: state.plant_time() };
+            visit(&mut cur, &env, state, VisitorKind::Whale);
             creatures::far_fish(&mut cur, &env, &self.shoals);
             jelly::jellies(&mut cur, &env, &state.jellies);
             plants::broad_leaves(&mut cur, &env, &state.plants);
             plants::kelps(&mut cur, &env, &state.plants);
             creatures::eels(&mut cur, &env, &state.eels);
             plants::anemones(&mut cur, &env, &state.scene.anemones);
+            visit(&mut cur, &env, state, VisitorKind::Turtle);
             let lures = self.fish(&mut cur, state, vp, &env);
             if let Some(crab) = &state.crab {
                 creatures::crab(&mut cur, &env, crab, &state.scene, state.time());
@@ -220,6 +239,73 @@ mod tests {
     #[test]
     fn incremental_frames_equal_full_redraws_at_night() {
         incremental_equals_full(&["docked", "tiny"], 23.0);
+    }
+
+    /// `sim` with one visitor crossing from its start step 0, on the depth rule's line.
+    fn with_visit(world: &World, seed: u64, step: u64, kind: crate::sim::VisitorKind, left_to_right: bool) -> Sim {
+        let mut sim = Sim::new(world.clone(), seed, 0);
+        let (mut v, _) = crate::sim::forced_visit(world, &sim.state.terrain, kind, 0.0, 0);
+        v.left_to_right = left_to_right;
+        let mut scene = (*sim.state.scene).clone();
+        scene.visits = vec![v];
+        sim.state.scene = std::sync::Arc::new(scene);
+        sim.advance_to(step);
+        sim
+    }
+
+    /// While a whale or a turtle crosses, the incremental renderer still equals a fresh full draw.
+    #[test]
+    fn incremental_frames_equal_full_redraws_during_a_visit() {
+        use crate::sim::VisitorKind::{Turtle, Whale};
+        for (kind, ltr, hour) in [(Whale, true, 12.0), (Whale, false, 23.0), (Turtle, true, 12.0), (Turtle, false, 23.0)] {
+            let world = world_of("docked");
+            for i in 0..world.screens.len() {
+                let vp = vp_of(&world, i);
+                let mut inc = PixelRenderer::default();
+                inc.prepare(&world, &vp);
+                let mut fb = Framebuffer::new(vp.w, vp.h);
+                let mut sim = with_visit(&world, 3, 0, kind, ltr);
+                for step in 600..900u64 {
+                    sim.advance_to(step);
+                    inc.draw(&sim.state, hour, &mut fb);
+                    if step % 10 == 0 || step % 3 == 0 && step > 880 {
+                        assert!(fb == fresh(&world, &vp, &sim.state, hour), "{kind:?} ltr {ltr} screen {i} step {step} hour {hour}: incremental != full");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The whale is on screen on both docked externals, and so is a turtle, at some point of a crossing;
+    /// and a crossing only changes what is drawn while it is on a screen.
+    #[test]
+    fn visitors_appear_on_both_docked_externals() {
+        use crate::sim::VisitorKind::{Turtle, Whale};
+        let world = world_of("docked");
+        for kind in [Whale, Turtle] {
+            for i in [0usize, 1] {
+                let vp = vp_of(&world, i);
+                let mut most = 0usize;
+                for k in 0..=40 {
+                    let mut sim = Sim::new(world.clone(), 3, 0);
+                    let (v, step) = crate::sim::forced_visit(&world, &sim.state.terrain, kind, f64::from(k) / 40.0, 0);
+                    let mut empty = (*sim.state.scene).clone();
+                    empty.visits.clear();
+                    let mut with = empty.clone();
+                    with.visits = vec![v];
+                    sim.advance_to(step);
+                    let (mut a, mut b) = (sim.state.clone(), sim.state.clone());
+                    a.scene = std::sync::Arc::new(empty);
+                    b.scene = std::sync::Arc::new(with);
+                    let (fa, fb) = (fresh(&world, &vp, &a, 12.0), fresh(&world, &vp, &b, 12.0));
+                    let differ = (0..fa.h).flat_map(|y| (0..fa.w).map(move |x| (x, y))).filter(|&(x, y)| fa.get(x, y) != fb.get(x, y)).count();
+                    most = most.max(differ);
+                }
+                // A whole whale is about 190 000 device pixels on an external, a turtle about 20 000.
+                let need = if kind == Whale { 150_000 } else { 12_000 };
+                assert!(most > need, "{kind:?} on external {i}: at most {most} device pixels differ");
+            }
+        }
     }
 
     #[test]

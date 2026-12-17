@@ -3,7 +3,7 @@ use crate::fixtures;
 use crate::monitors::MonitorInfo;
 use crate::png_out::{overview, write_png};
 use crate::render::{self, Framebuffer, Viewport};
-use crate::sim::{Sim, STEP_HZ};
+use crate::sim::{Sim, VisitorKind, STEP_HZ};
 use crate::world::World;
 use anyhow::{anyhow, Context, Result};
 use std::path::PathBuf;
@@ -12,7 +12,8 @@ use x11rb::connection::Connection as _;
 pub const USAGE: &str = "usage:
   fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
   fishlock monitors             print monitors, EDID keys and a layout.toml profile draft
-  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--renderer pixel|calibrate] [--out DIR]
+  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--renderer pixel|calibrate] [--visitor whale|turtle [--progress P]] [--out DIR]
+      --visitor forces a whale or a turtle across the tank, at P (0..1, default 0.5) of its crossing
   fishlock render-png --sheet [--out DIR]   fish contact sheet (every species, frame and facing) as sheet.png
   fishlock state-hash --fixture NAME --seed N --step S
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
@@ -66,6 +67,27 @@ fn parse_hour(args: &[String]) -> Result<f64> {
     Ok(h)
 }
 
+/// `--visitor whale|turtle` with its `--progress P` (finite, 0..=1, default 0.5, only with a visitor).
+fn parse_visitor(args: &[String]) -> Result<Option<(VisitorKind, f64)>> {
+    let progress = parse_opt::<f64>(args, "--progress")?;
+    let Some(name) = opt(args, "--visitor")? else {
+        return match progress {
+            Some(_) => Err(anyhow!("--progress needs --visitor")),
+            None => Ok(None),
+        };
+    };
+    let kind = match name.as_str() {
+        "whale" => VisitorKind::Whale,
+        "turtle" => VisitorKind::Turtle,
+        other => return Err(anyhow!("--visitor {other}: must be whale or turtle")),
+    };
+    let p = progress.unwrap_or(0.5);
+    if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+        return Err(anyhow!("--progress {p}: must be a finite number from 0 to 1"));
+    }
+    Ok(Some((kind, p)))
+}
+
 fn layout(args: &[String]) -> Result<(Vec<MonitorInfo>, Config)> {
     match opt(args, "--fixture")? {
         Some(n) => fixtures::by_name(&n).ok_or_else(|| anyhow!("unknown fixture {n}")),
@@ -86,9 +108,14 @@ pub fn render_png(args: &[String]) -> Result<()> {
     let hour = parse_hour(args)?;
     let renderer = opt(args, "--renderer")?.unwrap_or_else(|| "pixel".into());
     let out = PathBuf::from(opt(args, "--out")?.unwrap_or_else(|| "target/render".into()));
+    let visitor = parse_visitor(args)?;
     let (monitors, cfg) = layout(args)?;
     let world = World::build(&monitors, &cfg);
-    let sim = Sim::new(world.clone(), seed, (secs * STEP_HZ as f64) as u64);
+    let step = (secs * STEP_HZ as f64) as u64;
+    let sim = match visitor {
+        Some((kind, p)) => Sim::with_forced_visit(world.clone(), seed, step, kind, p),
+        None => Sim::new(world.clone(), seed, step),
+    };
     std::fs::create_dir_all(&out)?;
     let mut frames = Vec::new();
     for (i, s) in world.screens.iter().enumerate() {
@@ -659,6 +686,23 @@ mod tests {
         }
         assert!(USAGE.contains("--hour H"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn visitor_and_progress_are_checked_and_documented() {
+        let out = std::env::temp_dir().join("fishlock-cli-visitor").display().to_string();
+        let run = |extra: &[&str]| {
+            let mut v = vec!["--fixture", "tiny", "--secs", "0", "--out", out.as_str()];
+            v.extend_from_slice(extra);
+            render_png(&a(&v))
+        };
+        for ok in [&["--visitor", "whale"][..], &["--visitor", "turtle", "--progress", "0"], &["--visitor", "whale", "--progress", "1"], &["--visitor", "turtle", "--progress", "0.25"]] {
+            assert!(run(ok).is_ok(), "{ok:?}");
+        }
+        for bad in [&["--visitor", "shark"][..], &["--visitor"], &["--progress", "0.5"], &["--visitor", "whale", "--progress", "1.5"], &["--visitor", "whale", "--progress", "-0.1"], &["--visitor", "whale", "--progress", "NaN"], &["--visitor", "whale", "--progress", "inf"], &["--visitor", "whale", "--progress", "x"], &["--visitor", "whale", "--progress"]] {
+            assert!(run(bad).is_err(), "{bad:?}");
+        }
+        assert!(USAGE.contains("--visitor whale|turtle [--progress P]"));
     }
 
     #[test]

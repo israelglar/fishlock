@@ -1,6 +1,7 @@
 //! Seeded placement of the tank's set pieces (spec section 3, step 1), and the floor plan the
 //! later steps (animals, reef, plants) reserve their room from.
 use super::floor_plan::FloorPlan;
+use super::visitors::Visit;
 use super::{fnv, shuffle};
 use super::reef::{build_reef, Boulder, Coral, CoralKind};
 use crate::rng::{mix, Rng};
@@ -85,6 +86,8 @@ pub struct Scene {
     pub crab: Option<(f64, f64)>,
     /// Bubble vents: one at the chest, the others on free floor.
     pub vents: Vec<f64>,
+    /// The whales and turtles of this segment, ascending by start.
+    pub visits: Vec<Visit>,
 }
 
 impl Scene {
@@ -566,6 +569,14 @@ impl Scene {
                 f(h, b);
             }
             None => fnv(h, 0),
+        }
+        fnv(h, self.visits.len() as u64);
+        for v in &self.visits {
+            fnv(h, v.kind as u64);
+            fnv(h, v.start_step);
+            f(h, v.y);
+            fnv(h, u64::from(v.left_to_right));
+            f(h, v.bob);
         }
     }
 }
@@ -1313,8 +1324,8 @@ mod tests {
         }
         let w = world_of("row3");
         let base = new_scene(&w, 5, 0);
-        assert!(!base.scene.corals.is_empty() && !base.scene.boulders.is_empty() && !base.scene.anemones.is_empty() && !base.scene.eels.is_empty() && base.scene.crab.is_some());
-        let edits: [(&str, fn(&mut Scene)); 12] = [
+        assert!(!base.scene.corals.is_empty() && !base.scene.boulders.is_empty() && !base.scene.anemones.is_empty() && !base.scene.eels.is_empty() && base.scene.crab.is_some() && !base.scene.visits.is_empty());
+        let edits: [(&str, fn(&mut Scene)); 17] = [
             ("piece scale", |s| s.pieces[0].scale += 0.1),
             ("piece seed", |s| s.pieces[0].seed ^= 1),
             ("piece flip", |s| s.pieces[0].flip = !s.pieces[0].flip),
@@ -1327,6 +1338,11 @@ mod tests {
             ("eel", |s| s.eels[0] += 1.0),
             ("crab", |s| s.crab.as_mut().unwrap().0 += 1.0),
             ("palette", |s| s.corals[0].palette = (s.corals[0].palette + 1) % 6),
+            ("visit kind", |s| s.visits[0].kind = if s.visits[0].kind == crate::sim::VisitorKind::Whale { crate::sim::VisitorKind::Turtle } else { crate::sim::VisitorKind::Whale }),
+            ("visit start", |s| s.visits[0].start_step += 1),
+            ("visit y", |s| s.visits[0].y += 1.0),
+            ("visit direction", |s| s.visits[0].left_to_right ^= true),
+            ("visit bob", |s| s.visits[0].bob += 1.0),
         ];
         for (what, edit) in edits {
             let mut st = new_scene(&w, 5, 0);

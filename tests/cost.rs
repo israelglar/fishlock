@@ -1,7 +1,8 @@
 use fishlock::fixtures;
 use fishlock::render::pixel::PixelRenderer;
 use fishlock::render::{Framebuffer, Renderer, Viewport};
-use fishlock::sim::Sim;
+use fishlock::sim::{forced_visit, Sim, VisitorKind};
+use std::sync::Arc;
 use fishlock::world::World;
 use std::time::Instant;
 
@@ -27,12 +28,32 @@ struct Run {
     ms: Vec<f64>,
 }
 
+/// What crosses the tank during a run.
+#[derive(Clone, Copy)]
+enum Crossing {
+    /// Nothing: the limits are defined for frames without a visitor, so the scene's own visits are cleared.
+    None,
+    /// One whale or turtle, 10% of the screen's width inside its left edge when the run starts.
+    Visitor(VisitorKind),
+}
+
 /// `FRAMES` frames of screen `i` of `docked`, after one warm-up frame.
-fn run(world: &World, i: usize, seed: u64, start: u64, hour: f64) -> Run {
+fn run(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossing: Crossing) -> Run {
     let s = &world.screens[i];
     let vp = Viewport::new(s, s.px.w, s.px.h);
     let area = (s.px.w * s.px.h) as f64;
     let mut sim = Sim::new(world.clone(), seed, start);
+    let mut scene = (*sim.state.scene).clone();
+    scene.visits.clear();
+    if let Crossing::Visitor(kind) = crossing {
+        // The visit that is at the right place at `start`: its crossing began `offset` steps before.
+        let half = kind.extent().half_w;
+        let t = &sim.state.terrain;
+        let x0 = s.visible.x + 0.1 * s.visible.w;
+        let p = (x0 - (t.x_min - half)) / (t.x_max - t.x_min + 2.0 * half);
+        scene.visits.push(forced_visit(world, t, kind, p, start).0);
+    }
+    sim.state.scene = Arc::new(scene);
     let mut r = PixelRenderer::default();
     r.prepare(world, &vp);
     let mut fb = Framebuffer::new(s.px.w, s.px.h);
@@ -67,7 +88,7 @@ fn damage_and_draw_time_stay_inside_the_cost_gates() {
                 let limit = if external { EXTERNAL_MAX } else { LAPTOP_MAX };
                 let mut best: Option<Run> = None;
                 for _ in 0..REPEATS {
-                    let r = run(&world, i, seed, start, hour);
+                    let r = run(&world, i, seed, start, hour, Crossing::None);
                     let p99 = |r: &Run| r.ms[r.ms.len() * 99 / 100];
                     if best.as_ref().is_none_or(|b| p99(&r) < p99(b)) {
                         best = Some(r);
@@ -84,6 +105,46 @@ fn damage_and_draw_time_stay_inside_the_cost_gates() {
                 }
                 if p99 > DRAW_P99_MS {
                     failures.push(format!("hour {hour} seed {seed} screen {i}: draw p99 {p99:.2} ms over {DRAW_P99_MS}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A whale and a turtle crossing the docked externals (and the laptop) cost more than the quiet tank,
+/// by design: no mean limit, but a visitor must never push a frame to the full-frame fallback and
+/// drawing must stay fast.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing test: run with --release")]
+fn a_visitor_crossing_stays_inside_the_frame_and_time_gates() {
+    let (m, c) = fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    println!("visitor hour seed screen |  mean%  worst%  rects | median ms   p99 ms");
+    let mut failures = Vec::new();
+    for (name, kind) in [("whale ", VisitorKind::Whale), ("turtle", VisitorKind::Turtle)] {
+        for hour in [12.0, 23.0] {
+            for (k, &start) in STARTS.iter().enumerate().take(3) {
+                let seed = k as u64 + 1;
+                for (i, s) in world.screens.iter().enumerate() {
+                    let external = s.px.w == 2560 && s.px.h == 1440;
+                    let mut best: Option<Run> = None;
+                    for _ in 0..REPEATS {
+                        let r = run(&world, i, seed, start, hour, Crossing::Visitor(kind));
+                        let p99 = |r: &Run| r.ms[r.ms.len() * 99 / 100];
+                        if best.as_ref().is_none_or(|b| p99(&r) < p99(b)) {
+                            best = Some(r);
+                        }
+                    }
+                    let r = best.unwrap();
+                    let (med, p99) = (r.ms[r.ms.len() / 2], r.ms[r.ms.len() * 99 / 100]);
+                    println!("{name} {hour:4} {seed:4} {i:6} {}| {:6.2} {:7.1} {:6} | {med:9.2} {p99:8.2}", if external { "ext " } else { "lap " }, r.mean * 100.0, r.worst * 100.0, r.rects);
+                    if external && r.worst >= FULL_FRAME {
+                        failures.push(format!("{name} hour {hour} seed {seed} screen {i}: a frame changed {:.0}% (full-frame fallback)", r.worst * 100.0));
+                    }
+                    if p99 > DRAW_P99_MS {
+                        failures.push(format!("{name} hour {hour} seed {seed} screen {i}: draw p99 {p99:.2} ms over {DRAW_P99_MS}"));
+                    }
                 }
             }
         }
