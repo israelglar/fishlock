@@ -86,7 +86,7 @@ fn confine(t: &Terrain, f: &mut Fish, prev: V2) {
     f.vel = f.vel * -1.0;
 }
 
-fn step_fish(world: &Terrain, s: &mut State) {
+fn step_fish(terrain: &Terrain, s: &mut State) {
     let n = s.fish.len();
     let mut acc = Vec::with_capacity(n);
     for i in 0..n {
@@ -114,7 +114,7 @@ fn step_fish(world: &Terrain, s: &mut State) {
         if mates > 0.0 && fi.species == 0 {
             a = a + coh * (0.6 / mates) + (ali * (1.0 / mates) - fi.vel) * 0.8;
         }
-        acc.push(a + avoid(world, fi.pos, fi.len));
+        acc.push(a + avoid(terrain, fi.pos, fi.len));
     }
     for (f, a) in s.fish.iter_mut().zip(acc) {
         let wander = V2::new(s.rng.range(-20.0, 20.0), s.rng.range(-12.0, 12.0));
@@ -126,18 +126,18 @@ fn step_fish(world: &Terrain, s: &mut State) {
         let max_vy = 0.6 * f.vel.len();
         f.vel.y = f.vel.y.clamp(-max_vy, max_vy);
         f.pos = f.pos + f.vel * DT;
-        confine(world, f, prev);
+        confine(terrain, f, prev);
     }
 }
 
-fn step_bubbles(world: &Terrain, s: &mut State) {
+fn step_bubbles(terrain: &Terrain, s: &mut State) {
     for i in 0..s.vents.len() {
         if s.rng.f64() < DT / 1.5 {
             let x = s.vents[i] + s.rng.range(-3.0, 3.0);
             let r = s.rng.range(1.0, 2.5);
             let phase = s.rng.range(0.0, std::f64::consts::TAU);
-            let pos = V2::new(x, world.ground(x) - 2.0);
-            if !world.solid(pos.x, pos.y) {
+            let pos = V2::new(x, terrain.ground(x) - 2.0);
+            if !terrain.solid(pos.x, pos.y) {
                 s.bubbles.push(Bubble { pos, r, phase });
             }
         }
@@ -147,7 +147,7 @@ fn step_bubbles(world: &Terrain, s: &mut State) {
         b.pos.y -= 45.0 * DT;
         b.pos.x += (t * 3.0 + b.phase).sin() * 6.0 * DT;
     }
-    s.bubbles.retain(|b| b.pos.y > world.surface + b.r && !world.solid(b.pos.x, b.pos.y));
+    s.bubbles.retain(|b| b.pos.y > terrain.surface + b.r && !terrain.solid(b.pos.x, b.pos.y));
 }
 
 #[cfg(test)]
