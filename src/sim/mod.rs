@@ -3,6 +3,7 @@ mod bottom;
 mod depth;
 mod floor_plan;
 mod place;
+mod plants;
 mod population;
 mod reef;
 mod scene;
@@ -14,6 +15,7 @@ mod water;
 pub use bottom::{Crab, Eel};
 pub use floor_plan::FloorPlan;
 pub use place::{Piece, PieceKind, Scene};
+pub use plants::{Plant, PlantKind};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
 pub use scene::{new_scene, new_scene_with};
 pub use species::{Species, SpeciesSpec};
@@ -74,14 +76,6 @@ impl Fish {
 pub struct Bubble {
     pub pos: V2,
     pub r: f64,
-    pub phase: f64,
-}
-
-#[derive(Clone, Debug)]
-pub struct Plant {
-    pub x: f64,
-    pub base_y: f64,
-    pub height: f64,
     pub phase: f64,
 }
 
@@ -155,7 +149,12 @@ impl State {
             fnv(&mut h, b.pos.y.to_bits());
         }
         for p in &self.plants {
-            fnv(&mut h, p.x.to_bits());
+            fnv(&mut h, p.kind as u64);
+            for v in [p.x, p.base_y, p.height, p.phase] {
+                fnv(&mut h, v.to_bits());
+            }
+            fnv(&mut h, u64::from(p.palette));
+            fnv(&mut h, p.seed);
         }
         for e in &self.eels {
             fnv(&mut h, e.out.to_bits());

@@ -48,14 +48,15 @@ impl PixelRenderer {
         let art = self.art;
         for p in &state.plants {
             let n = ((p.height * vp.ppm_y) / f64::from(art)).round().max(1.0).min(2000.0) as i32;
-            let sway = state.plant_sway(p);
+            // Giants sway about 25 mm at the tip, whatever their height.
+            let sway = (state.plant_sway(p) * p.height).clamp(-25.0, 25.0);
             let (bx, _) = vp.to_px(V2::new(p.x, p.base_y));
             let root = Self::cell(bx, art);
             // The stem starts on the column's first solid row, so it is planted in the sand.
             let base = first_solid_row(&state.terrain, vp, art, root);
             for i in 0..n {
                 let fr = f64::from(i) / f64::from(n);
-                let x = Self::cell(bx + sway * p.height * fr * fr * vp.ppm_x, art);
+                let x = Self::cell(bx + sway * fr * fr * vp.ppm_x, art);
                 let y = base - i;
                 let col = if (i / 3) % 2 == 0 { PLANT_A } else { PLANT_B };
                 let t = frame.t(frame.row_y(y));
