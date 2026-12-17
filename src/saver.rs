@@ -91,13 +91,11 @@ pub fn run(window: u32) -> Result<()> {
     conn.flush()?;
     let monitors = monitors::query(&conn, target.root)?;
     let cfg = Config::load_default().unwrap_or_else(|e| {
-        eprintln!("fishlock: bad layout config, using fallback: {e:#}");
+        eprintln!("fishlock: bad layout config, using automatic placement: {e:#}");
         Config::default()
     });
     let world = World::build(&monitors, &cfg);
-    for w in crate::world::layout_warnings(&monitors, &cfg) {
-        eprintln!("fishlock: {w}");
-    }
+    eprintln!("fishlock: layout: {}", world.source);
     let Some(idx) = pick_screen(&world, &target.rect) else {
         return idle(&conn, &term, "window matches no monitor");
     };

@@ -11,7 +11,7 @@ use x11rb::connection::Connection as _;
 
 pub const USAGE: &str = "usage:
   fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
-  fishlock monitors             print monitors, EDID keys and a layout.toml draft
+  fishlock monitors             print monitors, EDID keys and a layout.toml profile draft
   fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--renderer pixel|calibrate] [--out DIR]
   fishlock state-hash --fixture NAME --seed N --step S
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
@@ -111,15 +111,18 @@ fn live_layout() -> Result<(Vec<MonitorInfo>, Config)> {
     ))
 }
 
-pub fn print_layout(monitors: &[MonitorInfo], world: &World, cfg: &Config) {
-    for w in crate::world::layout_warnings(monitors, cfg) {
-        println!("# WARNING: {w}");
-    }
-    println!("# Monitors (root px, EDID mm, EDID key):");
+/// The `monitors` report as text: monitors, how they were placed, refused profiles, and a
+/// pasteable profile. Built as a string so tests can parse the block back.
+fn layout_text(monitors: &[MonitorInfo], cfg: &Config) -> String {
+    use std::fmt::Write as _;
     let mut sorted = monitors.to_vec();
     sorted.sort_by_key(|m| (m.x, m.y));
+    let placement = crate::layout::place(&sorted, cfg);
+    let mut o = String::new();
+    let _ = writeln!(o, "# Monitors (root px, EDID mm, EDID key):");
     for m in &sorted {
-        println!(
+        let _ = writeln!(
+            o,
             "#   {}x{}+{}+{}  {}x{} mm  {}",
             m.w_px,
             m.h_px,
@@ -130,33 +133,41 @@ pub fn print_layout(monitors: &[MonitorInfo], world: &World, cfg: &Config) {
             m.edid.as_deref().unwrap_or("<no EDID>")
         );
     }
-    println!("# Resolved layout; paste into ~/.config/fishlock/layout.toml and edit:");
-    for (i, (m, s)) in sorted.iter().zip(&world.screens).enumerate() {
-        let rank = sorted[..i].iter().filter(|o| o.edid == m.edid).count();
-        let b = [
-            s.visible.x - s.outer.x,
-            s.outer.right() - s.visible.right(),
-            s.visible.y - s.outer.y,
-            s.outer.bottom() - s.visible.bottom(),
-        ];
-        // A monitor without EDID cannot be matched: comment the whole block out so pasting stays valid TOML.
-        let p = if m.edid.is_some() { "" } else { "# " };
-        println!();
-        match &m.edid {
-            Some(_) => {}
-            None => println!("# no EDID: cannot be matched, uses fallback"),
-        }
-        println!("{p}[[screen]]");
-        if let Some(k) = &m.edid {
-            println!("match = {{ edid = \"{k}\", x_order = {rank} }}");
-        }
-        println!("{p}origin_mm = [{:.1}, {:.1}]", s.visible.x, s.visible.y);
-        println!("{p}size_mm = [{:.1}, {:.1}]", s.visible.w, s.visible.h);
-        println!(
-            "{p}bezel_mm = [{:.1}, {:.1}, {:.1}, {:.1}]",
-            b[0], b[1], b[2], b[3]
-        );
+    let _ = writeln!(o, "# Layout: {}", placement.source);
+    for (name, why) in &placement.rejected {
+        let _ = writeln!(o, "# Profile \"{name}\" not used: {why}");
     }
+    // A profile must name every monitor by EDID and cannot hold a mirror, so such a setup can
+    // never be matched: comment the block out so pasting it stays valid TOML.
+    let never = if sorted.iter().any(|m| m.edid.is_none()) {
+        Some("a monitor has no EDID, so no profile can match this setup")
+    } else if placement.screens.iter().any(|s| s.mirror) {
+        Some("a mirrored screen cannot be matched by a profile")
+    } else {
+        None
+    };
+    let p = if never.is_some() { "# " } else { "" };
+    let _ = writeln!(o, "# Resolved layout; paste into ~/.config/fishlock/layout.toml and edit:");
+    if let Some(why) = never {
+        let _ = writeln!(o, "# Not usable as a profile: {why}.");
+    }
+    let _ = writeln!(o, "\n{p}[[layout]]\n{p}name = \"my-desk\"");
+    for (i, (m, s)) in sorted.iter().zip(&placement.screens).enumerate() {
+        let rank = sorted[..i].iter().filter(|o| o.edid == m.edid).count();
+        let [l, r, t, b] = s.bezel;
+        let _ = writeln!(o, "\n{p}[[layout.screen]]");
+        if let Some(k) = &m.edid {
+            let _ = writeln!(o, "{p}match = {{ edid = \"{k}\", x_order = {rank} }}");
+        }
+        let _ = writeln!(o, "{p}origin_mm = [{:.1}, {:.1}]", s.visible.x, s.visible.y);
+        let _ = writeln!(o, "{p}size_mm = [{:.1}, {:.1}]", s.visible.w, s.visible.h);
+        let _ = writeln!(o, "{p}bezel_mm = [{l:.1}, {r:.1}, {t:.1}, {b:.1}]");
+    }
+    o
+}
+
+pub fn print_layout(monitors: &[MonitorInfo], cfg: &Config) {
+    print!("{}", layout_text(monitors, cfg));
 }
 
 pub fn monitors() -> Result<()> {
@@ -170,11 +181,11 @@ pub fn monitors() -> Result<()> {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
-            println!("# WARNING: layout.toml: {msg}; showing fallback layout");
+            println!("# WARNING: layout.toml: {msg}; showing automatic placement");
             Config::default()
         }
     };
-    print_layout(&m, &World::build(&m, &cfg), &cfg);
+    print_layout(&m, &cfg);
     Ok(())
 }
 
@@ -194,12 +205,9 @@ pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
     let cfg = Config::load_default()?;
     let world = World::build(&monitors, &cfg);
     if calibrate {
-        // print_layout starts with the layout warnings.
-        print_layout(&monitors, &world, &cfg);
+        print_layout(&monitors, &cfg);
     } else {
-        for w in crate::world::layout_warnings(&monitors, &cfg) {
-            println!("# WARNING: {w}");
-        }
+        println!("fishlock: layout: {}", world.source);
     }
     let epoch = crate::sim::now_ns();
     let seed = epoch ^ 0x9E37_79B9_7F4A_7C15;
@@ -319,6 +327,54 @@ mod tests {
         for bad in ["-1", "NaN", "inf", "x"] {
             assert!(parse_secs(&a(&["--secs", bad]), 30.0).is_err(), "{bad}");
         }
+    }
+
+    fn sorted_fixture(name: &str) -> Vec<MonitorInfo> {
+        let (mut ms, _) = fixtures::by_name(name).unwrap();
+        ms.sort_by_key(|m| (m.x, m.y));
+        ms
+    }
+
+    #[test]
+    fn printed_block_is_accepted_as_a_profile() {
+        for name in ["wide-right", "docked"] {
+            let ms = sorted_fixture(name);
+            let auto = crate::layout::place(&ms, &Config::default());
+            let text = layout_text(&ms, &Config::default());
+            let cfg = Config::parse(&text).unwrap_or_else(|e| panic!("{name}: {e}\n{text}"));
+            let p = crate::layout::place(&ms, &cfg);
+            assert_eq!(p.source, crate::layout::Source::Profile("my-desk".into()), "{name}\n{text}");
+            for (a, b) in p.screens.iter().zip(&auto.screens) {
+                let (u, v) = (a.visible, b.visible);
+                for (x, y) in [(u.x, v.x), (u.y, v.y), (u.w, v.w), (u.h, v.h)].into_iter().chain(a.bezel.into_iter().zip(b.bezel)) {
+                    assert!((x - y).abs() < 0.06, "{name}: {x} vs {y}\n{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn text_names_the_source_and_rejected_profiles() {
+        let cfg = Config::parse("[[screen]]\nmatch = { edid = \"NOP-0000-00000000\" }\norigin_mm = [0, 0]").unwrap();
+        let text = layout_text(&sorted_fixture("mobile"), &cfg);
+        assert!(text.contains("# Layout: automatic"), "{text}");
+        assert!(text.contains("# Profile \"default\" not used: no monitor for NOP-0000-00000000"), "{text}");
+    }
+
+    #[test]
+    fn block_is_commented_out_when_a_profile_could_never_match() {
+        let mut ms = sorted_fixture("docked");
+        ms[2].edid = None;
+        let text = layout_text(&ms, &Config::default());
+        assert!(text.contains("# [[layout]]") && text.contains("# [[layout.screen]]"), "{text}");
+        assert!(text.contains("EDID"), "{text}");
+        assert!(Config::parse(&text).unwrap().profiles().is_empty());
+        // A mirrored screen is the same: it cannot be matched either.
+        let mut ms = sorted_fixture("mobile");
+        ms.push(ms[0].clone());
+        let text = layout_text(&ms, &Config::default());
+        assert!(text.contains("# [[layout]]") && text.contains("mirror"), "{text}");
+        assert!(Config::parse(&text).unwrap().profiles().is_empty());
     }
 
     #[test]

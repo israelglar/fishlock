@@ -1,6 +1,6 @@
-use crate::config::{Config, ScreenCfg};
+use crate::config::Config;
 use crate::geom::{RectMm, RectPx};
-use crate::layout::{assign_idx, mm_per_px, size_or};
+use crate::layout::{self, Source};
 use crate::monitors::MonitorInfo;
 
 /// Height of the visible ground strip above a screen's visible bottom edge.
@@ -14,6 +14,8 @@ pub struct Screen {
     pub visible: RectMm,
     /// Visible area grown by bezels.
     pub outer: RectMm,
+    /// Shows the same pixels as another screen, so it adds nothing to the tank.
+    pub mirror: bool,
 }
 
 impl Screen {
@@ -29,89 +31,25 @@ pub struct World {
     pub surface: f64,
     pub x_min: f64,
     pub x_max: f64,
-}
-
-/// Config entry per monitor (monitors sorted left-to-right).
-fn assign<'a>(ms: &[MonitorInfo], cfg: &'a Config) -> Vec<Option<&'a ScreenCfg>> {
-    assign_idx(ms, &cfg.screen).into_iter().map(|o| o.map(|e| &cfg.screen[e])).collect()
-}
-
-/// Human-readable problems with how `cfg` maps onto the live monitors.
-pub fn layout_warnings(monitors: &[MonitorInfo], cfg: &Config) -> Vec<String> {
-    let mut ms = monitors.to_vec();
-    ms.sort_by_key(|m| (m.x, m.y));
-    let assigned = assign_idx(&ms, &cfg.screen);
-    let mut out = Vec::new();
-    if !cfg.screen.is_empty() {
-        for (m, a) in ms.iter().zip(&assigned) {
-            if a.is_none() {
-                out.push(format!(
-                    "monitor at +{}+{} (EDID {}) has no layout entry; using fallback position (it will not line up with configured screens)",
-                    m.x,
-                    m.y,
-                    m.edid.as_deref().unwrap_or("none")
-                ));
-            }
-        }
-    }
-    for (e, c) in cfg.screen.iter().enumerate() {
-        if assigned.contains(&Some(e)) {
-            continue;
-        }
-        let n = e + 1;
-        let key = c.matcher.edid.as_str();
-        let connected = ms.iter().filter(|m| m.edid.as_deref() == Some(key)).count();
-        if connected == 0 {
-            out.push(format!("layout entry #{n}: no connected monitor has EDID {key} (undocked?)"));
-            continue;
-        }
-        match c.matcher.x_order {
-            Some(k) if k >= connected => out.push(format!(
-                "layout entry #{n}: x_order {k} but only {connected} connected monitor(s) have EDID {key}"
-            )),
-            Some(k) => {
-                let j = assigned.iter().flatten().copied().find(|&j| {
-                    cfg.screen[j].matcher.edid == key && cfg.screen[j].matcher.x_order == Some(k)
-                });
-                match j {
-                    Some(j) => out.push(format!("layout entry #{n}: x_order {k} already used by entry #{}", j + 1)),
-                    None => out.push(format!("layout entry #{n} (edid {key}, x_order {k}) matched no monitor")),
-                }
-            }
-            None => out.push(format!(
-                "layout entry #{n}: more entries without x_order than connected monitors with EDID {key}"
-            )),
-        }
-    }
-    out
+    /// How the screens were placed.
+    pub source: Source,
 }
 
 impl World {
+    /// Placement is `layout::place` (a matching profile, else automatic), so the world never
+    /// mixes configured and unconfigured screens.
     pub fn build(monitors: &[MonitorInfo], cfg: &Config) -> World {
         let mut ms = monitors.to_vec();
         ms.sort_by_key(|m| (m.x, m.y));
-        let assigned = assign(&ms, cfg);
-        // One shared fallback scale: the lowest DPI, so fallback screens never overlap.
-        let scale = ms.iter().map(mm_per_px).fold(0.0, f64::max);
+        let placement = layout::place(&ms, cfg);
         let screens: Vec<Screen> = ms
             .iter()
-            .zip(assigned)
-            .map(|(m, c)| {
-                let px = RectPx::new(m.x, m.y, m.w_px, m.h_px);
-                let size = [size_or(m.w_mm, m.w_px, scale), size_or(m.h_mm, m.h_px, scale)];
-                match c {
-                    Some(c) => {
-                        let [w, h] = c.size_mm.unwrap_or(size);
-                        let visible = RectMm { x: c.origin_mm[0], y: c.origin_mm[1], w, h };
-                        let [l, r, t, b] = c.bezel_mm;
-                        Screen { px, visible, outer: visible.grow(l, r, t, b) }
-                    }
-                    None => {
-                        let visible =
-                            RectMm { x: m.x as f64 * scale, y: m.y as f64 * scale, w: size[0], h: size[1] };
-                        Screen { px, visible, outer: visible }
-                    }
-                }
+            .zip(&placement.screens)
+            .map(|(m, p)| Screen {
+                px: RectPx::new(m.x, m.y, m.w_px, m.h_px),
+                visible: p.visible,
+                outer: p.outer(),
+                mirror: p.mirror,
             })
             .collect();
         let (surface, x_min, x_max) = if screens.is_empty() {
@@ -123,7 +61,7 @@ impl World {
                 screens.iter().map(|s| s.outer.right()).fold(f64::NEG_INFINITY, f64::max),
             )
         };
-        World { screens, surface, x_min, x_max }
+        World { screens, surface, x_min, x_max, source: placement.source }
     }
 
     /// Screen with the lowest outer bottom among those whose outer rect spans x.
@@ -223,20 +161,27 @@ mod tests {
 
     #[test]
     fn x_order_breaks_identical_edid_tie() {
+        // Complete profile; the sizes differ so we can tell which entry each monitor got.
         let cfg = Config::parse(
             r#"
             [[screen]]
             match = { edid = "EXT-2700-00000001", x_order = 1 }
-            origin_mm = [0, 0]
+            origin_mm = [613, 0]
+            size_mm = [500, 336]
             [[screen]]
             match = { edid = "EXT-2700-00000001", x_order = 0 }
-            origin_mm = [613, 0]
+            origin_mm = [0, 0]
+            size_mm = [597, 336]
+            [[screen]]
+            match = { edid = "LAP-0001-00000000" }
+            origin_mm = [740, 460]
             "#,
         )
         .unwrap();
         let w = World::build(&fixtures::docked(), &cfg);
-        assert_eq!(w.screens[0].visible.x, 613.0); // leftmost in X got x_order 0
-        assert_eq!(w.screens[1].visible.x, 0.0);
+        assert_eq!(w.source, Source::Profile("default".into()));
+        assert_eq!(w.screens[0].visible.w, 597.0); // leftmost in X got x_order 0
+        assert_eq!(w.screens[1].visible.w, 500.0);
     }
 
     #[test]
@@ -249,6 +194,9 @@ mod tests {
             [[screen]]
             match = { edid = "EXT-2700-00000001" }
             origin_mm = [613, 0]
+            [[screen]]
+            match = { edid = "LAP-0001-00000000" }
+            origin_mm = [740, 460]
             "#,
         )
         .unwrap();
@@ -258,11 +206,44 @@ mod tests {
     }
 
     #[test]
+    fn config_missing_a_monitor_is_not_used() {
+        // The laptop has no entry: the whole profile is refused, nothing is mixed in.
+        let cfg = Config::parse(
+            r#"
+            [[screen]]
+            match = { edid = "EXT-2700-00000001", x_order = 0 }
+            origin_mm = [1000, 1000]
+            [[screen]]
+            match = { edid = "EXT-2700-00000001", x_order = 1 }
+            origin_mm = [1613, 1000]
+            "#,
+        )
+        .unwrap();
+        let w = World::build(&fixtures::docked(), &cfg);
+        assert_eq!(w.source, Source::Auto);
+        assert_eq!(w.screens[0].visible.x, 0.0);
+    }
+
+    #[test]
+    fn mirror_is_flagged_and_changes_nothing_else() {
+        let mut ms = fixtures::docked();
+        let plain = World::build(&ms, &Config::default());
+        ms.push(MonitorInfo { edid: None, ..ms[0].clone() });
+        let w = World::build(&ms, &Config::default());
+        assert_eq!(w.screens.iter().filter(|s| s.mirror).count(), 1);
+        assert!(plain.screens.iter().all(|s| !s.mirror));
+        let (a, b) = (crate::sim::new_scene(&plain, 5, 0), crate::sim::new_scene(&w, 5, 0));
+        assert_eq!(a.plants.len(), b.plants.len());
+    }
+
+    #[test]
     fn mobile_fallback_uses_edid_size() {
         let w = World::build(&fixtures::mobile(), &Config::default());
         assert_eq!(w.screens.len(), 1);
+        assert_eq!(w.source, Source::Auto);
         assert_eq!(w.screens[0].visible, RectMm { x: 0.0, y: 0.0, w: 344.0, h: 215.0 });
-        assert_eq!(w.screens[0].outer, w.screens[0].visible);
+        // Automatic placement assumes an 8 mm bezel all round.
+        assert_eq!(w.screens[0].outer, RectMm { x: -8.0, y: -8.0, w: 360.0, h: 231.0 });
     }
 
     #[test]
@@ -317,7 +298,8 @@ mod tests {
         let w = World::build(&fixtures::mobile(), &Config::default());
         assert_eq!(w.floor(100.0), 190.0);
         assert!(w.shown(100.0));
-        assert!((w.water_area_mm2() - 344.0 * 190.0).abs() < 400.0);
+        // Shown columns hold water down to 190 mm, the two hidden 8 mm bezel columns down to 223 mm; the surface is -8.
+        assert!((w.water_area_mm2() - (344.0 * 198.0 + 16.0 * 231.0)).abs() < 400.0);
     }
 
     #[test]
@@ -369,82 +351,5 @@ mod tests {
         let m2 = MonitorInfo { x: 0, y: 1000, w_px: 1000, h_px: 1000, w_mm: 100.0, h_mm: 300.0, edid: None };
         let w = World::build(&[m, m2], &Config::default());
         assert!(w.screens[0].visible.bottom() <= w.screens[1].visible.y);
-    }
-
-    #[test]
-    fn warnings_none_when_everything_matches() {
-        assert!(layout_warnings(&fixtures::docked(), &fixtures::docked_config()).is_empty());
-        assert!(layout_warnings(&fixtures::docked(), &Config::default()).is_empty());
-    }
-
-    #[test]
-    fn warns_about_monitor_without_entry() {
-        let cfg = Config::parse(
-            r#"
-[[screen]]
-match = { edid = "EXT-2700-00000001", x_order = 0 }
-origin_mm = [0, 0]
-[[screen]]
-match = { edid = "EXT-2700-00000001", x_order = 1 }
-origin_mm = [613, 0]
-"#,
-        )
-        .unwrap();
-        let w = layout_warnings(&fixtures::docked(), &cfg);
-        assert_eq!(w.len(), 1, "{w:?}");
-        assert!(w[0].contains("+2560+1440") && w[0].contains("LAP-0001-00000000") && w[0].contains("no layout entry"));
-    }
-
-    #[test]
-    fn warns_about_duplicate_x_order() {
-        let cfg = Config::parse(
-            r#"
-[[screen]]
-match = { edid = "EXT-2700-00000001", x_order = 0 }
-origin_mm = [0, 0]
-[[screen]]
-match = { edid = "EXT-2700-00000001", x_order = 0 }
-origin_mm = [613, 0]
-[[screen]]
-match = { edid = "LAP-0001-00000000" }
-origin_mm = [740, 460]
-"#,
-        )
-        .unwrap();
-        let w = layout_warnings(&fixtures::docked(), &cfg);
-        assert_eq!(w.len(), 2, "{w:?}");
-        assert!(w.iter().any(|s| s.contains("entry #2: x_order 0 already used by entry #1")), "{w:?}");
-        assert!(w.iter().any(|s| s.contains("monitor at +2560+0") && s.contains("no layout entry")), "{w:?}");
-    }
-
-    #[test]
-    fn warns_about_unknown_edid() {
-        let cfg = Config::parse(
-            r#"
-[[screen]]
-match = { edid = "NOP-0000-00000000" }
-origin_mm = [0, 0]
-"#,
-        )
-        .unwrap();
-        let w = layout_warnings(&fixtures::mobile(), &cfg);
-        assert!(w.iter().any(|s| s.contains("entry #1: no connected monitor has EDID NOP-0000-00000000 (undocked?)")), "{w:?}");
-    }
-
-    #[test]
-    fn warns_about_out_of_range_x_order() {
-        let cfg = Config::parse(
-            r#"
-[[screen]]
-match = { edid = "EXT-2700-00000001", x_order = 5 }
-origin_mm = [0, 0]
-"#,
-        )
-        .unwrap();
-        let w = layout_warnings(&fixtures::docked(), &cfg);
-        assert!(
-            w.iter().any(|s| s.contains("entry #1: x_order 5 but only 2 connected monitor(s) have EDID EXT-2700-00000001")),
-            "{w:?}"
-        );
     }
 }

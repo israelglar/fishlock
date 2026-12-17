@@ -14,6 +14,17 @@ pub enum Source {
     SharedScale,
 }
 
+/// The part after `layout: ` in the saver's one-line log and in `fishlock monitors`.
+impl std::fmt::Display for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Source::Profile(n) => write!(f, "profile \"{n}\""),
+            Source::Auto => write!(f, "automatic"),
+            Source::SharedScale => write!(f, "shared scale (automatic placement overlapped)"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedScreen {
     pub visible: RectMm,
@@ -37,7 +48,7 @@ pub struct Placement {
     pub rejected: Vec<(String, String)>,
 }
 
-pub(crate) fn mm_per_px(m: &MonitorInfo) -> f64 {
+fn mm_per_px(m: &MonitorInfo) -> f64 {
     let ax = |mm: f64, px: i32| if mm > 0.0 && px > 0 { Some(mm / px as f64) } else { None };
     match (ax(m.w_mm, m.w_px), ax(m.h_mm, m.h_px)) {
         (Some(a), Some(b)) => a.max(b),
@@ -46,7 +57,7 @@ pub(crate) fn mm_per_px(m: &MonitorInfo) -> f64 {
     }
 }
 
-pub(crate) fn size_or(mm: f64, px: i32, scale: f64) -> f64 {
+fn size_or(mm: f64, px: i32, scale: f64) -> f64 {
     if mm > 0.0 { mm } else { px as f64 * scale }
 }
 
@@ -213,7 +224,7 @@ fn finish(vis: Vec<Option<RectMm>>, bezel: [f64; 4], mirror: &[Option<usize>]) -
 }
 
 /// Index into `screens` per monitor (monitors sorted left-to-right).
-pub(crate) fn assign_idx(ms: &[MonitorInfo], screens: &[ScreenCfg]) -> Vec<Option<usize>> {
+fn assign_idx(ms: &[MonitorInfo], screens: &[ScreenCfg]) -> Vec<Option<usize>> {
     let mut out: Vec<Option<usize>> = vec![None; ms.len()];
     let mut keys: Vec<&str> = Vec::new();
     for m in ms {
@@ -384,6 +395,13 @@ mod tests {
 
     fn assert_no_overlap(p: &Placement) {
         assert!(!overlaps(&p.screens), "overlap in {p:?}");
+    }
+
+    #[test]
+    fn source_displays_as_the_log_line_tail() {
+        assert_eq!(Source::Profile("default".into()).to_string(), "profile \"default\"");
+        assert_eq!(Source::Auto.to_string(), "automatic");
+        assert_eq!(Source::SharedScale.to_string(), "shared scale (automatic placement overlapped)");
     }
 
     #[test]

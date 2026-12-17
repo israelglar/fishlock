@@ -17,7 +17,19 @@ pub const SPECIES: [Species; 3] = [
 ];
 
 fn shown_width(world: &World) -> f64 {
-    world.screens.iter().map(|s| s.visible.w).sum()
+    world.screens.iter().filter(|s| !s.mirror).map(|s| s.visible.w).sum()
+}
+
+/// Some shown column has water. Hidden bezel columns count as water too, so they must not decide.
+fn has_shown_water(world: &World) -> bool {
+    let mut x = world.x_min + 0.5;
+    while x < world.x_max {
+        if world.shown(x) && world.floor(x) > world.surface {
+            return true;
+        }
+        x += 1.0;
+    }
+    false
 }
 
 fn random_shown_x(world: &World, rng: &mut Rng) -> f64 {
@@ -46,7 +58,7 @@ fn random_water_point(world: &World, rng: &mut Rng, margin: f64) -> V2 {
 
 pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
     let mut rng = Rng::new(mix(seed, segment));
-    if world.screens.is_empty() || world.water_area_mm2() <= 0.0 {
+    if world.screens.is_empty() || !has_shown_water(world) {
         return State { segment, local_step: 0, fish: Vec::new(), bubbles: Vec::new(), plants: Vec::new(), vents: Vec::new(), rng };
     }
     let area_m2 = world.water_area_mm2() / 1e6;
