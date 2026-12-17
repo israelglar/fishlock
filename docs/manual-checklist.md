@@ -47,7 +47,7 @@ before the lock. Empty file: no such process; check `ps -eo comm | grep -i displ
 
 ### Save a profile if the bottoms do not line up
 
-1. `fishlock monitors` and copy the `[[layout]]` block to `~/.config/fishlock/layout.toml`.
+1. `fishlock monitors`, and add its `[[layout]]` block at the end of `~/.config/fishlock/layout.toml` (keep what is there).
 2. Change `origin_mm = [x, y]`: the second number moves that screen vertically (more is lower).
 3. Check on the real screens (this takes them over): `fishlock calibrate --secs 30`.
 4. Run `fishlock monitors` again; the `# Layout:` line should now say `profile "<name>"`.
