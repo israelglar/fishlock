@@ -1,5 +1,6 @@
 use super::place::{build_scene, shown_width};
-use super::{Fish, Plant, Scene, State};
+use super::reef::SAND_SKIRT;
+use super::{Fish, Piece, Plant, Scene, State};
 use crate::geom::V2;
 use crate::rng::{mix, Rng};
 use crate::terrain::Terrain;
@@ -43,11 +44,14 @@ fn random_shown_x(world: &World, rng: &mut Rng) -> f64 {
 }
 
 /// Open water about 10 mm straight above the root and, for a plant, rock-free 3 mm to either side
-/// at that height, so a root or a vent never sits under a wall overhang. Bounded retries;
-/// None when none fits (the item is skipped).
-fn random_open_ground_x(world: &World, terrain: &Terrain, rng: &mut Rng, side: f64) -> Option<f64> {
+/// at that height, so a root or a vent never sits under a wall overhang, and `clear(x)` holds.
+/// Bounded retries; None when none fits (the item is skipped).
+fn random_open_ground_x(world: &World, terrain: &Terrain, rng: &mut Rng, side: f64, clear: &dyn Fn(f64) -> bool) -> Option<f64> {
     for _ in 0..50 {
         let x = random_shown_x(world, rng);
+        if !clear(x) {
+            continue;
+        }
         let g = terrain.ground(x);
         let open = (1..=10).all(|d| {
             let y = g - f64::from(d);
@@ -83,6 +87,18 @@ fn random_water_point(world: &World, terrain: &Terrain, rng: &mut Rng) -> Option
     water_point_with_margin(world, terrain, rng, 30.0, 1000)
         .or_else(|| water_point_with_margin(world, terrain, rng, 15.0, 300))
         .or_else(|| water_point_with_margin(world, terrain, rng, 6.0, 300))
+}
+
+/// x-ranges the props draw in, mm: pieces' footprints, boulders with the sand heaped at their
+/// feet, and what each coral draws.
+fn prop_ranges(scene: &Scene) -> Vec<(f64, f64)> {
+    let mut v: Vec<(f64, f64)> = scene.pieces.iter().map(Piece::span).collect();
+    v.extend(scene.boulders.iter().map(|b| (b.x - b.rx - SAND_SKIRT, b.x + b.rx + SAND_SKIRT)));
+    v.extend(scene.corals.iter().map(|c| {
+        let b = c.bounds();
+        (c.x - b.left, c.x + b.right)
+    }));
+    v
 }
 
 pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
@@ -125,8 +141,11 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
     let shown = shown_width(world);
     let n_plants = ((shown / 80.0).round() as usize).clamp(3, 14);
     let mut plants = Vec::with_capacity(n_plants);
+    // A plant's root cell is drawn over what stands in its column: roots keep out of the props.
+    let props = prop_ranges(&scene);
+    let off_props = |x: f64| props.iter().all(|&(a, b)| x < a || x > b);
     for _ in 0..n_plants {
-        let Some(x) = random_open_ground_x(world, &terrain, &mut rng, 3.0) else { continue };
+        let Some(x) = random_open_ground_x(world, &terrain, &mut rng, 3.0, &off_props) else { continue };
         let base_y = terrain.ground(x);
         let height = rng.range(40.0, 140.0).min(base_y - world.surface - 30.0).max(10.0);
         plants.push(Plant { x, base_y, height, phase: rng.range(0.0, std::f64::consts::TAU) });
@@ -175,6 +194,41 @@ mod tests {
         let wanted = plants_wanted + vents;
         assert!(items * 100 >= wanted * 95, "{items} of {wanted}");
         assert!(bad.is_empty(), "{} under rock, e.g. {:?}", bad.len(), &bad[..bad.len().min(5)]);
+    }
+
+    /// Where the props stand, written from the finished scene: pieces' footprints, boulders' ellipses
+    /// and what each coral draws.
+    fn prop_ranges(sc: &Scene) -> Vec<(f64, f64, String)> {
+        let mut v: Vec<(f64, f64, String)> = sc.pieces.iter().map(|p| (p.x - p.kind.footprint().0 / 2.0, p.x + p.kind.footprint().0 / 2.0, format!("{:?}", p.kind))).collect();
+        v.extend(sc.boulders.iter().map(|b| (b.x - b.rx, b.x + b.rx, "boulder".to_string())));
+        v.extend(sc.corals.iter().map(|c| (c.x - c.bounds().left, c.x + c.bounds().right, format!("{:?} coral", c.kind))));
+        v
+    }
+
+    #[test]
+    fn plants_do_not_root_in_front_of_a_prop() {
+        // A v1 plant's root cell is drawn over whatever stands there: a green speck on a hull.
+        let (mut kept, seeds) = (0usize, 100u64);
+        let wanted_each = |w: &World| ((shown_width(w) / 80.0).round() as usize).clamp(3, 14);
+        for name in ["docked", "row3", "wide-right", "under-seam", "mobile"] {
+            let world = world_of(name);
+            let mut total = 0usize;
+            for seed in 0..seeds {
+                let s = new_scene(&world, seed, 0);
+                let props = prop_ranges(&s.scene);
+                for p in &s.plants {
+                    total += 1;
+                    if let Some(r) = props.iter().find(|r| p.x >= r.0 && p.x <= r.1) {
+                        panic!("{name} seed {seed}: plant root {:.1} inside {} {:.1}..{:.1}", p.x, r.2, r.0, r.1);
+                    }
+                }
+            }
+            if name == "docked" {
+                kept = total * 100 / (wanted_each(&world) * seeds as usize);
+            }
+        }
+        // Not many plants are lost for it (docked: at least 75% of the wanted ones are still placed).
+        assert!(kept >= 75, "docked keeps only {kept}% of its plants");
     }
 
     #[test]
