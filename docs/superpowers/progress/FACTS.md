@@ -42,3 +42,8 @@
 - Damage is cheapest when all of a creature changes on the same 10 Hz step; a halo's dither only costs when its centre or level changes.
 - zsh does not split `$R args` stored in a variable: put render loops in a `bash` script.
 - Timings drift between runs on this laptop (0.22 s and 0.33 s for the same replay): compare with `~/.cargo/bin/fishlock.prev` before blaming a change.
+- `Env::sees` checks x only. Anything anchored to a ground row and clamped to the canvas shows up as a ghost on the screen above: return when the row is
+  past the canvas height.
+- The fast-forward gate (`tests/budget.rs`, 0.5 s) can fail at 0.6 s on battery with other jobs running; the older binaries are as slow then.
+- To find `pub` items nobody uses, compile the crate as one binary in a scratch copy: rustc then reports them.
+- In `layout.toml` the first matching profile wins and the top-level `[[screen]]` list comes first, so a `[[layout]]` block added for a desk it already covers is ignored.
