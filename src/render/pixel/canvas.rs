@@ -235,7 +235,7 @@ impl Canvas {
 }
 
 /// JS `Math.round`: halves go up.
-fn round_half_up(v: f64) -> f64 {
+pub(crate) fn round_half_up(v: f64) -> f64 {
     (v + 0.5).floor()
 }
 

@@ -13,6 +13,7 @@ pub const USAGE: &str = "usage:
   fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
   fishlock monitors             print monitors, EDID keys and a layout.toml profile draft
   fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--renderer pixel|calibrate] [--out DIR]
+  fishlock render-png --sheet [--out DIR]   fish contact sheet (every species, frame and facing) as sheet.png
   fishlock state-hash --fixture NAME --seed N --step S
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
   fishlock calibrate [--secs N] alignment grid on every monitor (takes over displays)
@@ -73,6 +74,13 @@ fn layout(args: &[String]) -> Result<(Vec<MonitorInfo>, Config)> {
 }
 
 pub fn render_png(args: &[String]) -> Result<()> {
+    if args.iter().any(|a| a == "--sheet") {
+        let out = PathBuf::from(opt(args, "--out")?.unwrap_or_else(|| "target/render".into()));
+        std::fs::create_dir_all(&out)?;
+        write_png(&out.join("sheet.png"), &render::pixel::fish::sheet())?;
+        println!("wrote sheet.png to {}", out.display());
+        return Ok(());
+    }
     let seed: u64 = parse_opt(args, "--seed")?.unwrap_or(7);
     let secs = parse_secs(args, 30.0)?;
     let hour = parse_hour(args)?;
@@ -650,6 +658,17 @@ mod tests {
             assert!(render_png(&a(&["--fixture", "tiny", "--secs", "0", "--hour", ok, "--out", out])).is_ok(), "--hour {ok}");
         }
         assert!(USAGE.contains("--hour H"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sheet_writes_one_png_and_needs_no_fixture() {
+        let dir = std::env::temp_dir().join(format!("fishlock-sheet-{}", std::process::id()));
+        let out = dir.to_str().unwrap();
+        assert!(render_png(&a(&["--sheet", "--out", out])).is_ok());
+        assert!(dir.join("sheet.png").metadata().unwrap().len() > 1000);
+        assert!(render_png(&a(&["--sheet", "--out"])).is_err());
+        assert!(USAGE.contains("--sheet"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

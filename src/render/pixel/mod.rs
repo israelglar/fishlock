@@ -1,16 +1,15 @@
 pub mod backdrop;
 pub mod canvas;
+pub mod fish;
 pub mod frame;
 pub mod ground;
 pub mod light;
 pub mod props;
 pub mod ridges;
-pub mod sprites;
 
 use self::backdrop::{art_px, build, first_solid_row};
 use self::canvas::Canvas;
 use self::light::{hex, Light};
-use self::sprites::SPRITES;
 use crate::geom::{RectPx, V2};
 use crate::render::damage::FULL_FRAME_RATIO;
 use crate::render::{Framebuffer, Renderer, Viewport};
@@ -75,23 +74,11 @@ impl PixelRenderer {
     }
 
     fn fish(&self, c: &mut Canvas, state: &State, vp: &Viewport, light: &Light, frame: &frame::Frame) {
-        let art = self.art;
-        for (i, f) in state.fish.iter().enumerate() {
-            let sp = &SPRITES[(f.species as usize).min(SPRITES.len() - 1)];
+        let art = f64::from(self.art);
+        let depth = |cy: i32| frame.t(frame.row_y(cy));
+        for f in &state.fish {
             let (x, y) = vp.to_px(f.pos);
-            let (w, h) = (sp.w as i32, sp.h as i32);
-            let (x0, y0) = (Self::cell(x - f64::from(w * art) / 2.0, art), Self::cell(y - f64::from(h * art) / 2.0, art));
-            let frame_no = ((state.local_step / 6 + i as u64) % 2) as usize;
-            let mirror = f.vel.x < 0.0;
-            for sy in 0..sp.h {
-                for sx in 0..sp.w {
-                    let src_x = if mirror { sp.w - 1 - sx } else { sx };
-                    if let Some(col) = sp.pixel(src_x, sy, frame_no) {
-                        let (cx, cy) = (x0 + sx as i32, y0 + sy as i32);
-                        c.put_far(cx, cy, light.lit(hex(col), frame.t(frame.row_y(cy)), 0.0));
-                    }
-                }
-            }
+            fish::draw(c, f, state.time(), x / art, y / art, light, &depth);
         }
     }
 
@@ -206,7 +193,7 @@ impl PixelRenderer {
 mod tests {
     use super::*;
     use crate::fixtures;
-    use crate::sim::{Fish, Sim, SEGMENT_STEPS};
+    use crate::sim::{Fish, Sim, Species, SEGMENT_STEPS};
 
     fn world_of(name: &str) -> World {
         let (m, c) = fixtures::by_name(name).unwrap();
@@ -371,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn fish_pass_behind_rock_and_sand() {
+    fn fish_swim_in_front_of_rock_and_sand() {
         let world = world_of("mobile");
         let vp = vp_of(&world, 0);
         let mut sim = Sim::new(world.clone(), 3, 0);
@@ -382,7 +369,7 @@ mod tests {
         sim.state.scene = std::sync::Arc::new(crate::sim::Scene::default());
         let x = vp.screen.visible.x + vp.screen.visible.w / 2.0;
         let g = sim.state.terrain.ground(x);
-        let fish_at = |y: f64| Fish { pos: V2::new(x, y), vel: V2::new(30.0, 0.0), species: 2, school: 2, len: 33.0 };
+        let fish_at = |y: f64| Fish { pos: V2::new(x, y), vel: V2::new(30.0, 0.0), species: Species::Idol, school: 2, len: 36.0, facing: 1.0, phase: 0.0 };
         let draw = |sim: &Sim| {
             let mut r = PixelRenderer::default();
             r.prepare(&world, &vp);
@@ -394,21 +381,11 @@ mod tests {
         let (bd, cur) = draw(&sim);
         let drawn = (0..bd.h).flat_map(|y| (0..bd.w).map(move |x| (x, y))).filter(|&(x, y)| cur.get(x, y) != bd.get(x, y)).count();
         assert!(drawn > 20, "control fish not drawn: {drawn}");
-        // Sunk into the sand: every near cell keeps the backdrop colour.
+        // Sunk into the sand it is still drawn: fish swim in front of the terrain now.
         sim.state.fish[0] = fish_at(g + 10.0);
         let (bd, cur) = draw(&sim);
-        let mut near = 0;
-        for y in 0..bd.h {
-            for x in 0..bd.w {
-                if bd.is_near(x, y) {
-                    near += 1;
-                    assert_eq!(cur.get(x, y), bd.get(x, y), "near cell ({x},{y}) was painted over");
-                }
-            }
-        }
-        assert!(near > 100);
-        let hidden = (0..bd.h).flat_map(|y| (0..bd.w).map(move |x| (x, y))).filter(|&(x, y)| cur.get(x, y) != bd.get(x, y)).count();
-        assert!(hidden < drawn, "fish in the sand should be mostly hidden: {hidden} vs {drawn}");
+        let over_near = (0..bd.h).flat_map(|y| (0..bd.w).map(move |x| (x, y))).filter(|&(x, y)| bd.is_near(x, y) && cur.get(x, y) != bd.get(x, y)).count();
+        assert!(over_near > 20, "fish in the sand should be drawn over it: {over_near}");
     }
 
     #[test]

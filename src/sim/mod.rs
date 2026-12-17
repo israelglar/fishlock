@@ -3,12 +3,14 @@ mod floor_plan;
 mod place;
 mod reef;
 mod scene;
+mod species;
 mod step;
 
 pub use floor_plan::FloorPlan;
 pub use place::{Piece, PieceKind, Scene};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
-pub use scene::{new_scene, Species, SPECIES};
+pub use scene::new_scene;
+pub use species::{Species, SpeciesSpec};
 
 use crate::geom::V2;
 use crate::rng::Rng;
@@ -27,9 +29,14 @@ pub const PLANT_DIV: u64 = STEP_HZ / 10;
 pub struct Fish {
     pub pos: V2,
     pub vel: V2,
-    pub species: u8,
+    pub species: Species,
     pub school: u8,
     pub len: f64,
+    /// Which way it points and how far round it has turned: -1 (left) .. 1 (right). The renderer
+    /// squashes the sprite by |facing| while it turns.
+    pub facing: f64,
+    /// Swim-frame offset, 0..9, so neighbours do not beat their tails together.
+    pub phase: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -95,7 +102,7 @@ impl State {
         fnv(&mut h, self.scene_seed);
         fnv(&mut h, self.local_step);
         for f in &self.fish {
-            for v in [f.pos.x, f.pos.y, f.vel.x, f.vel.y] {
+            for v in [f.pos.x, f.pos.y, f.vel.x, f.vel.y, f.facing, f.phase] {
                 fnv(&mut h, v.to_bits());
             }
         }

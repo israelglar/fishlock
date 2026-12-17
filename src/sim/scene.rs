@@ -1,24 +1,13 @@
 use super::place::{build_scene, shown_width};
 use super::reef::SAND_SKIRT;
-use super::{Fish, Piece, Plant, Scene, State};
+use super::{Fish, Piece, Plant, Scene, Species, State};
 use crate::geom::V2;
 use crate::rng::{mix, Rng};
 use crate::terrain::Terrain;
 use crate::world::World;
 use std::sync::Arc;
 
-pub struct Species {
-    pub len: f64,
-    pub min_speed: f64,
-    pub max_speed: f64,
-}
-
-/// Lengths match the pixel sprites (sprite width in art px × 1.5 mm).
-pub const SPECIES: [Species; 3] = [
-    Species { len: 18.0, min_speed: 25.0, max_speed: 70.0 }, // small schooling
-    Species { len: 24.0, min_speed: 20.0, max_speed: 55.0 }, // medium
-    Species { len: 33.0, min_speed: 15.0, max_speed: 40.0 }, // large loner
-];
+const PHASE_LANE: u64 = 0xF15B_0001;
 
 /// Some shown column has water. Hidden bezel columns count as water too, so they must not decide.
 fn has_shown_water(world: &World, terrain: &Terrain) -> bool {
@@ -127,18 +116,22 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
     let area_m2 = world.water_area_mm2() / 1e6;
     let n = ((area_m2 * 24.0).round() as usize).clamp(4, 12);
     let mut fish = Vec::with_capacity(n);
+    // Own lane: the swim phase must not shift where the plants go.
+    let mut phase_rng = Rng::new(mix(scene_seed, PHASE_LANE));
     for i in 0..n {
-        let species: u8 = match i % 4 {
-            0 | 1 => 0,
-            2 => 1,
-            _ => 2,
+        // v1's three kinds; `school` keeps their numbering.
+        let (school, species): (u8, Species) = match i % 4 {
+            0 | 1 => (0, Species::Tetra),
+            2 => (1, Species::Clown),
+            _ => (2, Species::Idol),
         };
-        let sp = &SPECIES[species as usize];
+        let sp = species.spec();
         let Some(pos) = random_water_point(world, &terrain, &mut rng) else { continue };
         let flip = if rng.f64() < 0.5 { 0.0 } else { std::f64::consts::PI };
         let angle = rng.range(-0.4, 0.4) + flip;
-        let speed = (sp.min_speed + sp.max_speed) / 2.0;
-        fish.push(Fish { pos, vel: V2::new(angle.cos(), angle.sin()) * speed, species, school: species, len: sp.len });
+        let vel = V2::new(angle.cos(), angle.sin()) * sp.speed;
+        let facing = if vel.x < 0.0 { -1.0 } else { 1.0 };
+        fish.push(Fish { pos, vel, species, school, len: sp.len(), facing, phase: phase_rng.range(0.0, 9.0) });
     }
     let shown = shown_width(world);
     let n_plants = ((shown / 80.0).round() as usize).clamp(3, 14);
