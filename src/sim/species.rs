@@ -29,8 +29,8 @@ pub struct SpeciesSpec {
 }
 
 /// Slowest and fastest a fish goes, as a share of its cruise speed (the mockup's clamp).
-const MIN_SPEED: f64 = 0.65;
-const MAX_SPEED: f64 = 1.35;
+pub const MIN_SPEED: f64 = 0.65;
+pub const MAX_SPEED: f64 = 1.35;
 
 const fn spec(body: f64, tail: f64, height: f64, speed_art: f64) -> SpeciesSpec {
     SpeciesSpec { body, tail, height, speed: speed_art * ART_MM }

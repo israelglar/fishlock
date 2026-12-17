@@ -369,7 +369,7 @@ mod tests {
         sim.state.scene = std::sync::Arc::new(crate::sim::Scene::default());
         let x = vp.screen.visible.x + vp.screen.visible.w / 2.0;
         let g = sim.state.terrain.ground(x);
-        let fish_at = |y: f64| Fish { pos: V2::new(x, y), vel: V2::new(30.0, 0.0), species: Species::Idol, school: 2, len: 36.0, facing: 1.0, phase: 0.0 };
+        let fish_at = |y: f64| Fish { school: 2, ..Fish::new(Species::Idol, V2::new(x, y), V2::new(30.0, 0.0)) };
         let draw = |sim: &Sim| {
             let mut r = PixelRenderer::default();
             r.prepare(&world, &vp);

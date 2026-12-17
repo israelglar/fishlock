@@ -410,7 +410,7 @@ mod tests {
     use crate::geom::V2;
 
     fn fish(sp: Species, facing: f64) -> Fish {
-        Fish { pos: V2::ZERO, vel: V2::new(facing, 0.0), species: sp, school: 0, len: sp.spec().len(), facing, phase: 0.0 }
+        Fish { facing, ..Fish::new(sp, V2::ZERO, V2::new(facing, 0.0)) }
     }
 
     fn light() -> Light {

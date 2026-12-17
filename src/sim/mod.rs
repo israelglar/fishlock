@@ -1,6 +1,7 @@
 //! Pure deterministic tank. No X, no clock reads (except `now_ns`, used by callers), no HashMap.
 mod floor_plan;
 mod place;
+mod population;
 mod reef;
 mod scene;
 mod species;
@@ -9,10 +10,10 @@ mod step;
 pub use floor_plan::FloorPlan;
 pub use place::{Piece, PieceKind, Scene};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
-pub use scene::new_scene;
+pub use scene::{new_scene, new_scene_with};
 pub use species::{Species, SpeciesSpec};
 
-use crate::geom::V2;
+use crate::geom::{RectMm, V2};
 use crate::rng::Rng;
 use crate::terrain::Terrain;
 use crate::world::World;
@@ -30,13 +31,34 @@ pub struct Fish {
     pub pos: V2,
     pub vel: V2,
     pub species: Species,
-    pub school: u8,
+    /// 0 = swims alone, else the id (1..) of the school it belongs to.
+    pub school: u16,
     pub len: f64,
     /// Which way it points and how far round it has turned: -1 (left) .. 1 (right). The renderer
     /// squashes the sprite by |facing| while it turns.
     pub facing: f64,
     /// Swim-frame offset, 0..9, so neighbours do not beat their tails together.
     pub phase: f64,
+    /// This fish's own cruise speed, mm/s: its species' speed varied 0.85..1.15, so a school is not in lockstep.
+    pub cruise: f64,
+    /// Where it lives: it spawns inside and (from the motion rules on) stays inside.
+    pub home: RectMm,
+    /// Steps left in which it is out of sight (behind a bezel or a piece).
+    pub hidden_steps: u32,
+    /// Steering force of the last step, kept for the rules that read it.
+    pub force: V2,
+}
+
+/// A home that holds everything: for fish placed by hand.
+const UNBOUNDED: RectMm = RectMm { x: -1e6, y: -1e6, w: 2e6, h: 2e6 };
+
+impl Fish {
+    /// A loner of `species` at its species' cruise speed, with no home limit.
+    pub fn new(species: Species, pos: V2, vel: V2) -> Fish {
+        let sp = species.spec();
+        let facing = if vel.x < 0.0 { -1.0 } else { 1.0 };
+        Fish { pos, vel, species, school: 0, len: sp.len(), facing, phase: 0.0, cruise: sp.speed, home: UNBOUNDED, hidden_steps: 0, force: V2::ZERO }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -102,9 +124,16 @@ impl State {
         fnv(&mut h, self.scene_seed);
         fnv(&mut h, self.local_step);
         for f in &self.fish {
-            for v in [f.pos.x, f.pos.y, f.vel.x, f.vel.y, f.facing, f.phase] {
+            for v in [f.pos.x, f.pos.y, f.vel.x, f.vel.y, f.facing, f.phase, f.len, f.cruise, f.force.x, f.force.y] {
                 fnv(&mut h, v.to_bits());
             }
+            for v in [f.home.x, f.home.y, f.home.w, f.home.h] {
+                fnv(&mut h, v.to_bits());
+            }
+            fnv(&mut h, f.species as u64);
+            
+            fnv(&mut h, u64::from(f.school));
+            fnv(&mut h, u64::from(f.hidden_steps));
         }
         for b in &self.bubbles {
             fnv(&mut h, b.pos.x.to_bits());
@@ -133,13 +162,19 @@ pub fn now_ns() -> u64 {
 pub struct Sim {
     world: World,
     seed: u64,
+    /// Test hook: total fish, kept across segment changes.
+    population: Option<usize>,
     pub state: State,
 }
 
 impl Sim {
     pub fn new(world: World, seed: u64, step: u64) -> Sim {
-        let state = new_scene(&world, seed, step / SEGMENT_STEPS);
-        let mut sim = Sim { world, seed, state };
+        Sim::with_population(world, seed, step, None)
+    }
+
+    pub fn with_population(world: World, seed: u64, step: u64, population: Option<usize>) -> Sim {
+        let state = new_scene_with(&world, seed, step / SEGMENT_STEPS, population);
+        let mut sim = Sim { world, seed, population, state };
         sim.advance_to(step);
         sim
     }
@@ -150,7 +185,7 @@ impl Sim {
         let local = step % SEGMENT_STEPS;
         let mut reset = false;
         if seg != self.state.segment || local < self.state.local_step {
-            self.state = new_scene(&self.world, self.seed, seg);
+            self.state = new_scene_with(&self.world, self.seed, seg, self.population);
             reset = true;
         }
         while self.state.local_step < local {
@@ -212,9 +247,11 @@ mod tests {
 
     #[test]
     fn fish_count_scales_with_area() {
-        assert_eq!(Sim::new(docked(), 1, 0).state.fish.len(), 12);
+        // The swimmers' counts are pinned in population.rs; the residents come on top.
+        let docked = Sim::new(docked(), 1, 0).state.fish.len();
         let (m, c) = fixtures::by_name("mobile").unwrap();
-        assert_eq!(Sim::new(World::build(&m, &c), 1, 0).state.fish.len(), 4);
+        let mobile = Sim::new(World::build(&m, &c), 1, 0).state.fish.len();
+        assert!(docked > 4 * mobile, "docked {docked}, mobile {mobile}");
     }
 
     #[test]

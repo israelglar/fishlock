@@ -1,13 +1,10 @@
 use super::place::{build_scene, shown_width};
 use super::reef::SAND_SKIRT;
-use super::{Fish, Piece, Plant, Scene, Species, State};
-use crate::geom::V2;
+use super::{population, Piece, Plant, Scene, State};
 use crate::rng::{mix, Rng};
 use crate::terrain::Terrain;
 use crate::world::World;
 use std::sync::Arc;
-
-const PHASE_LANE: u64 = 0xF15B_0001;
 
 /// Some shown column has water. Hidden bezel columns count as water too, so they must not decide.
 fn has_shown_water(world: &World, terrain: &Terrain) -> bool {
@@ -53,31 +50,6 @@ fn random_open_ground_x(world: &World, terrain: &Terrain, rng: &mut Rng, side: f
     None
 }
 
-/// Open water with `margin` of clearance below and to both sides (walls, cliffs).
-fn water_point_with_margin(world: &World, terrain: &Terrain, rng: &mut Rng, margin: f64, tries: usize) -> Option<V2> {
-    for _ in 0..tries {
-        let x = random_shown_x(world, rng);
-        let lo = world.surface + margin;
-        let hi = terrain.ground(x) - margin;
-        if hi > lo {
-            let y = rng.range(lo, hi);
-            let side = margin / 3.0;
-            if !terrain.solid(x, y) && !terrain.solid(x - side, y) && !terrain.solid(x + side, y) {
-                return Some(V2::new(x, y));
-            }
-        }
-    }
-    None
-}
-
-/// Margin 30 mm, then 15, then 6 on very short screens. None when no water is that deep:
-/// the caller skips that fish rather than put it in rock.
-fn random_water_point(world: &World, terrain: &Terrain, rng: &mut Rng) -> Option<V2> {
-    water_point_with_margin(world, terrain, rng, 30.0, 1000)
-        .or_else(|| water_point_with_margin(world, terrain, rng, 15.0, 300))
-        .or_else(|| water_point_with_margin(world, terrain, rng, 6.0, 300))
-}
-
 /// x-ranges the props draw in, mm: pieces' footprints, boulders with the sand heaped at their
 /// feet, and what each coral draws.
 fn prop_ranges(world: &World, scene: &Scene) -> Vec<(f64, f64)> {
@@ -93,6 +65,11 @@ fn prop_ranges(world: &World, scene: &Scene) -> Vec<(f64, f64)> {
 }
 
 pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
+    new_scene_with(world, seed, segment, None)
+}
+
+/// `population` forces the total fish count (a test hook); None is the usual count for the water.
+pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option<usize>) -> State {
     let scene_seed = mix(seed, segment);
     let mut rng = Rng::new(scene_seed);
     let mut terrain = Terrain::new(world, scene_seed);
@@ -113,26 +90,7 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
     // Before anything stands on the ground: pieces flatten it under themselves.
     let scene = Arc::new(build_scene(world, &mut terrain, scene_seed));
     let terrain = Arc::new(terrain);
-    let area_m2 = world.water_area_mm2() / 1e6;
-    let n = ((area_m2 * 24.0).round() as usize).clamp(4, 12);
-    let mut fish = Vec::with_capacity(n);
-    // Own lane: the swim phase must not shift where the plants go.
-    let mut phase_rng = Rng::new(mix(scene_seed, PHASE_LANE));
-    for i in 0..n {
-        // v1's three kinds; `school` keeps their numbering.
-        let (school, species): (u8, Species) = match i % 4 {
-            0 | 1 => (0, Species::Tetra),
-            2 => (1, Species::Clown),
-            _ => (2, Species::Idol),
-        };
-        let sp = species.spec();
-        let Some(pos) = random_water_point(world, &terrain, &mut rng) else { continue };
-        let flip = if rng.f64() < 0.5 { 0.0 } else { std::f64::consts::PI };
-        let angle = rng.range(-0.4, 0.4) + flip;
-        let vel = V2::new(angle.cos(), angle.sin()) * sp.speed;
-        let facing = if vel.x < 0.0 { -1.0 } else { 1.0 };
-        fish.push(Fish { pos, vel, species, school, len: sp.len(), facing, phase: phase_rng.range(0.0, 9.0) });
-    }
+    let fish = population::spawn(world, &terrain, &scene, scene_seed, population);
     let shown = shown_width(world);
     let n_plants = ((shown / 80.0).round() as usize).clamp(3, 14);
     let mut plants = Vec::with_capacity(n_plants);

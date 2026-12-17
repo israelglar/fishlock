@@ -1,4 +1,5 @@
-use super::{Bubble, Fish, Species, State, DT};
+use super::species::{MAX_SPEED, MIN_SPEED};
+use super::{Bubble, Fish, State, DT};
 use crate::geom::V2;
 use crate::terrain::Terrain;
 
@@ -101,7 +102,7 @@ fn step_fish(terrain: &Terrain, s: &mut State) {
             let fj = &s.fish[j];
             let d = fj.pos - fi.pos;
             let dist = d.len();
-            if fj.school == fi.school && dist < 150.0 {
+            if fi.school != 0 && fj.school == fi.school && dist < 150.0 {
                 coh = coh + d;
                 ali = ali + fj.vel;
                 mates += 1.0;
@@ -112,18 +113,17 @@ fn step_fish(terrain: &Terrain, s: &mut State) {
             }
         }
         let mut a = sep * 4.0;
-        if mates > 0.0 && fi.species == Species::Tetra {
+        if mates > 0.0 {
             a = a + coh * (0.6 / mates) + (ali * (1.0 / mates) - fi.vel) * 0.8;
         }
         acc.push(a + avoid(terrain, fi.pos, fi.len));
     }
     for (f, a) in s.fish.iter_mut().zip(acc) {
         let wander = V2::new(s.rng.range(-20.0, 20.0), s.rng.range(-12.0, 12.0));
-        let sp = f.species.spec();
         let prev = f.pos;
         f.vel = f.vel + (a + wander) * DT;
         let v = f.vel.len();
-        f.vel = if v > 1e-9 { f.vel * (v.clamp(sp.min_speed(), sp.max_speed()) / v) } else { V2::new(sp.min_speed(), 0.0) };
+        f.vel = if v > 1e-9 { f.vel * (v.clamp(f.cruise * MIN_SPEED, f.cruise * MAX_SPEED) / v) } else { V2::new(f.cruise * MIN_SPEED, 0.0) };
         let max_vy = 0.6 * f.vel.len();
         f.vel.y = f.vel.y.clamp(-max_vy, max_vy);
         f.pos = f.pos + f.vel * DT;
@@ -157,7 +157,7 @@ fn step_bubbles(terrain: &Terrain, s: &mut State) {
 mod tests {
     use super::*;
     use crate::fixtures;
-    use crate::sim::Sim;
+    use crate::sim::{Sim, Species};
     use crate::world::World;
 
     fn world_of(name: &str) -> World {
@@ -182,7 +182,7 @@ mod tests {
         let prev = V2::new(c.x + c.low_side * (d + 2.5), y);
         assert!(clear(&t, prev), "fixture point must start in water");
         let vel = V2::new(-c.low_side * 55.0, 33.0);
-        let mut f = Fish { pos: prev + vel * DT * 3.0, vel, species: Species::Tetra, school: 0, len: 22.5, facing: 1.0, phase: 0.0 };
+        let mut f = Fish::new(Species::Tetra, prev + vel * DT * 3.0, vel);
         confine(&t, &mut f, prev);
         assert!(f.pos.y >= y - 5.0, "teleported up: {:?}", f.pos);
         assert!(!t.solid(f.pos.x, f.pos.y), "in solid: {:?}", f.pos);
@@ -204,7 +204,7 @@ mod tests {
                     continue;
                 }
                 let prev = V2::new(x, t.ground(x) - 2.5);
-                let mut f = Fish { pos: V2::new(x + 2.0, prev.y), vel: V2::new(60.0, 0.0), species: Species::Tetra, school: 0, len: 22.5, facing: 1.0, phase: 0.0 };
+                let mut f = Fish::new(Species::Tetra, V2::new(x + 2.0, prev.y), V2::new(60.0, 0.0));
                 if !clear(&t, prev) || clear(&t, f.pos) {
                     continue; // not a case where the step runs into the rise
                 }
@@ -224,7 +224,7 @@ mod tests {
         let world = world_of("docked");
         let t = Terrain::new(&world, 1);
         let prev = V2::new(300.0, 100.0);
-        let mut f = Fish { pos: V2::new(f64::NAN, 100.0), vel: V2::new(1.0, 1.0), species: Species::Tetra, school: 0, len: 22.5, facing: 1.0, phase: 0.0 };
+        let mut f = Fish::new(Species::Tetra, V2::new(f64::NAN, 100.0), V2::new(1.0, 1.0));
         confine(&t, &mut f, prev);
         assert_eq!(f.pos, prev);
     }
