@@ -51,23 +51,10 @@ struct Cx<'a> {
     views: Vec<RectMm>,
 }
 
-fn overlap(a: &RectMm, b: &RectMm) -> Option<RectMm> {
-    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
-    let (w, h) = (a.right().min(b.right()) - x, a.bottom().min(b.bottom()) - y);
-    (w > 0.0 && h > 0.0).then_some(RectMm { x, y, w, h })
-}
-
-fn bounds(rects: impl Iterator<Item = RectMm>) -> Option<RectMm> {
-    rects.reduce(|a, b| {
-        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-        RectMm { x, y, w: a.right().max(b.right()) - x, h: a.bottom().max(b.bottom()) - y }
-    })
-}
-
 impl Cx<'_> {
     /// Some screen shows this point (half-open rects).
     fn in_view(&self, p: V2) -> bool {
-        self.views.iter().any(|v| p.x >= v.x && p.x < v.right() && p.y >= v.y && p.y < v.bottom())
+        self.views.iter().any(|v| v.contains(p))
     }
 
     /// Water a school member may start in: shown, with a little room to the ground and walls.
@@ -82,7 +69,7 @@ impl Cx<'_> {
         let parts: Vec<(RectMm, f64)> = self
             .views
             .iter()
-            .filter_map(|v| overlap(v, home))
+            .filter_map(|v| v.intersect(home))
             .map(|r| (r, r.w * (r.h - GROUND_MM).max(0.2 * r.h)))
             .collect();
         let total: f64 = parts.iter().map(|p| p.1).sum();
@@ -93,12 +80,7 @@ impl Cx<'_> {
         for &m in margins {
             let (mut best, mut found): (Option<(V2, f64)>, usize) = (None, 0);
             for _ in 0..TRIES {
-                let mut left = rng.f64() * total;
-                let r = parts.iter().find(|p| {
-                    left -= p.1;
-                    left < 0.0
-                });
-                let r = r.unwrap_or(&parts[parts.len() - 1]).0;
+                let Some(&r) = rng.weighted(&parts) else { break };
                 let x = rng.range(r.x, r.right());
                 let (lo, hi) = (r.y.max(t.surface + m), r.bottom().min(t.ground(x) - m));
                 if hi <= lo {
@@ -152,7 +134,7 @@ fn long_homes(world: &World) -> Vec<RectMm> {
             None => runs.push(vec![s]),
         }
     }
-    runs.iter().filter_map(|r| bounds(r.iter().map(|s| s.visible))).collect()
+    runs.iter().filter_map(|r| RectMm::hull(r.iter().map(|s| s.visible))).collect()
 }
 
 /// The 70 x 30 mm box over an anemone, trimmed in x where a wall or rising ground would enter it.
@@ -187,7 +169,7 @@ fn angler_home(cx: &Cx, i: usize) -> Option<RectMm> {
     let top = neighbours.filter(|&f| f < z.floor_y).fold(f64::NEG_INFINITY, f64::max);
     let top = if top.is_finite() { top } else { z.floor_y - 150.0 }.max(cx.terrain.surface);
     let zone = RectMm { x: z.x0, y: top, w: z.x1 - z.x0, h: z.floor_y - top };
-    bounds(cx.views.iter().filter_map(|v| overlap(v, &zone)))
+    RectMm::hull(cx.views.iter().filter_map(|v| v.intersect(&zone)))
 }
 
 /// Group sizes for `small` schooling fish: 6..=12 each, as even as they go. Fewer than 6: none.
@@ -290,9 +272,8 @@ pub fn spawn(world: &World, terrain: &Terrain, scene: &Scene, scene_seed: u64, p
         let species = deck.draw(&mut rng, !homes.is_empty() || longs == 0);
         let home = if is_long(species) {
             longs += 1;
-            let areas: Vec<f64> = homes.iter().map(|h| h.w * h.h).collect();
-            let mut left = rng.f64() * areas.iter().sum::<f64>();
-            homes.iter().zip(&areas).find(|(_, a)| { left -= **a; left < 0.0 }).map_or(tank, |(h, _)| *h)
+            let areas: Vec<(RectMm, f64)> = homes.iter().map(|h| (*h, h.w * h.h)).collect();
+            rng.weighted(&areas).copied().unwrap_or(tank)
         } else {
             tank
         };
@@ -470,7 +451,7 @@ mod tests {
         let w = world_of("docked");
         let ext: Vec<RectMm> = w.screens.iter().filter(|s| s.visible.h >= LONG_SCREEN_MM).map(|s| s.visible).collect();
         assert_eq!(ext.len(), 2);
-        let union = bounds(ext.into_iter()).unwrap();
+        let union = RectMm::hull(ext.into_iter()).unwrap();
         assert_eq!(long_homes(&w), vec![union]);
         let mut longs = 0;
         for seed in 0..SEEDS {

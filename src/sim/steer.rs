@@ -75,12 +75,6 @@ fn edge_push(r: &RectMm, p: V2) -> V2 {
     )
 }
 
-/// The part of `a` inside `b`, so a home that shares an edge with the tank pushes once, not twice.
-fn inside(a: &RectMm, b: &RectMm) -> RectMm {
-    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
-    RectMm { x, y, w: (a.right().min(b.right()) - x).max(0.0), h: (a.bottom().min(b.bottom()) - y).max(0.0) }
-}
-
 /// Away from the ground, cliff walls and rising ground ahead.
 fn ground_push(t: &Terrain, p: V2, len: f64) -> V2 {
     let below = [-0.5 * len, 0.0, 0.5 * len].iter().map(|dx| t.ground(p.x + dx) - p.y).fold(f64::INFINITY, f64::min);
@@ -194,7 +188,7 @@ pub fn hold_forces(t: &Terrain, w: &Water, fish: &mut [Fish], seed: u64, step: u
     let tank = RectMm { x: b.x.max(t.x_min) + SIDE_INSET, y: b.y.max(t.surface), w: (b.w - 2.0 * SIDE_INSET).max(0.0), h: 1e6 };
     for (i, f) in fish.iter_mut().enumerate() {
         // A clownfish's box and an angler's zone are their whole world: only their own edges count.
-        let bounds = if matches!(f.species, Species::Clown | Species::Angler) { f.home } else { inside(&tank, &f.home) };
+        let bounds = if matches!(f.species, Species::Clown | Species::Angler) { f.home } else { tank.clip(&f.home) };
         let mut a = f.force + edge_push(&bounds, f.pos);
         // Clownfish live in a box that is water to its edges: nothing to avoid.
         if f.species != Species::Clown && !w.open_far(f.pos, OPEN_BELOW) {

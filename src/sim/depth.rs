@@ -44,26 +44,13 @@ pub fn epoch_of(seed: u64, key: u64, step: u64) -> u64 {
 /// weighted by their water in it (None: no preference).
 pub fn preferred_y(w: &Water, t: &Terrain, home: &RectMm, seed: u64, key: u64, epoch: u64) -> Option<f64> {
     let mut rng = Rng::new(mix(mix(mix(seed, LANE), key), epoch));
-    let parts: Vec<(RectMm, f64)> = w
-        .views()
-        .iter()
-        .filter_map(|v| {
-            let (x, y) = (v.x.max(home.x), v.y.max(home.y));
-            let (r, b) = (v.right().min(home.right()), v.bottom().min(home.bottom()));
-            (r > x && b > y).then(|| (RectMm { x, y, w: r - x, h: b - y }, (r - x) * (b - y)))
-        })
-        .collect();
+    let parts: Vec<(RectMm, f64)> = w.views().iter().filter_map(|v| v.intersect(home)).map(|r| (r, r.w * r.h)).collect();
     let total: f64 = parts.iter().map(|p| p.1).sum();
     if !(total > 0.0) {
         return None;
     }
     for _ in 0..TRIES {
-        let mut left = rng.f64() * total;
-        let r = parts.iter().find(|p| {
-            left -= p.1;
-            left < 0.0
-        });
-        let r = r.unwrap_or(&parts[parts.len() - 1]).0;
+        let Some(&r) = rng.weighted(&parts) else { return None };
         let x = rng.range(r.x, r.right());
         let (lo, hi) = (r.y.max(t.surface) + TOP_GAP, (r.bottom() - TOP_GAP).min(t.ground(x) - FLOOR_GAP));
         if hi <= lo {
@@ -82,7 +69,7 @@ pub fn preferred_y(w: &Water, t: &Terrain, home: &RectMm, seed: u64, key: u64, e
 /// band) pulls nothing, since aiming at the band's edge would make fish loiter there. Never closer
 /// than `FLOOR_GAP` to the ground, so a fish that wants the trench cruises low over the sand.
 pub fn pull(w: &Water, t: &Terrain, p: V2, pref: f64) -> f64 {
-    let Some(v) = w.views().iter().find(|v| p.x >= v.x && p.x < v.right() && p.y >= v.y && p.y < v.bottom()) else { return 0.0 };
+    let Some(v) = w.views().iter().find(|v| v.contains(p)) else { return 0.0 };
     if pref < v.y + TOP_GAP || pref > v.bottom() - TOP_GAP {
         return 0.0;
     }

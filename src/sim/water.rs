@@ -58,10 +58,7 @@ impl Water {
                 *r = r.min(y - 1.0);
             }
         }
-        let bounds = views.iter().copied().reduce(|a, b| {
-            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-            RectMm { x, y, w: a.right().max(b.right()) - x, h: a.bottom().max(b.bottom()) - y }
-        });
+        let bounds = RectMm::hull(views.iter().copied());
         Water { views, bounds: bounds.unwrap_or(RectMm { x: t.x_min, y: t.surface, w: 0.0, h: 0.0 }), x0: t.x_min, near: window_min(&raw, NEAR), far: window_min(&raw, FAR) }
     }
 
@@ -75,7 +72,7 @@ impl Water {
 
     /// Some screen shows this point (half-open rects).
     pub fn shown(&self, p: V2) -> bool {
-        self.views.iter().any(|v| p.x >= v.x && p.x < v.right() && p.y >= v.y && p.y < v.bottom())
+        self.views.iter().any(|v| v.contains(p))
     }
 
     fn above(&self, table: &[f64], p: V2, clearance: f64) -> bool {
@@ -99,11 +96,8 @@ impl Water {
     pub fn nearest_view(&self, t: &Terrain, home: &RectMm, p: V2) -> Option<V2> {
         let mut best: Option<(V2, f64)> = None;
         for v in &self.views {
-            let (x0, y0) = (v.x.max(home.x), v.y.max(home.y));
-            let (x1, y1) = (v.right().min(home.right()), v.bottom().min(home.bottom()));
-            if x1 <= x0 || y1 <= y0 {
-                continue;
-            }
+            let Some(r) = v.intersect(home) else { continue };
+            let (x0, y0, x1, y1) = (r.x, r.y, r.right(), r.bottom());
             let (ix, iy) = (INSET.min((x1 - x0) / 4.0), INSET.min((y1 - y0) / 4.0));
             let x = p.x.clamp(x0 + ix, x1 - ix);
             let lo = y0 + iy;

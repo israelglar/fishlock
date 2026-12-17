@@ -20,6 +20,16 @@ impl Rng {
     pub fn range(&mut self, lo: f64, hi: f64) -> f64 {
         lo + (hi - lo) * self.f64()
     }
+    /// One of `items`, chosen with odds proportional to its weight (the last one if rounding
+    /// leaves none); one draw, even for an empty list, which gives None.
+    pub fn weighted<'a, T>(&mut self, items: &'a [(T, f64)]) -> Option<&'a T> {
+        let mut left = self.f64() * items.iter().map(|i| i.1).sum::<f64>();
+        let hit = items.iter().find(|i| {
+            left -= i.1;
+            left < 0.0
+        });
+        hit.or(items.last()).map(|i| &i.0)
+    }
 }
 
 /// Derive a new seed from two values (used for per-segment scenes).
@@ -47,6 +57,19 @@ mod tests {
             let v = r.f64();
             assert!((0.0..1.0).contains(&v));
         }
+    }
+
+    #[test]
+    fn weighted_follows_the_weights_and_survives_an_empty_list() {
+        let mut r = Rng::new(5);
+        let items = [("a", 1.0), ("b", 3.0), ("c", 0.0)];
+        let mut n = [0u32; 3];
+        for _ in 0..4000 {
+            let got = *r.weighted(&items).unwrap();
+            n[["a", "b", "c"].iter().position(|&k| k == got).unwrap()] += 1;
+        }
+        assert!(n[0] > 800 && n[0] < 1200 && n[1] > 2800 && n[2] == 0, "{n:?}");
+        assert!(r.weighted::<u8>(&[]).is_none());
     }
 
     #[test]

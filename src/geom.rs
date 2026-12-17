@@ -57,6 +57,29 @@ impl RectMm {
     pub fn contains_x(&self, x: f64) -> bool {
         x >= self.x && x < self.right()
     }
+    /// Half-open: [x, right) x [y, bottom).
+    pub fn contains(&self, p: V2) -> bool {
+        self.contains_x(p.x) && p.y >= self.y && p.y < self.bottom()
+    }
+    /// The part inside both, clamped to zero width and/or height where they do not meet.
+    pub fn clip(&self, o: &RectMm) -> RectMm {
+        let (x, y) = (self.x.max(o.x), self.y.max(o.y));
+        RectMm { x, y, w: (self.right().min(o.right()) - x).max(0.0), h: (self.bottom().min(o.bottom()) - y).max(0.0) }
+    }
+    /// The part inside both, if it has any area.
+    pub fn intersect(&self, o: &RectMm) -> Option<RectMm> {
+        let r = self.clip(o);
+        (r.w > 0.0 && r.h > 0.0).then_some(r)
+    }
+    /// The smallest rect holding both.
+    pub fn union(&self, o: &RectMm) -> RectMm {
+        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
+        RectMm { x, y, w: self.right().max(o.right()) - x, h: self.bottom().max(o.bottom()) - y }
+    }
+    /// The smallest rect holding all of `rects`; None for none.
+    pub fn hull(rects: impl Iterator<Item = RectMm>) -> Option<RectMm> {
+        rects.reduce(|a, b| a.union(&b))
+    }
     pub fn grow(&self, l: f64, r: f64, t: f64, b: f64) -> RectMm {
         RectMm { x: self.x - l, y: self.y - t, w: self.w + l + r, h: self.h + t + b }
     }
@@ -120,6 +143,19 @@ mod tests {
         assert_eq!(a.intersect(&RectPx::new(10, 0, 5, 5)), None);
         assert!(a.touches(&RectPx::new(10, 0, 5, 5)));
         assert!(!a.touches(&RectPx::new(11, 0, 5, 5)));
+    }
+
+    #[test]
+    fn rect_mm_contains_clip_intersect_union() {
+        let a = RectMm { x: 0.0, y: 0.0, w: 10.0, h: 10.0 };
+        let b = RectMm { x: 5.0, y: 8.0, w: 10.0, h: 10.0 };
+        assert!(a.contains(V2::new(0.0, 0.0)) && !a.contains(V2::new(10.0, 5.0)) && !a.contains(V2::new(5.0, 10.0)));
+        assert_eq!(a.intersect(&b), Some(RectMm { x: 5.0, y: 8.0, w: 5.0, h: 2.0 }));
+        assert_eq!(a.union(&b), RectMm { x: 0.0, y: 0.0, w: 15.0, h: 18.0 });
+        // Side by side (shared edge): no area, and clip keeps the zero.
+        let c = RectMm { x: 10.0, y: 2.0, w: 4.0, h: 4.0 };
+        assert_eq!(a.intersect(&c), None);
+        assert_eq!(a.clip(&c), RectMm { x: 10.0, y: 2.0, w: 0.0, h: 4.0 });
     }
 
     #[test]
