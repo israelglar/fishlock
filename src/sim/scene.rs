@@ -64,8 +64,8 @@ fn random_open_ground_x(world: &World, terrain: &Terrain, rng: &mut Rng, side: f
 }
 
 /// Open water with `margin` of clearance below and to both sides (walls, cliffs).
-fn random_water_point(world: &World, terrain: &Terrain, rng: &mut Rng, margin: f64) -> V2 {
-    for _ in 0..1000 {
+fn water_point_with_margin(world: &World, terrain: &Terrain, rng: &mut Rng, margin: f64, tries: usize) -> Option<V2> {
+    for _ in 0..tries {
         let x = random_shown_x(world, rng);
         let lo = world.surface + margin;
         let hi = terrain.ground(x) - margin;
@@ -73,12 +73,19 @@ fn random_water_point(world: &World, terrain: &Terrain, rng: &mut Rng, margin: f
             let y = rng.range(lo, hi);
             let side = margin / 3.0;
             if !terrain.solid(x, y) && !terrain.solid(x - side, y) && !terrain.solid(x + side, y) {
-                return V2::new(x, y);
+                return Some(V2::new(x, y));
             }
         }
     }
-    let v = &world.screens[0].visible;
-    V2::new(v.x + v.w / 2.0, v.y + v.h / 2.0)
+    None
+}
+
+/// Margin 30 mm, then 15, then 6 on very short screens. None when no water is that deep:
+/// the caller skips that fish rather than put it in rock.
+fn random_water_point(world: &World, terrain: &Terrain, rng: &mut Rng) -> Option<V2> {
+    water_point_with_margin(world, terrain, rng, 30.0, 1000)
+        .or_else(|| water_point_with_margin(world, terrain, rng, 15.0, 300))
+        .or_else(|| water_point_with_margin(world, terrain, rng, 6.0, 300))
 }
 
 pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
@@ -108,7 +115,7 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
             _ => 2,
         };
         let sp = &SPECIES[species as usize];
-        let pos = random_water_point(world, &terrain, &mut rng, 30.0);
+        let Some(pos) = random_water_point(world, &terrain, &mut rng) else { continue };
         let flip = if rng.f64() < 0.5 { 0.0 } else { std::f64::consts::PI };
         let angle = rng.range(-0.4, 0.4) + flip;
         let speed = (sp.min_speed + sp.max_speed) / 2.0;
@@ -167,5 +174,29 @@ mod tests {
         let wanted: usize = (0..200u64).map(|_| ((shown_width(&world) / 80.0).round() as usize).clamp(3, 14) + 3).sum();
         assert!(items * 100 >= wanted * 95, "{items} of {wanted}");
         assert!(bad.is_empty(), "{} under rock, e.g. {:?}", bad.len(), &bad[..bad.len().min(5)]);
+    }
+
+    #[test]
+    fn short_screens_never_start_a_fish_in_rock() {
+        use crate::geom::{RectMm, RectPx};
+        use crate::layout::Source;
+        use crate::sim::Sim;
+        use crate::world::Screen;
+        for h in [20.0, 30.0, 40.0, 55.0, 70.0, 90.0] {
+            let visible = RectMm { x: 0.0, y: 0.0, w: 300.0, h };
+            let outer = visible.grow(8.0, 8.0, 8.0, 8.0);
+            let sc = Screen { px: RectPx::new(0, 0, 1000, (1000.0 * h / 300.0) as i32), visible, outer, mirror: false };
+            let world = World { screens: vec![sc], surface: -8.0, x_min: outer.x, x_max: outer.right(), source: Source::Auto };
+            for seed in 0..20u64 {
+                let mut sim = Sim::new(world.clone(), seed, 0);
+                for f in &sim.state.fish {
+                    assert!(!sim.state.terrain.solid(f.pos.x, f.pos.y), "h {h} seed {seed}: fish starts in rock at {:?}", f.pos);
+                }
+                sim.advance_to(1800);
+                for f in &sim.state.fish {
+                    assert!(!sim.state.terrain.solid(f.pos.x, f.pos.y), "h {h} seed {seed}: fish in rock after 1 min at {:?}", f.pos);
+                }
+            }
+        }
     }
 }
