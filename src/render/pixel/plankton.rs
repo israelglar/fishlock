@@ -117,6 +117,7 @@ mod tests {
     use crate::render::pixel::frame::Frame;
     use crate::render::pixel::light::{pack, Light};
     use crate::render::pixel::plants::tests::{vp_of, world_of};
+    use crate::render::pixel::testrig::Rig;
     use crate::render::{Renderer, Viewport};
     use crate::sim::Sim;
 
@@ -210,17 +211,34 @@ mod tests {
         assert!(day <= all.iter().filter(|s| s.rate > DAY_MIN).count(), "noon motes are the 30% brightest only: {day}");
     }
 
+    /// One speck drawn at the peak of its twinkle at `hour`: its cell, the cell beside it, and plain water.
+    fn peak(hour: f64) -> [[i32; 3]; 3] {
+        let mut rig = Rig::new(4.29, 300.0, 200.0);
+        rig.light = Light::at(hour);
+        let s = Speck { x: 150.0, y: 100.0, phase: std::f64::consts::FRAC_PI_6, rate: 1.0 };
+        let e = rig.env();
+        let water = rig.light.water(0.5);
+        let mut c = rig.canvas();
+        let (w, h) = (c.w, c.h);
+        for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+            c.put(x, y, water);
+        }
+        draw(&mut c, &e, &[s]);
+        let (x, y) = at(&s, e.t);
+        let (cx, cy) = (e.f.u(x).floor() as i32, ((y - e.f.oy) / e.f.ky).floor() as i32);
+        let rgb = |v: u32| [(v >> 16 & 255) as i32, (v >> 8 & 255) as i32, (v & 255) as i32];
+        [rgb(c.get(cx, cy)), rgb(c.get(cx + 1, cy)), rgb(pack(water))]
+    }
+
     #[test]
-    fn a_mote_is_faint_and_a_twinkle_is_cyan() {
-        let l = Light::at(12.0);
-        let mut c = Canvas::new(3, 3);
-        let water = pack(l.water(0.5));
-        c.put(1, 1, l.water(0.5));
-        c.blend(1, 1, MOTE, MOTE_ALPHA as f32);
-        let moved = c.get(1, 1);
-        assert_ne!(moved, water);
-        let ch = |v: u32, s: u32| (v >> s & 255) as i32;
-        assert!((ch(moved, 16) - ch(water, 16)).abs() < 60, "{moved:06x} vs {water:06x}");
+    fn a_mote_is_faint_and_a_twinkle_is_a_cyan_cross() {
+        let [spark, arm, water] = peak(23.0);
+        assert!(spark[1] > water[1] + 100 && spark[1] > spark[0] + 60, "spark {spark:?} on {water:?}");
+        assert!(arm[1] > water[1] + 15 && arm[2] > arm[0] + 60, "arm {arm:?} on {water:?}");
+        let [mote, beside, water] = peak(12.0);
+        assert_ne!(mote, water);
+        assert!((0..3).all(|i| (mote[i] - water[i]).abs() < 60), "{mote:?} on {water:?}");
+        assert_eq!(beside, water, "a mote is one cell");
     }
 
     #[test]

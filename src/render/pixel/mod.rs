@@ -308,6 +308,32 @@ mod tests {
         }
     }
 
+    /// The whale is the furthest thing there is: a jelly at the same place is seen in front of it.
+    #[test]
+    fn a_jelly_is_drawn_over_the_whale() {
+        use crate::sim::VisitorKind::Whale;
+        let world = world_of("docked");
+        let vp = vp_of(&world, 0);
+        let mut sim = Sim::new(world.clone(), 3, 0);
+        let (v, step) = crate::sim::forced_visit(&world, &sim.state.terrain, Whale, 0.3, 0);
+        sim.advance_to(step);
+        let mut st = sim.state.clone();
+        let mut scene = (*st.scene).clone();
+        scene.visits = vec![v.clone()];
+        st.scene = std::sync::Arc::new(scene);
+        let p = crate::sim::visitor_at(&v, &st.terrain, step).expect("crossing");
+        let mut j = st.jellies[0].clone();
+        (j.pos, j.top, j.bottom, j.deep) = (p, p.y - 200.0, p.y + 200.0, true);
+        st.fish.clear();
+        st.plants.clear();
+        st.jellies.clear();
+        let whale = fresh(&world, &vp, &st, 12.0);
+        st.jellies = vec![j];
+        let both = fresh(&world, &vp, &st, 12.0);
+        let differ = (0..both.h).flat_map(|y| (0..both.w).map(move |x| (x, y))).filter(|&(x, y)| whale.get(x, y) != both.get(x, y)).count();
+        assert!(differ > 5_000, "the whale hides the jelly: {differ} device pixels differ");
+    }
+
     #[test]
     fn first_draw_is_full_then_partial_and_invalidate_is_full() {
         let world = world_of("tiny");

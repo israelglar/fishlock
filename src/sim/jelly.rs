@@ -147,10 +147,12 @@ fn share(zones: &[crate::terrain::Zone], widths: &[f64], n: usize) -> Vec<usize>
 
 /// Range of `pos.y` in column `xc` of zone `i`, or None without room: the zone's water from its
 /// top (surface, or the trench's rim) to above the ground, cut to the rows some screen shows there.
+/// A deep one keeps to the lowest screen: the gap above a laptop is hidden water, and deep jellies
+/// are the ones that must always be in sight.
 fn range_at(world: &World, t: &Terrain, i: usize, xc: f64) -> Option<(f64, f64)> {
     let z = t.zones().get(i)?;
     let rects: Vec<RectMm> = world.screens.iter().filter(|s| !s.mirror && s.visible.contains_x(xc)).map(|s| s.visible).collect();
-    let view = RectMm::hull(rects.into_iter())?;
+    let view = if z.deep { rects.into_iter().max_by(|a, b| a.bottom().total_cmp(&b.bottom()))? } else { RectMm::hull(rects.into_iter())? };
     let water_top = if z.deep { trench_top(t, i) } else { t.surface + TOP_BELOW_SURFACE };
     let mut floor = f64::INFINITY;
     let mut x = xc - SWING - HALF_W;
@@ -340,6 +342,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_deep_jelly_never_leaves_the_screen_that_shows_it() {
+        let mut deep = 0;
+        for name in fixtures::scene_worlds() {
+            let w = world_of(name);
+            for seed in 0..20u64 {
+                for j in new_scene(&w, seed, 0).jellies.iter().filter(|j| j.deep) {
+                    deep += 1;
+                    let inside = |v: &RectMm| v.contains_x(j.xc) && j.top >= v.y && j.bottom <= v.bottom();
+                    assert!(w.screens.iter().any(|s| inside(&s.visible)), "{name} seed {seed}: range {}..{} crosses hidden water", j.top, j.bottom);
+                }
+            }
+        }
+        assert!(deep > 20, "{deep}");
     }
 
     #[test]

@@ -203,6 +203,12 @@ mod tests {
                 for (a, b) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     assert_eq!(c.get(x + a, y + b), pack(DOT), "hour {hour} facing {d}: dot cell ({},{})", x + a, y + b);
                 }
+                // The halo above it, where there is only water, is greener than without the angler.
+                let mut none = st.clone();
+                none.fish.clear();
+                let dark = canvas(&world, 0, &none, hour);
+                let green = |c: &Canvas| (c.get(x + 4, y - 5) >> 8 & 255) as i32;
+                assert!(green(&c) > green(&dark) + 5, "hour {hour} facing {d}: no halo, {} on {}", green(&c), green(&dark));
                 // And nothing else is that colour: one dot per angler.
                 assert_eq!(cells(&c).filter(|&(x, y)| c.get(x, y) == pack(DOT)).count(), 4);
             }

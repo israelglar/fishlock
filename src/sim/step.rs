@@ -42,7 +42,7 @@ pub fn step(s: &mut State) {
     step_bubbles(&terrain, s);
     s.local_step += 1;
     // On the plant tick, with the plants: position and pulse change on the same frame.
-    if s.local_step % super::PLANT_DIV == 0 {
+    if s.local_step.is_multiple_of(super::PLANT_DIV) {
         let t = s.plant_time();
         jelly::step(&mut s.jellies, t);
     }

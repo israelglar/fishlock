@@ -20,14 +20,14 @@ const GLOW_NIGHT: f32 = 0.2;
 /// The halo's centre snaps to multiples of this many cells.
 const GLOW_SNAP: i32 = 2;
 /// The wrap fade is drawn in this many steps.
-const FADE_LEVELS: f64 = 6.0;
+const FADE_LEVELS: f64 = 12.0;
 /// Below this opacity a jelly (or a tentacle cell) is not drawn at all.
 const MIN_ALPHA: f64 = 0.03;
 /// Shallow jellies come up with the dark: none below this night amount, all of them at `FULL`.
 const NIGHT_FROM: f64 = 0.1;
 const NIGHT_FULL: f64 = 0.6;
-/// Furthest the animal reaches sideways of its anchor, mm.
-const REACH: f64 = 20.0;
+/// Furthest a jelly's light reaches sideways of its anchor, cells: more than the animal itself does.
+const REACH: i32 = GLOW_R + GLOW_SNAP;
 
 /// Share of a jelly's opacity at this night amount: 1 for deep ones, a smooth ramp for the rest.
 fn night_vis(j: &Jelly, night: f64) -> f64 {
@@ -45,7 +45,7 @@ fn visibility(j: &Jelly, night: f64) -> f64 {
 
 pub(super) fn jellies(c: &mut Canvas, e: &Env, js: &[Jelly]) {
     let night = f64::from(e.light.night);
-    for j in js.iter().filter(|j| e.sees(j.pos.x, REACH)) {
+    for j in js.iter().filter(|j| e.sees(j.pos.x, f64::from(REACH) * e.f.kx)) {
         let m = visibility(j, night);
         if m >= MIN_ALPHA {
             draw(c, e, j, m, night);
@@ -104,7 +104,9 @@ fn draw(c: &mut Canvas, e: &Env, j: &Jelly, m: f64, night: f64) {
 mod tests {
     use super::*;
     use crate::geom::V2;
+    use crate::render::pixel::light::Light;
     use crate::render::pixel::plants::tests::{vp_of, world_of};
+    use crate::render::pixel::testrig::Rig;
     use crate::render::pixel::PixelRenderer;
     use crate::render::{Framebuffer, Renderer};
     use crate::sim::Sim;
@@ -130,9 +132,9 @@ mod tests {
         let mut levels = std::collections::BTreeSet::new();
         for k in 0..=2000 {
             j.pos.y = -100.0 + 0.1 * f64::from(k);
-            levels.insert((visibility(&j, 1.0) * 6.0).round() as i32);
+            levels.insert((visibility(&j, 1.0) * 1000.0).round() as i32);
         }
-        assert_eq!(levels.len(), 7);
+        assert_eq!(levels.len(), FADE_LEVELS as usize + 1);
     }
 
     /// Screen `i` of `docked` at `hour`, with the jellies `keep` lets stay, each in mid-range (full fade).
@@ -149,6 +151,40 @@ mod tests {
         let mut fb = Framebuffer::new(vp.w, vp.h);
         r.draw(&st, hour, &mut fb);
         fb
+    }
+
+    /// A canvas with one jelly (palette 0, pink) at mm (`x`, 100) at night, and the empty one.
+    fn night_jelly(x: f64) -> (Canvas, Canvas, (i32, i32)) {
+        let mut rig = Rig::new(4.29, 300.0, 200.0);
+        rig.light = Light::at(23.0);
+        let empty = rig.canvas();
+        let (mut c, e) = (rig.canvas(), rig.env());
+        let mut j = jelly(false);
+        (j.pos, j.top, j.bottom) = (V2::new(x, 100.0), 0.0, 200.0);
+        jellies(&mut c, &e, &[j]);
+        (c, empty, (e.col_round(x), ((100.0 - e.f.oy) / e.f.ky).round() as i32))
+    }
+
+    #[test]
+    fn at_night_a_jelly_has_a_halo_of_its_colour_and_tentacles() {
+        let (c, empty, (x, y)) = night_jelly(150.0);
+        let changed = |x0: i32, x1: i32, y0: i32, y1: i32| -> Vec<u32> {
+            (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| c.get(x, y) != empty.get(x, y)).map(|(x, y)| c.get(x, y)).collect()
+        };
+        // Beside the bell there is only light, and it is pink: more red than green.
+        let halo = changed(x + 11, x + 18, y - 4, y + 4);
+        assert!(halo.len() > 15, "{} halo cells", halo.len());
+        assert!(halo.iter().all(|v| (v >> 16 & 255) > (v >> 8 & 255)), "{halo:06x?}");
+        // Below the bell the tentacles are much brighter than the light round them.
+        let bright = changed(x - 8, x + 9, y + 3, y + 12).iter().filter(|&&v| (v >> 16 & 255) > 120).count();
+        assert!(bright > 20, "{bright} tentacle cells");
+    }
+
+    #[test]
+    fn the_halo_of_a_jelly_just_off_the_screen_still_shows() {
+        let (c, empty, _) = night_jelly(-21.0);
+        let n = (0..c.h).flat_map(|y| (0..c.w).map(move |x| (x, y))).filter(|&(x, y)| c.get(x, y) != empty.get(x, y)).count();
+        assert!(n > 10, "{n} cells: the halo is cut off at the bezel");
     }
 
     #[test]
