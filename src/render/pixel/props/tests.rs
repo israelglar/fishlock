@@ -507,32 +507,3 @@ fn whole_scenes_draw_without_panic_and_leave_the_rest_alone() {
         }
     }
 }
-
-/// Writes 4x crops of every prop kind into /tmp/fl03/task3-dev for looking at. Run on purpose:
-/// `SHOWCASE=1 cargo test --release showcase -- --ignored`.
-#[test]
-#[ignore = "writes PNGs for a human to look at"]
-fn showcase() {
-    use crate::render::Framebuffer;
-    let dir = std::path::Path::new("/tmp/fl03/task3-dev");
-    std::fs::create_dir_all(dir).unwrap();
-    let mut jobs: Vec<(String, PieceKind, u64, bool)> = Vec::new();
-    for k in 0..6u64 {
-        jobs.push((format!("arch{k}"), PieceKind::Arch, k * 7919 + 1, k % 2 == 1));
-    }
-    jobs.push(("wreck".into(), PieceKind::Wreck, 5, false));
-    jobs.push(("wreckf".into(), PieceKind::Wreck, 5, true));
-    jobs.push(("temple".into(), PieceKind::Temple, 5, false));
-    jobs.push(("templef".into(), PieceKind::Temple, 5, true));
-    jobs.push(("chest".into(), PieceKind::Chest, 5, false));
-    for (name, kind, seed, flip) in jobs {
-        let (w, _) = kind.footprint();
-        let (r, s, x) = fits(kind, 2).into_iter().find(|(r, _, _)| r.name == "docked").unwrap();
-        let t = r.level(x, w);
-        let sc = piece_scene(kind, x, flip, seed);
-        let sh = shot(&r, &t, s, &sc, ITEMS);
-        let mut fb = Framebuffer::new(sh.canvas.w * 4, sh.canvas.h * 4);
-        sh.canvas.upscale(crate::geom::RectPx::new(0, 0, sh.canvas.w, sh.canvas.h), 4, &mut fb);
-        crate::png_out::write_png(&dir.join(format!("{name}.png")), &fb).unwrap();
-    }
-}

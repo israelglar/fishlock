@@ -1,10 +1,12 @@
 //! Pure deterministic tank. No X, no clock reads (except `now_ns`, used by callers), no HashMap.
+mod floor_plan;
 mod place;
 mod reef;
 mod scene;
 mod step;
 
-pub use place::{FloorPlan, Piece, PieceKind, Scene};
+pub use floor_plan::FloorPlan;
+pub use place::{Piece, PieceKind, Scene};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
 pub use scene::{new_scene, Species, SPECIES};
 
@@ -59,6 +61,13 @@ pub struct State {
     /// Seed the terrain was built from: `mix(seed, segment)`.
     pub scene_seed: u64,
     rng: Rng,
+}
+
+/// Seeded shuffle (Fisher-Yates), bounded by the slice length. Shared by every placement step.
+fn shuffle<T>(v: &mut [T], rng: &mut Rng) {
+    for i in (1..v.len()).rev() {
+        v.swap(i, (rng.next_u64() % (i as u64 + 1)) as usize);
+    }
 }
 
 fn fnv(h: &mut u64, v: u64) {

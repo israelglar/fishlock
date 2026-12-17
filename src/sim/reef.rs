@@ -1,7 +1,9 @@
 //! Reef clusters (spec section 3, step 4): a boulder (sometimes with a smaller one leaning on it)
 //! and two to four corals, placed on the floor the earlier steps left free until about 60% of it
 //! is used.
-use super::place::{open_ground, FloorPlan};
+use super::floor_plan::FloorPlan;
+use super::place::open_ground;
+use super::shuffle;
 use crate::rng::Rng;
 use crate::terrain::Terrain;
 use crate::world::World;
@@ -180,12 +182,6 @@ pub struct Reef {
     pub boulders: Vec<Boulder>,
     pub clusters: Vec<(f64, f64)>,
     pub corals: Vec<Coral>,
-}
-
-fn shuffle<T>(v: &mut [T], rng: &mut Rng) {
-    for i in (1..v.len()).rev() {
-        v.swap(i, (rng.next_u64() % (i as u64 + 1)) as usize);
-    }
 }
 
 fn coral_size(kind: CoralKind, rng: &mut Rng) -> f64 {
