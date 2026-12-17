@@ -27,6 +27,11 @@ impl PieceKind {
     }
 }
 
+/// Art pixel 1.5 mm: where the temple's standing part (columns, lintel and pediment) lies, as mm
+/// from the footprint centre when unflipped. The broken column and fallen block lie beyond it.
+/// Measured against the drawing in `props/tests.rs`.
+const TEMPLE_STANDING: (f64, f64) = (-93.0, -4.5);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
     pub kind: PieceKind,
@@ -50,6 +55,15 @@ impl Piece {
     pub fn span(&self) -> (f64, f64) {
         let half = self.footprint().0 / 2.0;
         (self.x - half, self.x + half)
+    }
+
+    /// x-range of the temple's standing part, flip and scale included, mm; None for other pieces.
+    pub fn standing_span(&self) -> Option<(f64, f64)> {
+        if self.kind != PieceKind::Temple {
+            return None;
+        }
+        let (a, b) = (TEMPLE_STANDING.0 * self.scale, TEMPLE_STANDING.1 * self.scale);
+        Some(if self.flip { (self.x - b, self.x - a) } else { (self.x + a, self.x + b) })
     }
 }
 

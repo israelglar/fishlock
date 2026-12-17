@@ -113,6 +113,36 @@ fn nothing_stands_in_the_way() {
     assert!(checked > 5000, "{checked}");
 }
 
+/// A temple's columns and an arch's legs are what the player came to see: kelp, giant kelp and
+/// broad-leaf stand outside the temple's standing part (stem at least 12 mm from it, leaves
+/// reach 18-20 mm sideways) and on an arch only at the very edge of its footprint. Tufts may
+/// stand at their feet.
+#[test]
+fn kelp_leaves_the_temple_columns_and_the_arch_legs_in_view() {
+    let (mut temples, mut arches, mut near_temple, mut near_arch) = (0, 0, 0, 0);
+    for c in cases() {
+        for piece in &c.state.scene.pieces {
+            let (a, b) = piece.span();
+            let standing = piece.standing_span();
+            temples += standing.is_some() as usize;
+            arches += (piece.kind == crate::sim::PieceKind::Arch) as usize;
+            for p in of(c, &[PlantKind::Kelp, PlantKind::GiantKelp, PlantKind::Broad]) {
+                let clear = if p.kind == PlantKind::Broad { 15.0 } else { 12.0 };
+                if let Some((sa, sb)) = standing {
+                    assert!(p.x <= sa - clear || p.x >= sb + clear, "{} seed {}: {:?} at {:.1} within {clear} of the columns {sa:.1}..{sb:.1}", c.name, c.seed, p.kind, p.x);
+                    near_temple += (p.x > sa - 40.0 && p.x < sb + 40.0) as usize;
+                }
+                if piece.kind == crate::sim::PieceKind::Arch {
+                    assert!(!(p.x > a + 8.0 && p.x < b - 8.0), "{} seed {}: {:?} at {:.1} stands on the arch {a:.1}..{b:.1}", c.name, c.seed, p.kind, p.x);
+                    near_arch += (p.x > a - 40.0 && p.x < b + 40.0) as usize;
+                }
+            }
+        }
+    }
+    // The rule is not vacuous: there were temples and arches, and plants grew beside them.
+    assert!(temples > 20 && arches > 20 && near_temple > 20 && near_arch > 20, "{temples} {arches} {near_temple} {near_arch}");
+}
+
 #[test]
 fn roots_are_on_shown_ground_and_exact() {
     for c in cases() {

@@ -551,3 +551,32 @@ fn whole_scenes_draw_without_panic_and_leave_the_rest_alone() {
         }
     }
 }
+
+/// The temple's tall part (above the broken column's 31 art rows) lies where `standing_span` says,
+/// flipped or not: the plants keep clear of that range, so it must be the drawn one. On a fine
+/// screen the sprite is drawn up to 7% smaller than the span reserved (see `Screen::art_scale`).
+#[test]
+fn the_temples_standing_part_is_where_the_scene_says() {
+    let mut measured = 0;
+    for seed in [1u64, 2, 3] {
+        for (r, s, x) in fits(PieceKind::Temple, seed) {
+            let (w, _) = r.foot(s, PieceKind::Temple);
+            let t = r.level(x, w);
+            let scale = r.world.screens[s].art_scale();
+            for flip in [false, true] {
+                let sc = Scene { pieces: vec![Piece { kind: PieceKind::Temple, x, flip, seed: 5, scale }], ..Scene::default() };
+                let (with, without) = (shot(&r, &t, s, &sc, ITEMS), shot(&r, &t, s, &sc, NO_PROPS));
+                let ground = t.ground(x);
+                let tall: Vec<(i32, i32)> = diff_at(&with, &without, x, w / 2.0).into_iter().filter(|&(_, cy)| ground - with.frame.row_y(cy) > 40.0 * 1.5 * scale).collect();
+                assert!(!tall.is_empty());
+                let (l, rt, _) = extent_mm(&with.frame, &tall);
+                let (a, b) = sc.pieces[0].standing_span().unwrap();
+                let ctx = format!("{}[{s}] seed {seed} flip {flip}: drawn {l:.1}..{rt:.1}, said {a:.1}..{b:.1}", r.name);
+                assert!(l >= a - 2.0 && rt <= b + 2.0, "{ctx}: drawn outside the span");
+                assert!(rt - l >= 0.9 * (b - a), "{ctx}: the span is wider than what is drawn");
+                measured += 1;
+            }
+        }
+    }
+    assert!(measured >= 8, "{measured}");
+}

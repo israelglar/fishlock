@@ -81,25 +81,46 @@ const GIANT_GAP: (f64, f64) = (18.0, 35.0);
 /// A kelp group is framed to a piece or cluster end when its anchor is this near it, mm.
 const FRAME_REACH: f64 = 30.0;
 
-/// Which x-ranges of the finished scene a plant may not stand over: the central half of every set
-/// piece, the chest, the crab's path, the anemones and the eel colony.
-fn exclusions(scene: &Scene) -> Vec<(f64, f64)> {
-    let mut v = Vec::new();
+/// Which x-ranges of the finished scene plants may not stand over.
+struct Exclusions {
+    /// Every plant: the central half of a wreck or temple, the chest, the crab's path, the anemones
+    /// and the eel colony.
+    all: Vec<(f64, f64)>,
+    /// Kelp, giant kelp and broad-leaf only (tufts may stand at their feet): a temple's standing
+    /// part with the clearance its stems need, and an arch's footprint but for its very edge.
+    tall: Vec<(f64, f64)>,
+}
+
+/// Stem to temple column, mm: kelp leaves reach 18-20 mm sideways, so the stem stands this far out
+/// for the columns to show.
+const COLUMN_CLEAR: f64 = 12.0;
+/// How far in from its footprint's edge an arch lets kelp stand, mm.
+const ARCH_EDGE: f64 = 8.0;
+
+fn exclusions(scene: &Scene) -> Exclusions {
+    let mut all = Vec::new();
+    let mut tall = Vec::new();
     for p in &scene.pieces {
         let (a, b) = p.span();
         if p.kind == PieceKind::Chest {
-            v.push((a, b));
+            all.push((a, b));
         } else {
             let q = (b - a) / 4.0;
-            v.push((a + q, b - q));
+            all.push((a + q, b - q));
+        }
+        // `overlaps` adds half a footprint to each side, so these ranges are narrower by that much.
+        if let Some((sa, sb)) = p.standing_span() {
+            tall.push((sa - COLUMN_CLEAR + KELP_FOOT / 2.0, sb + COLUMN_CLEAR - KELP_FOOT / 2.0));
+        } else if p.kind == PieceKind::Arch {
+            tall.push((a + ARCH_EDGE + KELP_FOOT / 2.0, b - ARCH_EDGE - KELP_FOOT / 2.0));
         }
     }
-    v.extend(scene.anemones.iter().map(|&a| (a - ANEMONE_CLEAR, a + ANEMONE_CLEAR)));
-    v.extend(scene.crab);
+    all.extend(scene.anemones.iter().map(|&a| (a - ANEMONE_CLEAR, a + ANEMONE_CLEAR)));
+    all.extend(scene.crab);
     if let (Some(lo), Some(hi)) = (scene.eels.iter().cloned().reduce(f64::min), scene.eels.iter().cloned().reduce(f64::max)) {
-        v.push((lo, hi));
+        all.push((lo, hi));
     }
-    v
+    Exclusions { all, tall }
 }
 
 /// Top of the water column shown at `x`: the highest visible edge of a screen over it, mm.
@@ -172,16 +193,17 @@ struct Pools {
 
 fn pools(world: &World, t: &Terrain, scene: &Scene, roots: &[f64]) -> Pools {
     let ex = exclusions(scene);
+    let tall_clear = |x: f64, foot: f64| !overlaps(&ex.all, x, foot) && !overlaps(&ex.tall, x, foot);
     let mut p = Pools { kelp: Vec::new(), broad: Vec::new(), tuft: Vec::new(), giant: Vec::new() };
     for (i, &x) in roots.iter().enumerate() {
         let base = t.ground(x);
         let deep = t.zone_at(x).is_some_and(|z| z.deep);
         let col = base - column_top(world, x);
-        // Kelp that is not giant is rare in a trench: one root in four stays, and none in its middle third.
+        // Kelp that is not giant is rare in a trench: one root in four stays.
         let few = !deep || i % 4 == 0;
         // Never in the middle third of a trench, where it would hide the view across.
         let middle = t.zone_at(x).is_some_and(|z| deep && z.x0.is_finite() && z.x1.is_finite() && (x - z.x0) / (z.x1 - z.x0) > 1.0 / 3.0 && (x - z.x0) / (z.x1 - z.x0) < 2.0 / 3.0);
-        if !overlaps(&ex, x, KELP_FOOT) {
+        if tall_clear(x, KELP_FOOT) {
             if deep && upper_screen(world, x, base).is_some() {
                 let top = giant_top(world, x, base, GIANT_TOP.1).unwrap_or(base);
                 if giant_clear(t, x, base, top) {
@@ -192,10 +214,10 @@ fn pools(world: &World, t: &Terrain, scene: &Scene, roots: &[f64]) -> Pools {
                 p.kelp.push(x);
             }
         }
-        if few && !overlaps(&ex, x, BROAD_FOOT) && col * KELP_COLUMN >= BROAD_H.0 / 2.0 && clear_above(t, x, base, SMALL_UP) {
+        if few && tall_clear(x, BROAD_FOOT) && col * KELP_COLUMN >= BROAD_H.0 / 2.0 && clear_above(t, x, base, SMALL_UP) {
             p.broad.push(x);
         }
-        if !overlaps(&ex, x, TUFT_FOOT) && col * 0.5 >= TUFT_H.0 / 2.0 && clear_above(t, x, base, SMALL_UP) {
+        if !overlaps(&ex.all, x, TUFT_FOOT) && col * 0.5 >= TUFT_H.0 / 2.0 && clear_above(t, x, base, SMALL_UP) {
             p.tuft.push(x);
         }
     }
