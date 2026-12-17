@@ -280,6 +280,30 @@ mod tests {
         assert!(fb == fresh(&world, &vp, &sim.state, 12.0));
     }
 
+    /// After the scene changes, an incremental renderer must draw what a fresh one does for the
+    /// new scene over the following steps too: not only its first full frame (a renderer that
+    /// kept the old scene's far-fish shoals would pass that one).
+    #[test]
+    fn steps_after_a_segment_change_equal_a_fresh_renderer() {
+        for name in ["docked", "wide-right"] {
+            let world = world_of(name);
+            for i in 0..world.screens.len() {
+                let vp = vp_of(&world, i);
+                let mut inc = PixelRenderer::default();
+                inc.prepare(&world, &vp);
+                let mut fb = Framebuffer::new(vp.w, vp.h);
+                let mut sim = Sim::new(world.clone(), 3, SEGMENT_STEPS - 6);
+                for step in (SEGMENT_STEPS - 6)..(SEGMENT_STEPS + 40) {
+                    sim.advance_to(step);
+                    inc.draw(&sim.state, 12.0, &mut fb);
+                    if step >= SEGMENT_STEPS - 1 {
+                        assert!(fb == fresh(&world, &vp, &sim.state, 12.0), "{name}[{i}] step {step} (segment {})", sim.state.segment);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn draw_before_prepare_is_empty() {
         let world = world_of("tiny");

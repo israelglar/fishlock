@@ -75,6 +75,28 @@ fn an_eel_ducks_when_a_fish_comes_close_and_returns_when_it_leaves() {
     assert_eq!(sim.state.eels[0].out, 1.0);
 }
 
+/// An eel ducks for a fish within 30 mm of its body and ignores one farther off.
+#[test]
+fn an_eel_ducks_for_a_fish_25_mm_away_and_ignores_one_35_mm_away() {
+    for (gap, ducks) in [(25.0, true), (35.0, false)] {
+        let mut sim = Sim::new(world_of("docked"), 4, 0);
+        let e = sim.state.eels[0].clone();
+        let p = V2::new(e.x + gap, e.base_y - e.height / 2.0);
+        for step in 1..=60u64 {
+            sim.state.fish.truncate(1);
+            sim.state.fish[0].pos = p;
+            sim.advance_to(step);
+            sim.state.fish[0].pos = p;
+        }
+        let out = sim.state.eels[0].out;
+        if ducks {
+            assert!(out < 0.5, "a fish {gap} mm away did not scare the eel: out {out}");
+        } else {
+            assert_eq!(out, 1.0, "a fish {gap} mm away scared the eel: out {out}");
+        }
+    }
+}
+
 #[test]
 fn the_crab_walks_inside_its_range_for_half_an_hour() {
     for name in ["docked", "wide-right"] {
