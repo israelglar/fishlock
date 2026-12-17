@@ -108,10 +108,10 @@ impl Water {
             let x = p.x.clamp(x0 + ix, x1 - ix);
             let lo = y0 + iy;
             let hi = (y1 - iy).min(t.ground(x) - FLOOR_GAP);
-            if hi < lo {
-                continue;
-            }
-            let q = V2::new(x, p.y.clamp(lo, hi));
+            // Water too shallow for the insets and the gap over the sand (a tank 35-72 mm tall):
+            // the middle of what is shown, since any target beats leaving the fish hidden.
+            let y = if hi >= lo { p.y.clamp(lo, hi) } else { (y0 + y1.min(t.ground(x)).max(y0)) / 2.0 };
+            let q = V2::new(x, y);
             let cost = (q.x - p.x).abs().max((q.y - p.y).abs() / SLOPE);
             if best.is_none_or(|b| cost < b.1) {
                 best = Some((q, cost));

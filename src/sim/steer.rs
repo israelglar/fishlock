@@ -13,7 +13,7 @@ use crate::terrain::Terrain;
 pub const HIDDEN_AFTER: u32 = 120;
 /// A fish out of sight for half a second is already nudged back toward visible water, this hard
 /// (mm/s^2): it stops wandering into hidden bands, where the later hurry would only push it down.
-const NUDGE_AFTER: u32 = 3;
+const NUDGE_AFTER: u32 = 15;
 const NUDGE: f64 = 180.0;
 /// A hidden fish swims this much faster than it would: nobody can see it.
 pub const HIDDEN_BOOST: f64 = 3.0;
@@ -140,9 +140,10 @@ fn space(fish: &[Fish], i: usize) -> V2 {
         if o.species != Species::Clown && dist2 < SPACE * SPACE {
             let dist = dist2.sqrt() + 0.01;
             a = a - V2::new(d.x / dist * SPACE_K.x, d.y / dist * SPACE_K.y);
-        } else if me.species == Species::Clown && o.species == Species::Clown && o.home == me.home {
-            let lane = home_lane(me, i < j);
-            a.y -= LANE_GAIN * (p.y - lane);
+        } else if me.species == Species::Clown && me.hidden_steps == 0 && o.species == Species::Clown && o.home == me.home {
+            // (Not while out of sight: a box may reach above the water, and nobody sees the pair
+            // overlap there; the way back to the water is not to be held up by it.)
+            a.y -= LANE_GAIN * (p.y - home_lane(me, i < j));
             // On top of each other, the lower index goes left.
             let e = if d.len() < 1e-6 { V2::new(if i < j { 0.01 } else { -0.01 }, 0.0) } else { d };
             let e = V2::new(e.x / PAIR_SPACE.x, e.y / PAIR_SPACE.y);
@@ -299,6 +300,31 @@ mod tests {
         // 40 mm tall: the soft band is 10 mm, so 15 mm from the top edge is outside it.
         assert_eq!(edge_push(&r, V2::new(300.0, 115.0)).y, 0.0);
         assert!(edge_push(&r, V2::new(300.0, 104.0)).y > 0.0);
+    }
+
+    /// On a 72 mm tall tank the inset water leaves no 20 mm of room above the sand, so the
+    /// way back used to be None and a hidden fish stayed hidden for as long as it liked.
+    #[test]
+    fn fish_on_a_very_short_tank_still_find_their_way_back() {
+        use crate::sim::testkit::sized_world;
+        use crate::sim::Sim;
+        for h in [55.0, 72.0] {
+            let world = sized_world(120.0, h, 400);
+            let mut sim = Sim::new(world, 3, 0);
+            assert!(!sim.state.fish.is_empty(), "height {h}: no fish");
+            let mut hidden = vec![0u32; sim.state.fish.len()];
+            for step in 1..=60 * 30u64 {
+                sim.advance_to(step);
+                for (f, n) in sim.state.fish.iter().zip(hidden.iter_mut()) {
+                    // A resident lives in its own box, which on a tank this short may lie mostly above the water.
+                    if matches!(f.species, Species::Clown | Species::Angler) {
+                        continue;
+                    }
+                    *n = if sim.state.water.shown(f.pos) { 0 } else { *n + 1 };
+                    assert!(*n <= 15 * 30, "height {h} step {step}: {f:?} hidden for {} s", *n / 30);
+                }
+            }
+        }
     }
 
     #[test]
