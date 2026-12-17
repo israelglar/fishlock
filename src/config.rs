@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 /// `~/.config/fishlock/layout.toml`
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub screen: Vec<ScreenCfg>,
@@ -72,6 +73,31 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mistyped top-level table (`[[screens]]`, `[[layouts]]`) must be an error, not an empty
+    /// config: the callers turn an error into automatic placement plus a logged warning.
+    #[test]
+    fn rejects_unknown_top_level_keys_and_the_error_path_places_automatically() {
+        let screen = "match = { edid = \"AAA-0001-00000001\" }\norigin_mm = [0, 0]";
+        for head in ["[[screens]]", "[[layouts]]", "colour = 1\n[[screen]]"] {
+            let text = format!("{head}\n{screen}\n");
+            let err = Config::parse(&text).expect_err(head);
+            assert!(format!("{err:#}").contains("unknown field"), "{head}: {err:#}");
+        }
+        // The callers' fallback: the same as no file at all.
+        let (ms, _) = crate::fixtures::by_name("docked").unwrap();
+        let fallback = Config::parse("[[screens]]\n").unwrap_or_else(|_| Config::default());
+        let auto = crate::world::World::build(&ms, &Config::default());
+        let got = crate::world::World::build(&ms, &fallback);
+        assert_eq!(got.source, auto.source);
+        assert_eq!(format!("{:?}", got.screens), format!("{:?}", auto.screens));
+        // The old format (top-level `[[screen]]`) and the new one still parse.
+        let old = Config::parse(&format!("[[screen]]\n{screen}\n")).unwrap();
+        assert_eq!(old.screen.len(), 1);
+        let new = Config::parse(&format!("[[layout]]\nname = \"a\"\n[[layout.screen]]\n{screen}\n")).unwrap();
+        assert_eq!(new.layout.len(), 1);
+        assert!(Config::parse("").is_ok());
+    }
 
     #[test]
     fn rejects_unknown_keys() {
