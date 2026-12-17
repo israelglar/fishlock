@@ -33,6 +33,9 @@ use water::Water;
 
 pub const STEP_HZ: u64 = 30;
 pub const DT: f64 = 1.0 / STEP_HZ as f64;
+/// A clock that steps back by up to this much (1 s) inside a segment is ignored: the saver keeps its
+/// state until the clock catches up, instead of replaying the segment from step 0.
+pub const HOLD_BACK_STEPS: u64 = STEP_HZ;
 /// 30 minutes of steps. Bounds fast-forward on every saver start.
 pub const SEGMENT_STEPS: u64 = 30 * 60 * STEP_HZ;
 /// Plants animate at 10 Hz.
@@ -233,10 +236,20 @@ impl Sim {
     }
 
     /// Move to global `step`. Returns true if the scene was replaced (caller must redraw fully).
+    ///
+    /// A step back of at most `HOLD_BACK_STEPS` inside the same segment (an NTP slew, a small clock
+    /// correction) changes nothing and returns false until the clock catches up: rebuilding would
+    /// replay the segment from step 0 and force a full redraw. This is safe for agreement between
+    /// savers because the state at a step is path-independent (the same seed and step give the same
+    /// state however it was reached); a held saver is only up to one second ahead of the clock.
     pub fn advance_to(&mut self, step: u64) -> bool {
         let seg = step / SEGMENT_STEPS;
         let local = step % SEGMENT_STEPS;
         let mut reset = false;
+        let back = self.state.local_step.saturating_sub(local);
+        if seg == self.state.segment && back > 0 && back <= HOLD_BACK_STEPS {
+            return false;
+        }
         if seg != self.state.segment || local < self.state.local_step {
             self.state = new_scene_with(&self.world, self.seed, seg, self.population);
             reset = true;
@@ -388,13 +401,41 @@ mod tests {
         assert_eq!(s.state.fish.len(), 0);
     }
 
+    /// A step back of more than `HOLD_BACK_STEPS` rebuilds the scene (the jump here is 200 steps; the
+    /// old test jumped one step, which is now held, see the next test).
     #[test]
     fn advance_backwards_resets_to_same_state() {
         let w = docked();
         let mut s = Sim::new(w.clone(), 3, 0);
         s.advance_to(500);
-        assert!(s.advance_to(499));
-        assert_eq!(s.state.hash(), Sim::new(w, 3, 499).state.hash());
+        assert!(s.advance_to(300));
+        assert_eq!(s.state.hash(), Sim::new(w, 3, 300).state.hash());
+    }
+
+    #[test]
+    fn a_small_step_back_holds_the_state_until_the_clock_catches_up() {
+        let w = docked();
+        let mut s = Sim::new(w.clone(), 3, 0);
+        s.advance_to(500);
+        let held = s.state.hash();
+        // Up to the limit: nothing new, state untouched.
+        for back in [1, HOLD_BACK_STEPS] {
+            assert!(!s.advance_to(500 - back), "{back} back must not report a rebuild");
+            assert_eq!((s.state.local_step, s.state.hash()), (500, held));
+        }
+        // Still behind, then caught up: it steps on from where it is and agrees with a fresh replay.
+        assert!(!s.advance_to(500));
+        assert_eq!(s.state.hash(), held);
+        assert!(!s.advance_to(520));
+        assert_eq!(s.state.hash(), Sim::new(w.clone(), 3, 520).state.hash());
+        // One past the limit rebuilds.
+        assert!(s.advance_to(520 - HOLD_BACK_STEPS - 1));
+        assert_eq!(s.state.local_step, 520 - HOLD_BACK_STEPS - 1);
+        assert_eq!(s.state.hash(), Sim::new(w.clone(), 3, 520 - HOLD_BACK_STEPS - 1).state.hash());
+        // A back step into the previous segment is always a rebuild.
+        let mut s = Sim::new(w, 3, SEGMENT_STEPS + 2);
+        assert!(s.advance_to(SEGMENT_STEPS - 1));
+        assert_eq!(s.state.segment, 0);
     }
 }
 
