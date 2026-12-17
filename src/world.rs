@@ -1,6 +1,6 @@
 use crate::config::{Config, ScreenCfg};
 use crate::geom::{RectMm, RectPx};
-use crate::layout::{mm_per_px, size_or};
+use crate::layout::{assign_idx, mm_per_px, size_or};
 use crate::monitors::MonitorInfo;
 
 /// Height of the visible ground strip above a screen's visible bottom edge.
@@ -31,49 +31,16 @@ pub struct World {
     pub x_max: f64,
 }
 
-/// Index into `cfg.screen` per monitor (monitors sorted left-to-right).
-fn assign_idx(ms: &[MonitorInfo], cfg: &Config) -> Vec<Option<usize>> {
-    let mut out: Vec<Option<usize>> = vec![None; ms.len()];
-    let mut keys: Vec<&str> = Vec::new();
-    for m in ms {
-        if let Some(k) = m.edid.as_deref() {
-            if !keys.contains(&k) {
-                keys.push(k);
-            }
-        }
-    }
-    for key in keys {
-        let idx: Vec<usize> = (0..ms.len()).filter(|&i| ms[i].edid.as_deref() == Some(key)).collect();
-        let entries: Vec<usize> = (0..cfg.screen.len()).filter(|&e| cfg.screen[e].matcher.edid == key).collect();
-        let mut free = idx.clone();
-        for &e in entries.iter().filter(|&&e| cfg.screen[e].matcher.x_order.is_some()) {
-            if let Some(&i) = idx.get(cfg.screen[e].matcher.x_order.unwrap()) {
-                if out[i].is_none() {
-                    out[i] = Some(e);
-                    free.retain(|&f| f != i);
-                }
-            }
-        }
-        let mut rest = free.into_iter();
-        for &e in entries.iter().filter(|&&e| cfg.screen[e].matcher.x_order.is_none()) {
-            if let Some(i) = rest.next() {
-                out[i] = Some(e);
-            }
-        }
-    }
-    out
-}
-
 /// Config entry per monitor (monitors sorted left-to-right).
 fn assign<'a>(ms: &[MonitorInfo], cfg: &'a Config) -> Vec<Option<&'a ScreenCfg>> {
-    assign_idx(ms, cfg).into_iter().map(|o| o.map(|e| &cfg.screen[e])).collect()
+    assign_idx(ms, &cfg.screen).into_iter().map(|o| o.map(|e| &cfg.screen[e])).collect()
 }
 
 /// Human-readable problems with how `cfg` maps onto the live monitors.
 pub fn layout_warnings(monitors: &[MonitorInfo], cfg: &Config) -> Vec<String> {
     let mut ms = monitors.to_vec();
     ms.sort_by_key(|m| (m.x, m.y));
-    let assigned = assign_idx(&ms, cfg);
+    let assigned = assign_idx(&ms, &cfg.screen);
     let mut out = Vec::new();
     if !cfg.screen.is_empty() {
         for (m, a) in ms.iter().zip(&assigned) {

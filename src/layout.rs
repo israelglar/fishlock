@@ -1,6 +1,6 @@
 //! Automatic placement: where each monitor sits in the tank, derived from the X arrangement
 //! (pixel positions) plus physical sizes, so an unmeasured setup still lines up.
-use crate::config::Config;
+use crate::config::{Config, ScreenCfg};
 use crate::geom::{RectMm, RectPx};
 use crate::monitors::MonitorInfo;
 
@@ -212,11 +212,141 @@ fn finish(vis: Vec<Option<RectMm>>, bezel: [f64; 4], mirror: &[Option<usize>]) -
         .collect()
 }
 
+/// Index into `screens` per monitor (monitors sorted left-to-right).
+pub(crate) fn assign_idx(ms: &[MonitorInfo], screens: &[ScreenCfg]) -> Vec<Option<usize>> {
+    let mut out: Vec<Option<usize>> = vec![None; ms.len()];
+    let mut keys: Vec<&str> = Vec::new();
+    for m in ms {
+        if let Some(k) = m.edid.as_deref() {
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+    }
+    for key in keys {
+        let idx: Vec<usize> = (0..ms.len()).filter(|&i| ms[i].edid.as_deref() == Some(key)).collect();
+        let entries: Vec<usize> = (0..screens.len()).filter(|&e| screens[e].matcher.edid == key).collect();
+        let mut free = idx.clone();
+        for &e in entries.iter().filter(|&&e| screens[e].matcher.x_order.is_some()) {
+            if let Some(&i) = idx.get(screens[e].matcher.x_order.unwrap()) {
+                if out[i].is_none() {
+                    out[i] = Some(e);
+                    free.retain(|&f| f != i);
+                }
+            }
+        }
+        let mut rest = free.into_iter();
+        for &e in entries.iter().filter(|&&e| screens[e].matcher.x_order.is_none()) {
+            if let Some(i) = rest.next() {
+                out[i] = Some(e);
+            }
+        }
+    }
+    out
+}
+
+/// Left-to-right rank of monitor `i` among monitors with the same EDID.
+fn edid_rank(ms: &[MonitorInfo], i: usize) -> usize {
+    ms[..i].iter().filter(|m| m.edid == ms[i].edid).count()
+}
+
+fn monitor_label(ms: &[MonitorInfo], i: usize) -> String {
+    format!("{} #{}", ms[i].edid.as_deref().unwrap_or("no-EDID"), edid_rank(ms, i))
+}
+
+/// Why the profile's screens do not match the monitors one to one, if they do not.
+fn set_mismatch(ms: &[MonitorInfo], screens: &[ScreenCfg], assigned: &[Option<usize>]) -> Option<String> {
+    for (e, c) in screens.iter().enumerate() {
+        if !assigned.contains(&Some(e)) {
+            return Some(match c.matcher.x_order {
+                Some(k) => format!("no monitor for {} #{k}", c.matcher.edid),
+                None => format!("no monitor for {}", c.matcher.edid),
+            });
+        }
+    }
+    let i = assigned.iter().position(|a| a.is_none())?;
+    Some(match ms[i].edid.as_deref() {
+        Some(k) => format!("monitor {k} is not in it"),
+        None => "a monitor without EDID is not in it".to_string(),
+    })
+}
+
+const MAX_MM: f64 = 20_000.0;
+
+fn usable(v: f64) -> bool {
+    v.is_finite() && v.abs() <= MAX_MM
+}
+
+fn screen_unusable(c: &ScreenCfg, size: [f64; 2]) -> bool {
+    let nums_ok = c.origin_mm.iter().chain(c.bezel_mm.iter()).chain(size.iter()).all(|&v| usable(v));
+    !nums_ok || size.iter().any(|&v| v <= 0.0) || c.bezel_mm.iter().any(|&v| v < 0.0)
+}
+
+/// Relations (LeftOf, RightOf, Above, Below) that hold for `a` against `b`; ranges overlapping by `tol` or less count as apart.
+fn relations(a: &RectMm, b: &RectMm, tol: f64) -> [bool; 4] {
+    [a.right() <= b.x + tol, b.right() <= a.x + tol, a.bottom() <= b.y + tol, b.bottom() <= a.y + tol]
+}
+
+fn px_as_mm(m: &MonitorInfo) -> RectMm {
+    RectMm { x: m.x as f64, y: m.y as f64, w: m.w_px as f64, h: m.h_px as f64 }
+}
+
+/// First pair of monitors whose X relations share nothing with the profile's, as a reason.
+fn arrangement_mismatch(ms: &[MonitorInfo], placed: &[PlacedScreen]) -> Option<String> {
+    for i in 0..ms.len() {
+        for j in i + 1..ms.len() {
+            let x = relations(&px_as_mm(&ms[i]), &px_as_mm(&ms[j]), 0.0);
+            let p = relations(&placed[i].visible, &placed[j].visible, 1.0);
+            if !(0..4).any(|k| x[k] && p[k]) {
+                return Some(format!("arrangement differs: {} and {}", monitor_label(ms, i), monitor_label(ms, j)));
+            }
+        }
+    }
+    None
+}
+
+/// The profile's screens placed on `ms`, or why it was refused.
+fn try_profile(ms: &[MonitorInfo], sizes: &[[f64; 2]], mirror: &[Option<usize>], screens: &[ScreenCfg]) -> Result<Vec<PlacedScreen>, String> {
+    let assigned = assign_idx(ms, screens);
+    if let Some(why) = set_mismatch(ms, screens, &assigned) {
+        return Err(why);
+    }
+    let mut placed = Vec::with_capacity(ms.len());
+    for (i, a) in assigned.iter().enumerate() {
+        let e = a.expect("checked by set_mismatch");
+        let c = &screens[e];
+        let [w, h] = c.size_mm.unwrap_or(sizes[i]);
+        if screen_unusable(c, [w, h]) {
+            return Err(format!("screen {} has an unusable size, origin or bezel", e + 1));
+        }
+        let visible = RectMm { x: c.origin_mm[0], y: c.origin_mm[1], w, h };
+        placed.push(PlacedScreen { visible, bezel: c.bezel_mm, mirror: mirror[i].is_some() });
+    }
+    match arrangement_mismatch(ms, &placed) {
+        Some(why) => Err(why),
+        None => Ok(placed),
+    }
+}
+
 /// `ms` sorted by (x, y); result has the same order and length.
-pub fn place(ms: &[MonitorInfo], _cfg: &Config) -> Placement {
+pub fn place(ms: &[MonitorInfo], cfg: &Config) -> Placement {
     let sizes = sizes_mm(ms);
     let mirror = mirror_of(ms);
-    let auto = finish(place_auto(ms, &sizes, &mirror), [AUTO_BEZEL_MM; 4], &mirror);
+    let mut rejected = Vec::new();
+    for (name, screens) in cfg.profiles() {
+        match try_profile(ms, &sizes, &mirror, screens) {
+            Ok(screens) => return Placement { screens, source: Source::Profile(name.to_string()), rejected },
+            Err(why) => rejected.push((name.to_string(), why)),
+        }
+    }
+    let mut p = place_fallback(ms, &sizes, &mirror);
+    p.rejected = rejected;
+    p
+}
+
+/// Automatic placement from the X arrangement (Auto, else SharedScale if that overlaps).
+fn place_fallback(ms: &[MonitorInfo], sizes: &[[f64; 2]], mirror: &[Option<usize>]) -> Placement {
+    let auto = finish(place_auto(ms, sizes, mirror), [AUTO_BEZEL_MM; 4], mirror);
     if !overlaps(&auto) {
         return Placement { screens: auto, source: Source::Auto, rejected: Vec::new() };
     }
@@ -226,7 +356,7 @@ pub fn place(ms: &[MonitorInfo], _cfg: &Config) -> Placement {
             Some(RectMm { x: ms[i].x as f64 * scale, y: ms[i].y as f64 * scale, w: sizes[i][0], h: sizes[i][1] })
         })
         .collect();
-    Placement { screens: finish(vis, [0.0; 4], &mirror), source: Source::SharedScale, rejected: Vec::new() }
+    Placement { screens: finish(vis, [0.0; 4], mirror), source: Source::SharedScale, rejected: Vec::new() }
 }
 
 #[cfg(test)]
@@ -372,5 +502,225 @@ mod tests {
         assert_eq!(p.source, Source::SharedScale);
         assert_no_overlap(&p);
         assert!(p.screens.iter().all(|s| s.bezel == [0.0; 4]));
+    }
+
+    // ---- profiles ----
+
+    fn emon(edid: &str, x: i32, y: i32, w_px: i32, h_px: i32, w_mm: f64, h_mm: f64) -> MonitorInfo {
+        MonitorInfo { edid: Some(edid.to_string()), ..mon(x, y, w_px, h_px, w_mm, h_mm) }
+    }
+
+    fn sorted(mut ms: Vec<MonitorInfo>) -> Vec<MonitorInfo> {
+        ms.sort_by_key(|m| (m.x, m.y));
+        ms
+    }
+
+    fn finite(p: &Placement) -> bool {
+        p.screens.iter().all(|s| {
+            let v = s.visible;
+            [v.x, v.y, v.w, v.h].iter().chain(s.bezel.iter()).all(|f| f.is_finite())
+        })
+    }
+
+    fn reasons(p: &Placement) -> String {
+        p.rejected.iter().map(|(n, r)| format!("{n}: {r}")).collect::<Vec<_>>().join(" | ")
+    }
+
+    #[test]
+    fn docked_profile_is_accepted() {
+        let ms = sorted(fixtures::docked());
+        let p = place(&ms, &fixtures::docked_config());
+        assert_eq!(p.source, Source::Profile("default".to_string()), "{}", reasons(&p));
+        assert!(p.rejected.is_empty());
+        check(&p, 0, [0.0, 0.0, 597.0, 336.0]);
+        check(&p, 1, [613.0, 0.0, 597.0, 336.0]);
+        check(&p, 2, [740.0, 460.0, 344.0, 215.0]);
+        assert_eq!(p.screens[0].bezel, [8.0, 8.0, 8.0, 20.0]);
+        assert_eq!(p.screens[2].bezel, [6.0, 6.0, 6.0, 15.0]);
+        assert!(p.screens.iter().all(|s| !s.mirror));
+    }
+
+    #[test]
+    fn docked_profile_refused_for_row3_by_arrangement() {
+        let ms = sorted(fixtures::row3());
+        let p = place(&ms, &fixtures::docked_config());
+        assert_eq!(p.source, Source::Auto);
+        assert_eq!(p.rejected.len(), 1);
+        assert_eq!(p.rejected[0].0, "default");
+        assert!(p.rejected[0].1.starts_with("arrangement differs"), "{}", reasons(&p));
+        assert!(p.rejected[0].1.contains("#0"), "{}", reasons(&p));
+    }
+
+    #[test]
+    fn docked_profile_refused_for_other_monitor_sets() {
+        for name in ["wide-right", "mobile"] {
+            let ms = sorted(fixtures::by_name(name).unwrap().0);
+            let p = place(&ms, &fixtures::docked_config());
+            assert_eq!(p.source, Source::Auto, "{name}");
+            assert_eq!(p.rejected.len(), 1, "{name}");
+            let r = &p.rejected[0].1;
+            assert!(r.starts_with("no monitor for") || r.contains("is not in it"), "{name}: {r}");
+        }
+    }
+
+    #[test]
+    fn matching_profile_wins_when_listed_second() {
+        let mut cfg = fixtures::docked_config();
+        let row = Config::parse(&format!(
+            "[[screen]]\nmatch = {{ edid = \"{lap}\" }}\norigin_mm = [0, 0]\n\
+             [[screen]]\nmatch = {{ edid = \"{ext}\", x_order = 0 }}\norigin_mm = [360, 0]\n\
+             [[screen]]\nmatch = {{ edid = \"{ext}\", x_order = 1 }}\norigin_mm = [973, 0]\n",
+            lap = fixtures::LAP,
+            ext = fixtures::EXT
+        ))
+        .unwrap();
+        cfg.layout.push(crate::config::LayoutCfg { name: "row".to_string(), screen: row.screen });
+        let ms = sorted(fixtures::row3());
+        let p = place(&ms, &cfg);
+        assert_eq!(p.source, Source::Profile("row".to_string()), "{}", reasons(&p));
+        assert_eq!(p.rejected.len(), 1);
+        assert_eq!(p.rejected[0].0, "default");
+        check(&p, 0, [0.0, 0.0, 344.0, 215.0]);
+        check(&p, 1, [360.0, 0.0, 597.0, 336.0]);
+        check(&p, 2, [973.0, 0.0, 597.0, 336.0]);
+    }
+
+    fn two_ext(first: (usize, f64), second: (usize, f64)) -> Config {
+        Config::parse(&format!(
+            "[[screen]]\nmatch = {{ edid = \"{e}\", x_order = {} }}\norigin_mm = [{}, 0]\n\
+             [[screen]]\nmatch = {{ edid = \"{e}\", x_order = {} }}\norigin_mm = [{}, 0]\n",
+            first.0,
+            first.1,
+            second.0,
+            second.1,
+            e = fixtures::EXT
+        ))
+        .unwrap()
+    }
+
+    fn two_ext_monitors() -> Vec<MonitorInfo> {
+        vec![
+            emon(fixtures::EXT, 0, 0, 2560, 1440, 597.0, 336.0),
+            emon(fixtures::EXT, 2560, 0, 2560, 1440, 597.0, 336.0),
+        ]
+    }
+
+    #[test]
+    fn x_order_is_respected() {
+        let ms = two_ext_monitors();
+        // Swapped x_order: the left monitor would sit right of the other in mm, but X says the opposite.
+        let p = place(&ms, &two_ext((1, 0.0), (0, 613.0)));
+        assert_eq!(p.source, Source::Auto, "swapped x_order is an arrangement mismatch");
+        assert!(p.rejected[0].1.starts_with("arrangement differs"), "{}", reasons(&p));
+        // Entry x_order = 1 listed FIRST still lands on the right monitor.
+        let p = place(&ms, &two_ext((1, 613.0), (0, 0.0)));
+        assert_eq!(p.source, Source::Profile("default".to_string()), "{}", reasons(&p));
+        assert_eq!(p.screens[0].visible.x, 0.0);
+        assert_eq!(p.screens[1].visible.x, 613.0);
+    }
+
+    #[test]
+    fn identical_edids_without_x_order_go_left_to_right() {
+        let cfg = Config::parse(&format!(
+            "[[screen]]\nmatch = {{ edid = \"{e}\" }}\norigin_mm = [0, 0]\n\
+             [[screen]]\nmatch = {{ edid = \"{e}\" }}\norigin_mm = [613, 0]\n",
+            e = fixtures::EXT
+        ))
+        .unwrap();
+        let p = place(&two_ext_monitors(), &cfg);
+        assert_eq!(p.source, Source::Profile("default".to_string()), "{}", reasons(&p));
+        assert_eq!(p.screens[0].visible.x, 0.0);
+        assert_eq!(p.screens[1].visible.x, 613.0);
+    }
+
+    #[test]
+    fn unusable_numbers_are_rejected() {
+        let ms = sorted(fixtures::docked());
+        let first = "origin_mm = [0, 0]\n";
+        let bad = [
+            "origin_mm = [nan, 0]\n".to_string(),
+            "origin_mm = [0, inf]\n".to_string(),
+            format!("{first}size_mm = [inf, 336]\n"),
+            format!("{first}size_mm = [0, 336]\n"),
+            format!("{first}size_mm = [597, -5]\n"),
+            "origin_mm = [1e12, 0]\n".to_string(),
+            format!("{first}bezel_mm = [-1, 0, 0, 0]\n"),
+            format!("{first}bezel_mm = [nan, 0, 0, 0]\n"),
+        ];
+        for b in bad {
+            let toml = fixtures::DOCKED_TOML.replacen(first, &b, 1);
+            // The original first entry has its own bezel_mm line; drop it when the case adds one.
+            let toml = if b.contains("bezel_mm") { toml.replacen("bezel_mm = [8, 8, 8, 20]\n", "", 1) } else { toml };
+            let cfg = Config::parse(&toml).unwrap_or_else(|e| panic!("{b}: {e}"));
+            let p = place(&ms, &cfg);
+            assert_eq!(p.source, Source::Auto, "{b}");
+            assert!(finite(&p), "{b}");
+            assert_eq!(p.rejected.len(), 1, "{b}");
+            assert!(p.rejected[0].1.contains("unusable"), "{b}: {}", reasons(&p));
+        }
+    }
+
+    #[test]
+    fn profile_size_must_match_monitor_count() {
+        let ms = sorted(fixtures::docked());
+        let mut fewer = fixtures::docked_config();
+        fewer.screen.pop();
+        let p = place(&ms, &fewer);
+        assert_eq!(p.source, Source::Auto);
+        assert!(p.rejected[0].1.contains("is not in it"), "{}", reasons(&p));
+        let mut more = fixtures::docked_config();
+        let extra = more.screen[0].clone();
+        more.screen.push(extra);
+        let p = place(&ms, &more);
+        assert_eq!(p.source, Source::Auto);
+        assert!(p.rejected[0].1.starts_with("no monitor for"), "{}", reasons(&p));
+    }
+
+    const ISRAEL: &str = r#"
+# fishlock layout.
+[[screen]]
+match = { edid = "DUS-2700-00000001", x_order = 0 }
+origin_mm = [0.0, 0.0]
+size_mm = [597.0, 336.0]
+bezel_mm = [7.0, 7.0, 7.0, 18.0]
+
+[[screen]]
+match = { edid = "CSO-1615-00000000", x_order = 0 }
+origin_mm = [432.0, 422.0]
+size_mm = [344.0, 215.0]
+bezel_mm = [6.0, 6.0, 8.0, 20.0]
+
+[[screen]]
+match = { edid = "DUS-2700-00000001", x_order = 1 }
+origin_mm = [611.0, 0.0]
+size_mm = [597.0, 336.0]
+bezel_mm = [7.0, 7.0, 7.0, 18.0]
+"#;
+
+    #[test]
+    fn real_file_on_the_ultrawide_setup_falls_back_to_auto() {
+        let cfg = Config::parse(ISRAEL).unwrap();
+        let ms = sorted(vec![
+            emon("SAM-0F1E-43575354", 0, 0, 3440, 1440, 797.0, 333.0),
+            emon("CSO-1615-00000000", 3440, 0, 2560, 1600, 344.0, 215.0),
+        ]);
+        let p = place(&ms, &cfg);
+        assert_eq!(p.source, Source::Auto);
+        assert_eq!(p.rejected.len(), 1);
+        assert!(p.screens[1].visible.x >= 797.0, "{p:?}");
+    }
+
+    #[test]
+    fn real_file_on_the_docked_setup_is_accepted() {
+        let cfg = Config::parse(ISRAEL).unwrap();
+        let ms = sorted(vec![
+            emon("DUS-2700-00000001", 0, 0, 2560, 1440, 597.0, 336.0),
+            emon("DUS-2700-00000001", 2560, 0, 2560, 1440, 597.0, 336.0),
+            emon("CSO-1615-00000000", 1280, 1440, 2560, 1600, 344.0, 215.0),
+        ]);
+        let p = place(&ms, &cfg);
+        assert_eq!(p.source, Source::Profile("default".to_string()), "{}", reasons(&p));
+        let laptop = ms.iter().position(|m| m.w_mm == 344.0).unwrap();
+        check(&p, laptop, [432.0, 422.0, 344.0, 215.0]);
     }
 }
