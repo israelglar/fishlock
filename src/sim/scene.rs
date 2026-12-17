@@ -45,17 +45,22 @@ fn random_shown_x(world: &World, rng: &mut Rng) -> f64 {
     v.x + v.w / 2.0
 }
 
-/// A shown column whose ground just above the surface is open water, so a root or a vent
-/// never sits inside a cliff wall. Bounded retries; the last pick is returned if all fail.
-fn random_open_ground_x(world: &World, terrain: &Terrain, rng: &mut Rng) -> f64 {
-    let mut x = random_shown_x(world, rng);
+/// Open water about 10 mm straight above the root and, for a plant, rock-free 3 mm to either side
+/// at that height, so a root or a vent never sits under a wall overhang. Bounded retries;
+/// None when none fits (the item is skipped).
+fn random_open_ground_x(world: &World, terrain: &Terrain, rng: &mut Rng, side: f64) -> Option<f64> {
     for _ in 0..50 {
-        if !terrain.solid(x, terrain.ground(x) - 1.0) {
-            return x;
+        let x = random_shown_x(world, rng);
+        let g = terrain.ground(x);
+        let open = (1..=10).all(|d| {
+            let y = g - f64::from(d);
+            !terrain.solid(x, y) && (side == 0.0 || (terrain.wall(x - side, y).is_none() && terrain.wall(x + side, y).is_none()))
+        });
+        if open {
+            return Some(x);
         }
-        x = random_shown_x(world, rng);
     }
-    x
+    None
 }
 
 /// Open water with `margin` of clearance below and to both sides (walls, cliffs).
@@ -113,12 +118,54 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
     let n_plants = ((shown / 80.0).round() as usize).clamp(3, 14);
     let mut plants = Vec::with_capacity(n_plants);
     for _ in 0..n_plants {
-        let x = random_open_ground_x(world, &terrain, &mut rng);
+        let Some(x) = random_open_ground_x(world, &terrain, &mut rng, 3.0) else { continue };
         let base_y = terrain.ground(x);
         let height = rng.range(40.0, 140.0).min(base_y - world.surface - 30.0).max(10.0);
         plants.push(Plant { x, base_y, height, phase: rng.range(0.0, std::f64::consts::TAU) });
     }
     let n_vents = if shown > 600.0 { 3 } else { 1 };
-    let vents = (0..n_vents).map(|_| random_open_ground_x(world, &terrain, &mut rng)).collect();
+    let vents = (0..n_vents).filter_map(|_| random_open_ground_x(world, &terrain, &mut rng, 0.0)).collect();
     State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, vents, terrain, scene_seed, rng }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures;
+
+    fn world_of(name: &str) -> World {
+        let (m, c) = fixtures::by_name(name).unwrap();
+        World::build(&m, &c)
+    }
+
+    #[test]
+    fn no_plant_or_vent_has_rock_just_above_its_root() {
+        let world = world_of("docked");
+        let (mut items, mut bad) = (0, Vec::new());
+        for seed in 0..200u64 {
+            let s = new_scene(&world, seed, 0);
+            let t = &s.terrain;
+            // A plant also needs ~3 mm of open water to either side of its stem.
+            let roots = s.plants.iter().map(|p| (p.x, 3.0, "plant")).chain(s.vents.iter().map(|&x| (x, 0.0, "vent")));
+            for (x, side, what) in roots {
+                items += 1;
+                let g = t.ground(x);
+                // Beside the stem only rock counts: sloping ground there is sand, not a wall.
+                let hit = |dx: f64| {
+                    (2..=20).any(|d| {
+                        let y = g - f64::from(d) * 0.5;
+                        if dx == 0.0 { t.solid(x, y) } else { t.wall(x + dx, y).is_some() }
+                    })
+                };
+                if hit(0.0) || (side > 0.0 && (hit(-side) || hit(side))) {
+                    bad.push(format!("seed {seed} {what} x {x:.1}"));
+                }
+            }
+        }
+        assert!(items > 1000, "{items}");
+        // Skipping is for the rare dead end, not the rule: nearly every wanted item is still placed.
+        let wanted: usize = (0..200u64).map(|_| ((shown_width(&world) / 80.0).round() as usize).clamp(3, 14) + 3).sum();
+        assert!(items * 100 >= wanted * 95, "{items} of {wanted}");
+        assert!(bad.is_empty(), "{} under rock, e.g. {:?}", bad.len(), &bad[..bad.len().min(5)]);
+    }
 }
