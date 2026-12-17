@@ -5,6 +5,8 @@ use crate::terrain::Terrain;
 
 /// Margin kept between a fish and the ground or a wall, mm.
 const M: f64 = 2.0;
+/// Keeps `ground - M` strictly above the ground line, which `clear` tests with `solid`.
+const LIFT_EPS: f64 = 1e-6;
 /// Ground that rises by at most this much in one step is a gentle slope or dune: the fish is
 /// lifted over it. A fish moves at most ~2.5 mm per step and slopes are 35 degrees (<= 1.8 mm
 /// rise per step), so anything above 3 mm is a cliff and bounces instead of teleporting up.
@@ -66,7 +68,7 @@ fn confine(t: &Terrain, f: &mut Fish, prev: V2) {
         return;
     }
     // Gentle rise (slope, dune): lift the fish over it.
-    let g = t.ground(f.pos.x) - M;
+    let g = t.ground(f.pos.x) - M - LIFT_EPS;
     if f.pos.y > g && t.ground(prev.x) - t.ground(f.pos.x) <= LIFT_MAX {
         f.pos.y = g;
         f.vel.y = -f.vel.y.abs();
@@ -77,7 +79,7 @@ fn confine(t: &Terrain, f: &mut Fish, prev: V2) {
     // Cliff or wall: bounce back sideways instead of teleporting up.
     f.pos.x = prev.x;
     f.vel.x = -f.vel.x;
-    f.pos.y = f.pos.y.min(t.ground(prev.x) - M);
+    f.pos.y = f.pos.y.min(t.ground(prev.x) - M - LIFT_EPS);
     if clear(t, f.pos) {
         return;
     }
@@ -189,9 +191,10 @@ mod tests {
     #[test]
     fn gentle_rise_lifts_without_bounce() {
         let world = world_of("docked");
-        // Scan seeds for ground that rises 0.4..2.5 mm over 2 mm of x (dune flank or 35 degree
-        // slope) away from any cliff, and glide into it just under the ground.
-        for seed in 0..20 {
+        // Ground that rises 0.4..2.5 mm over 2 mm of x (dune flank or 35 degree slope) away from any
+        // cliff, with a fish gliding into it just above the ground: every such case is a lift.
+        let mut candidates = 0;
+        for seed in 0..12 {
             let t = Terrain::new(&world, seed);
             for i in 0..1500 {
                 let x = t.x_min + 5.0 + i as f64 * 0.5;
@@ -201,17 +204,18 @@ mod tests {
                 }
                 let prev = V2::new(x, t.ground(x) - 2.5);
                 let mut f = Fish { pos: V2::new(x + 2.0, prev.y), vel: V2::new(60.0, 0.0), species: 0, school: 0, len: 18.0 };
-                if !clear(&t, prev) {
-                    continue;
+                if !clear(&t, prev) || clear(&t, f.pos) {
+                    continue; // not a case where the step runs into the rise
                 }
+                candidates += 1;
                 confine(&t, &mut f, prev);
-                assert!(f.pos.x > prev.x, "bounced on a gentle slope");
-                assert!(!t.solid(f.pos.x, f.pos.y));
+                assert!(f.pos.x == prev.x + 2.0, "seed {seed} x {x}: bounced, now {:?}", f.pos);
+                assert!(f.vel.x > 0.0, "seed {seed} x {x}: vx flipped {:?}", f.vel);
+                assert!(!t.solid(f.pos.x, f.pos.y), "seed {seed} x {x}: solid {:?}", f.pos);
                 assert!(f.pos.y >= prev.y - 3.0 - 2.5, "lifted too far: {:?}", f.pos);
-                return;
             }
         }
-        panic!("no gentle slope found on docked");
+        assert!(candidates >= 50, "only {candidates} candidates");
     }
 
     #[test]
