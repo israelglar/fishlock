@@ -25,16 +25,6 @@ pub(super) struct Env<'a> {
 }
 
 impl Env<'_> {
-    /// The same env on a plant's own clock, a third of the 10 Hz plant rate: each tick only a third
-    /// of the plants move, so a tick changes a third as much of the screen while every plant still
-    /// sways smoothly (the sway takes seconds). Pure in (`t`, `seed`), so a frame is still a
-    /// function of the state alone.
-    fn staggered(&self, seed: u64) -> Env<'_> {
-        let tick = (self.t * 10.0).round() as i64;
-        let lag = (seed % STAGGER) as i64;
-        Env { f: self.f, light: self.light, terrain: self.terrain, t: ((tick + lag).div_euclid(STAGGER as i64) * STAGGER as i64 - lag) as f64 / 10.0 }
-    }
-
     /// The mockup's `pl`: a cell lit by the water depth of its row. Fractions truncate to the cell.
     pub fn pl(&self, c: &mut Canvas, x: f64, y: f64, col: Rgb) {
         let cell = |v: f64| v.floor().clamp(-1.0e6, 1.0e6) as i32;
@@ -64,8 +54,6 @@ impl Env<'_> {
     }
 }
 
-/// Plants update on this many different 10 Hz ticks, see `Env::staggered`.
-const STAGGER: u64 = 3;
 const KE: [u32; 4] = [0x3a4a1c, 0x5e7426, 0x8ea43a, 0xc4cc5c];
 /// Broad-leaf and tuft palettes: green, pink, teal.
 const GR: [[u32; 4]; 3] = [[0x1c5a38, 0x2c8446, 0x56b456, 0xa6dc6e], [0x6e2a4a, 0xa8406a, 0xd86a8c, 0xf6a8b8], [0x2a5a6a, 0x3a8a8a, 0x66bfa6, 0xb0ecc8]];
@@ -242,19 +230,19 @@ fn reach(kind: PlantKind) -> f64 {
 
 pub(super) fn broad_leaves(c: &mut Canvas, e: &Env, plants: &[Plant]) {
     for p in plants.iter().filter(|p| p.kind == PlantKind::Broad && e.sees(p.x, reach(p.kind))) {
-        broad(c, &e.staggered(p.seed), p);
+        broad(c, e, p);
     }
 }
 
 pub(super) fn kelps(c: &mut Canvas, e: &Env, plants: &[Plant]) {
     for p in plants.iter().filter(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp) && e.sees(p.x, reach(p.kind))) {
-        kelp(c, &e.staggered(p.seed), p);
+        kelp(c, e, p);
     }
 }
 
 pub(super) fn tufts(c: &mut Canvas, e: &Env, plants: &[Plant]) {
     for p in plants.iter().filter(|p| p.kind == PlantKind::Tuft && e.sees(p.x, reach(p.kind))) {
-        tuft(c, &e.staggered(p.seed), p);
+        tuft(c, e, p);
     }
 }
 
