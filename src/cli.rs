@@ -16,6 +16,7 @@ pub const USAGE: &str = "usage:
   fishlock state-hash --fixture NAME --seed N --step S
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
   fishlock calibrate [--secs N] alignment grid on every monitor (takes over displays)
+  fishlock smoke [--secs N]     savers on invisible windows, prints CPU use (invisible; safe to run)
   fixtures (NAME): docked, mobile, tiny, wide-right, wide-left, row3, wide-only";
 
 /// True when invoked as a screen saver: no arguments, or the xscreensaver-style
@@ -189,16 +190,55 @@ pub fn monitors() -> Result<()> {
     Ok(())
 }
 
+/// utime + stime in clock ticks from a `/proc/<pid>/stat` line. The comm field may hold
+/// spaces and parentheses, so fields are counted after the LAST `)`.
+fn stat_cpu_ticks(line: &str) -> Option<u64> {
+    let rest = &line[line.rfind(')')? + 1..];
+    // rest starts at field 3 (state); utime and stime are fields 14 and 15.
+    let mut f = rest.split_whitespace().skip(11);
+    let utime: u64 = f.next()?.parse().ok()?;
+    let stime: u64 = f.next()?.parse().ok()?;
+    Some(utime + stime)
+}
+
+/// `--secs` for smoke: under 1 s a healthy saver could legitimately show 0 ticks.
+fn smoke_secs(args: &[String]) -> Result<f64> {
+    let secs = parse_secs(args, 10.0)?;
+    if secs < 1.0 {
+        return Err(anyhow!("--secs {secs}: smoke needs at least 1 second to measure CPU use"));
+    }
+    Ok(secs)
+}
+
+/// Windows that are never mapped: invisible, so safe while the user works.
+pub fn smoke(args: &[String]) -> Result<()> {
+    run_savers(args, Kind::Smoke)
+}
+
 /// Fullscreen override-redirect windows per monitor, each driven by a child `fishlock`
 /// in saver mode, exactly as xsecurelock would. TAKES OVER THE DISPLAYS: needs the user's go-ahead.
 pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
+    run_savers(args, if calibrate { Kind::Calibrate } else { Kind::Preview })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Preview,
+    Calibrate,
+    Smoke,
+}
+
+fn run_savers(args: &[String], kind: Kind) -> Result<()> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
 
-    let secs = Duration::try_from_secs_f64(parse_secs(args, 20.0)?).context("--secs too large")?;
+    let calibrate = kind == Kind::Calibrate;
+    let smoke = kind == Kind::Smoke;
+    let secs = if smoke { smoke_secs(args)? } else { parse_secs(args, 20.0)? };
+    let secs = Duration::try_from_secs_f64(secs).context("--secs too large")?;
     let (conn, screen) = x11rb::connect(None)?;
     let root = conn.setup().roots[screen].root;
     let monitors = crate::monitors::query(&conn, root)?;
@@ -216,6 +256,7 @@ pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
     signal_hook::flag::register(signal_hook::consts::SIGINT, term.clone())?;
     signal_hook::flag::register(signal_hook::consts::SIGTERM, term.clone())?;
     let mut wins = Vec::new();
+    let mut geoms = Vec::new();
     // Children not yet reaped; (window, child).
     let mut kids: Vec<(u32, std::process::Child)> = Vec::new();
     // Everything that can fail half-way runs in here, so the cleanup below always runs.
@@ -238,7 +279,13 @@ pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
                     .background_pixel(0),
             )?;
             wins.push(win);
-            conn.map_window(win)?;
+            geoms.push(format!("{}x{}+{}+{}", s.px.w, s.px.h, s.px.x, s.px.y));
+            if !smoke {
+                conn.map_window(win)?;
+            }
+        }
+        if smoke && wins.is_empty() {
+            return Err(anyhow!("smoke: no monitors, no savers to check"));
         }
         conn.get_input_focus()?.reply()?;
         for &win in &wins {
@@ -249,18 +296,26 @@ pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
             if calibrate {
                 cmd.env("FISHLOCK_CALIBRATE", "1");
             }
+            if smoke {
+                // A blanked display or battery would pause the saver and pass without drawing.
+                cmd.env("FISHLOCK_FORCE_FULL", "1");
+            }
             let child = cmd
                 .spawn()
                 .with_context(|| format!("spawn saver for window 0x{win:x}"))?;
             kids.push((win, child));
         }
-        let end = Instant::now() + secs;
+        let start = Instant::now();
+        let end = start + secs;
         while Instant::now() < end && !term.load(Ordering::Relaxed) {
             for i in 0..kids.len() {
                 if let Some(status) = kids[i].1.try_wait()? {
                     let (win, _) = kids.remove(i);
                     // Ctrl-C reaches the children too; that is a normal stop, not a failure.
                     if term.load(Ordering::Relaxed) {
+                        if smoke {
+                            return Err(anyhow!("smoke interrupted before the end"));
+                        }
                         return Ok(());
                     }
                     return Err(anyhow!(
@@ -269,6 +324,32 @@ pub fn preview(args: &[String], calibrate: bool) -> Result<()> {
                 }
             }
             std::thread::sleep(Duration::from_millis(100));
+        }
+        if smoke {
+            if term.load(Ordering::Relaxed) {
+                return Err(anyhow!("smoke interrupted before the end"));
+            }
+            // Read before SIGTERM, while the savers are still running.
+            let wall = start.elapsed().as_secs_f64();
+            let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+            if hz <= 0 {
+                return Err(anyhow!("cannot read the clock tick rate"));
+            }
+            let hz = hz as f64;
+            let mut idle = Vec::new();
+            for ((_, k), geom) in kids.iter().zip(&geoms) {
+                let path = format!("/proc/{}/stat", k.id());
+                let line = std::fs::read_to_string(&path).with_context(|| path.clone())?;
+                let ticks = stat_cpu_ticks(&line).ok_or_else(|| anyhow!("cannot parse {path}"))?;
+                let cpu = ticks as f64 / hz;
+                println!("smoke: {geom}  cpu {cpu:.2}s  wall {wall:.2}s  {:.1}%", 100.0 * cpu / wall);
+                if ticks == 0 {
+                    idle.push(geom.clone());
+                }
+            }
+            if !idle.is_empty() {
+                return Err(anyhow!("smoke: no CPU time used by {}", idle.join(", ")));
+            }
         }
         Ok(())
     })();
@@ -327,6 +408,26 @@ mod tests {
         for bad in ["-1", "NaN", "inf", "x"] {
             assert!(parse_secs(&a(&["--secs", bad]), 30.0).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn stat_ticks_survive_odd_comm_names() {
+        let rest = "S 1 2 3 4 5 6 7 8 9 10 120 35 0 0 20 0 1 0 99";
+        for comm in ["fishlock", "a b", "x) S 1 (y", "((("] {
+            let line = format!("42 ({comm}) {rest}");
+            assert_eq!(stat_cpu_ticks(&line), Some(155), "{comm}");
+        }
+        assert_eq!(stat_cpu_ticks("42 (x) S 1"), None);
+        assert_eq!(stat_cpu_ticks("garbage"), None);
+        assert_eq!(stat_cpu_ticks("42 (x) S 1 2 3 4 5 6 7 8 9 10 a b"), None);
+    }
+
+    #[test]
+    fn smoke_rejects_short_runs() {
+        assert!(smoke_secs(&a(&["--secs", "0.5"])).is_err());
+        assert!(smoke_secs(&a(&["--secs", "0"])).is_err());
+        assert_eq!(smoke_secs(&a(&[])).unwrap(), 10.0);
+        assert_eq!(smoke_secs(&a(&["--secs", "1"])).unwrap(), 1.0);
     }
 
     fn sorted_fixture(name: &str) -> Vec<MonitorInfo> {

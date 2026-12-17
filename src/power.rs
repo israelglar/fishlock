@@ -29,6 +29,15 @@ pub fn decide(on_ac: bool, display_on: bool) -> Mode {
     }
 }
 
+/// `force_full` (smoke runs on invisible windows) keeps the saver drawing whatever the power state.
+pub fn decide_forced(force_full: bool, on_ac: bool, display_on: bool) -> Mode {
+    if force_full {
+        Mode::Full
+    } else {
+        decide(on_ac, display_on)
+    }
+}
+
 fn read_trim(p: PathBuf) -> Option<String> {
     std::fs::read_to_string(p).ok().map(|s| s.trim().to_string())
 }
@@ -70,12 +79,15 @@ pub struct PowerWatch {
     display: bool,
     next_ac: Instant,
     next_dpms: Instant,
+    force_full: bool,
 }
 
 impl PowerWatch {
     pub fn new() -> PowerWatch {
         let now = Instant::now();
-        PowerWatch { ac: true, display: true, next_ac: now, next_dpms: now }
+        // Read once here, so tests never touch the process environment.
+        let force_full = std::env::var("FISHLOCK_FORCE_FULL").is_ok_and(|v| v == "1");
+        PowerWatch { ac: true, display: true, next_ac: now, next_dpms: now, force_full }
     }
     pub fn poll(&mut self, conn: &impl Connection) -> Mode {
         let now = Instant::now();
@@ -87,7 +99,7 @@ impl PowerWatch {
             self.display = display_on(conn);
             self.next_dpms = now + Duration::from_secs(1);
         }
-        decide(self.ac, self.display)
+        decide_forced(self.force_full, self.ac, self.display)
     }
 }
 
@@ -139,6 +151,16 @@ mod tests {
         assert_eq!(decide(false, false), Mode::Paused);
         assert_eq!(Mode::Full.fps(), 30);
         assert_eq!(Mode::Low.fps(), 10);
+    }
+
+    #[test]
+    fn force_full_overrides_everything() {
+        for ac in [true, false] {
+            for on in [true, false] {
+                assert_eq!(decide_forced(true, ac, on), Mode::Full);
+                assert_eq!(decide_forced(false, ac, on), decide(ac, on));
+            }
+        }
     }
 
     #[test]

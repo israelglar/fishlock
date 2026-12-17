@@ -17,6 +17,7 @@ fn main() -> anyhow::Result<()> {
         Some("state-hash") => cli::state_hash(&args[1..]),
         Some("preview") => cli::preview(&args[1..], false),
         Some("calibrate") => cli::preview(&args[1..], true),
+        Some("smoke") => cli::smoke(&args[1..]),
         _ => {
             eprintln!("{}", cli::USAGE);
             std::process::exit(2);
