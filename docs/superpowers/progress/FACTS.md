@@ -32,3 +32,8 @@
 - A rock wall never reaches further than 45 mm (`WALL_MAX`) from its cliff, so keeping 45 mm from cliffs is enough to avoid walls.
 - Israel's real docked desk has the laptop centred under the seam (`under-seam` fixture); `docked` has it under the right screen.
 - An infinite coordinate in a hand-built `World` hangs `has_shown_water`; `layout.rs` rejects such values before that.
+- `render-png --sheet --out DIR` writes every species x 4 swim frames x 3 facings at 8x: the quick check after touching fish drawing.
+- Damage breakdown on docked's right external, the busiest screen (seeds 1-6): fish about 3 points, kelp and giants 2-3, bubbles 0.8, everything else under 0.2 each.
+- Slower kelp sway and smaller giant sway each save about 0.3-0.4 points on the worst seed; a smaller leaf flick saves under 0.1.
+- The overview can't show kelp on art-pixel seams well: the two images have no bezel gap, so giant kelp looks shifted between external and laptop. It isn't.
+- To compare cost variants without touching the repo: `git worktree add --detach` in the scratch folder with its own `CARGO_TARGET_DIR`.
