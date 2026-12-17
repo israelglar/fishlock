@@ -37,3 +37,8 @@
 - Slower kelp sway and smaller giant sway each save about 0.3-0.4 points on the worst seed; a smaller leaf flick saves under 0.1.
 - The overview can't show kelp on art-pixel seams well: the two images have no bezel gap, so giant kelp looks shifted between external and laptop. It isn't.
 - To compare cost variants without touching the repo: `git worktree add --detach` in the scratch folder with its own `CARGO_TARGET_DIR`.
+- RNG lanes must be unique: two features with the same lane constant get tied together. A test now scans `src` for duplicates (`every_rng_lane_in_the_crate_is_unique`).
+- Anything that should always be in sight must not range over the hull of several screens: between an external and the laptop below it, docked hides about 124 mm of water.
+- Damage is cheapest when all of a creature changes on the same 10 Hz step; a halo's dither only costs when its centre or level changes.
+- zsh does not split `$R args` stored in a variable: put render loops in a `bash` script.
+- Timings drift between runs on this laptop (0.22 s and 0.33 s for the same replay): compare with `~/.cargo/bin/fishlock.prev` before blaming a change.
