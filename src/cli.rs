@@ -438,12 +438,6 @@ fn run_savers(args: &[String], kind: Kind) -> Result<()> {
         let mut rss_done = !smoke;
         let mut rss_first: Vec<u64> = Vec::new();
         while Instant::now() < end && !term.load(Ordering::Relaxed) {
-            if !rss_done && Instant::now() >= rss_at {
-                rss_done = true;
-                for (_, k) in &kids {
-                    rss_first.push(read_rss_kb(k.id())?);
-                }
-            }
             if !half_done && Instant::now() >= half {
                 half_done = true;
                 for (_, k) in &kids {
@@ -463,6 +457,13 @@ fn run_savers(args: &[String], kind: Kind) -> Result<()> {
                     return Err(anyhow!(
                         "saver for window 0x{win:x} exited early ({status}); stopping preview"
                     ));
+                }
+            }
+            // After the exit check: a saver that just died has no VmRSS, and its status says more.
+            if !rss_done && Instant::now() >= rss_at {
+                rss_done = true;
+                for (_, k) in &kids {
+                    rss_first.push(read_rss_kb(k.id())?);
                 }
             }
             std::thread::sleep(Duration::from_millis(100));
