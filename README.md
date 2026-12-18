@@ -17,7 +17,7 @@ The same setup at 21:00. Jellyfish glow, the light turns blue:
 
 ![Docked, night](docs/images/docked-night.png)
 
-**Three monitors in a row** (`row3`): one picture across all of them, the ship spans two screens:
+**Three monitors in a row** (`row3`): one continuous picture across all of them (the right two screens join seamlessly):
 
 ![Three monitors in a row](docs/images/three-in-a-row.png)
 
