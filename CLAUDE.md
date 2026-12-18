@@ -2,7 +2,7 @@
 
 # fishlock — animated multi-monitor fish-tank lock screen
 
-Local-only project (no remote yet). Rust saver for xsecurelock that renders one
+Repo: `israelglar/fishlock` (private, branch `master`). Rust saver for xsecurelock that renders one
 continuous aquarium across all monitors. Start with `README.md`.
 
 - Design: `docs/superpowers/specs/2026-11-06-fishlock-design.md`; the rich-tank spec
