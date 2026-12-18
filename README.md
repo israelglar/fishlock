@@ -4,6 +4,33 @@ An animated lock screen: one pixel-art aquarium that runs across all your monito
 It is a Rust saver for `xsecurelock`. A new scene is generated for every lock and every 30 minutes.
 The light follows the local clock (night, sunrise, day, sunset).
 
+## Gallery
+
+Same tank, different setups. The dark areas are space outside the screens; each image is the
+`render-png` overview of a fixture (seed 7, 30 s in).
+
+**Laptop below an external monitor** (`docked`), noon:
+
+![Docked, day](docs/images/docked-day.png)
+
+The same setup at 21:00. Jellyfish glow, the light turns blue:
+
+![Docked, night](docs/images/docked-night.png)
+
+**Three monitors in a row** (`row3`): one picture across all of them, the ship spans two screens:
+
+![Three monitors in a row](docs/images/three-in-a-row.png)
+
+**Laptop only** (`mobile`):
+
+![Laptop only](docs/images/laptop-only.png)
+
+An occasional visitor swims through (`--visitor whale`, also a turtle):
+
+![Whale visit](docs/images/whale-visit.png)
+
+Regenerate any of them with e.g. `fishlock render-png --fixture row3 --seed 7 --secs 30 --hour 12 --out DIR`.
+
 ## How it fits together
 
 ```
