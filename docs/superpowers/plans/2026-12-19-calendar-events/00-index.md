@@ -9,7 +9,7 @@ unannounced, as the spec describes.
 **Architecture:** A new pure module `src/calendar/` turns a `LocalClock` (local wall seconds at step 0, built by the saver
 from the lock's epoch and the TZ offset) into a per-segment `Events` schedule stored in `Scene::events`, built in
 `new_scene` after plants and fish. The renderer draws events from `state.scene.events` and the step. Only the birthday
-heart (phase 03) adds sim state.
+heart (phase 04) adds sim state.
 
 **Tech stack:** Rust 2021, existing dependencies only.
 
@@ -26,13 +26,21 @@ Each phase file is written at the start of its own phase, from the spec and the 
 reviewed by an Opus plan reviewer before any code). Phase 03 needs no sim state; phase 04 adds `State::heart`.
 `~/.config/fishlock/dates.toml` is Israel's: never create or edit it; tests and renders use `--dates` with a temp file.
 
-**Deviation from the spec, on purpose:** `dates.toml` parsing moves from stage 1 to phase 03, where birthdays are first
+**Deviation from the spec, on purpose:** `dates.toml` parsing moves from stage 1 to phase 04, where birthdays are first
 used (keeps phase 01 small for its deadline). `LocalClock` stores `local0` (local wall seconds at step 0, which is
 `epoch_secs + utc_offset`) instead of the two separately: same information, one field. Baubles sit in 24 fixed slots
 up the stem, filled in the order `(n * 7) % 24` with colours by day, instead of re-spacing all baubles each day: they
 then never move from one day to the next. The hat is drawn in `creatures.rs` (with the crab), not `events.rs`. Baubles are 2×2 art pixels (the spec says 1–2) and the star a 14-cell pixel star: smaller ones did not read on renders. Fireworks have 24–36 sparks (the spec says 20–30) that travel 0.35–1.0 of the radius and drag a short tail: 20–30 sparks in a thin ring read as a circle on renders, not as a firework.
 
 About 1 vent in 5 cannot fit even the smallest firework (too close to a screen's edge or in too little water) and never fires (81% fire on docked, 76% on row3); the spec says every vent bursts.
+
+Phase 03 deviations: the full moon uses Meeus's mean lunation plus its 7 largest periodic terms (the spec's mean month
+alone misses published full moons by up to 13 h; this is within 4 min). `LocalClock` keeps `utc_offset` again (the moon
+needs UTC; `LocalClock::at` and `--now` use 0). `Light::at(hour)` stays and `Light::at_moon(hour, moon)` is added.
+`schedule()` takes `&Scene`. Eggs and 11:11 are drawn in `render/pixel/spawning.rs` and `elevens.rs`, not `events.rs`.
+11:11 cells are drawn right after the far fish so fish pass in front; halos go with the other glows. The temple doorway is
+a dithered `Canvas::glow` pooled on its floor (r 30 cells, 0.7, 0.3 of that by day), not a per-cell fill (that read as a
+flat panel); the moss sparkles are plus-shaped (single cells read as plankton).
 
 **Progress:** `docs/superpowers/progress/2026-12-19-calendar-events.md` (created in phase 01, task 5).
 

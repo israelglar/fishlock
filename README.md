@@ -50,15 +50,24 @@ Other variables: `FISHLOCK_HOUR` (force the light, 0-24), `FISHLOCK_NOW` (local 
 
 ## Calendar events
 
-The tank follows the date. So far (phases 01-02):
+The tank follows the date. So far (phases 01-03):
 
 - Dec 1-24: one bauble a day on the tallest kelp of the biggest screen (all 24 from the 24th, kept to the 26th). They glow at night.
 - Dec 24-26: a star tops the kelp, and the crab wears a Santa hat.
 - Jan 1: a firework every 3-6 minutes from a random vent (a rocket rises, bursts into sparks that spread, sink and fade). From 00:00 to 00:05 every vent fires about every 1.5 s.
 
-More to come: the full moon, birthdays, 11:11. Design: `docs/superpowers/specs/2026-12-19-calendar-events-design.md`.
+- Within a day of a full moon: the night light turns silver, with stronger shafts and slightly brighter water.
+- The 3rd-5th evenings after a full moon, 20:00-24:00: each half hour has a 50% chance of a 3-minute coral spawning, pink
+  and white eggs rising from the corals.
+- Every day at 11:11 and 23:11, for one minute: the temple doorway glows, one wreck porthole lights up, the chest lid opens
+  a crack with a gold glint, and the arch moss sparkles (pieces that are in the scene; clearest at night).
 
-To see it: `fishlock render-png --now 2026-12-24T22:00`, or the fireworks with `fishlock render-png --now 2027-01-01T00:02 --secs 2.5`.
+More to come: birthdays (phase 04). Design: `docs/superpowers/specs/2026-12-19-calendar-events-design.md`.
+
+To see it: `fishlock render-png --now 2026-12-24T22:00`, the fireworks with `fishlock render-png --now 2027-01-01T00:02 --secs 2.5`,
+moonlight with `--now 2026-11-24T23:00`, spawning with `--fixture docked --seed 1 --now 2026-11-27T21:00 --secs 530`, 11:11 with
+`--now 2026-06-15T23:11 --secs 20`. `--now` renders take the given time as UTC for the moon (the saver uses the real
+offset), so moon dates can be a few hours off in renders.
 
 ## Setups and layouts
 

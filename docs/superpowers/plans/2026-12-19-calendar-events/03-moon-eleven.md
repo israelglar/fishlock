@@ -22,6 +22,11 @@ sparkles. The birthday heart and `dates.toml` are phase 04.
 - **11:11 cells are drawn early** (right after the far fish, before jellies and plants), halos late with the other glows:
   a fish in front of the temple must still hide the doorway. The spec put them last.
 - **`schedule()` takes `&Scene`** instead of `&[f64]` vents: spawning needs the corals.
+- **After the tasks (look and gate):** the temple doorway is a `Canvas::glow` halo, centre 6 rows above the doorway's floor,
+  r 30 cells, 0.7, × 0.3 in full day (a per-cell fill read as a flat panel; its test allows the halo 30 rows below the
+  anchor). `CRACK_A` 0.8. Moss sparkles `0xf6ffe0` with a 0.35 plus, re-picked every 24 steps. Egg rise 1.5-3.0 mm/s.
+  Porthole cells are computed once per process, arch moss cached per seed. Eggs and 11:11 live in `spawning.rs` and
+  `elevens.rs`.
 
 ## Files
 

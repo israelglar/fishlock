@@ -4,10 +4,45 @@
 |---|---|---|---|---|
 | 01 | 01-core-advent.md | done | 69cda0b | commit of the cost-recording step; docs commit follows it. installed 2026-12-19 |
 | 02 | 02-new-year.md | done | 5ccb2bf | commit of the cost-recording step; docs commit follows it. installed 2026-12-19 |
-| 03 | 03-moon-eleven.md | in-progress | | |
+| 03 | 03-moon-eleven.md | done | 617a35e | last code commit; docs commit follows it. installed 2026-12-19 |
 | 04 | 04-birthday-heart.md | todo | | |
 
 ## Handover (newest first)
+
+### Phase 03 (2026-12-19) → phase 04
+
+- What exists: `src/calendar/moon.rs` (`full_moon`/`nearest_full` from Meeus, `moonlight`, `spawns`, the pure `eggs`),
+  `Events::{moon, spawns, elevens}` and `Window` (with `contains`) in `schedule.rs`, `elevens()`; `LocalClock::utc_offset`
+  and `utc_at`; `Light::at_moon` and the renderer's light cache keyed on (hour, moon); `render/pixel/spawning.rs` (eggs,
+  after plankton) and `render/pixel/elevens.rs` (`details` after the far fish, `halos` after the advent glows); geometry
+  exposed from `props/{temple,wreck,chest,arch}.rs` (`doorway`, `portholes`, `lid(open, put)` for batch 2's chest lid too,
+  `moss`) with `props::anchor`/`place`, and `glow::glint_at`.
+- Deviations (recorded in `00-index.md` and the phase file's Decisions): Meeus instead of the mean month (the mean month
+  misses the table by up to 13 h); `utc_offset` back in `LocalClock`; `Light::at_moon` beside `Light::at`; `schedule()`
+  takes `&Scene`; temple doorway is a floor halo, not a fill; plus-shaped moss sparkles; eggs rise 1.5-3 mm/s.
+- Phase 04 notes: `Window` is ready for the heart; `schedule()` already has the scene. 2026-12-24 is a full moon, so
+  Christmas Eve tests strip advent and hat but keep `moon` (`events.rs` `without_events`).
+- Cost (`docked`, seeds 1-6, mean / worst damage %, `cargo test --release --test cost -- --ignored --nocapture record_moon`):
+
+  | case | screen | with clock mean / worst | no clock mean / worst |
+  |---|---|---|---|
+  | full moon (Nov 24 22:00) | 0 | 4.377 / 11.03 | 4.377 / 11.03 |
+  | full moon | 1 | 6.449 / 15.26 | 6.449 / 15.26 |
+  | full moon | 2 | 7.803 / 20.99 | 7.803 / 20.99 |
+  | spawning (Nov 27 21:00, 60 s into an episode) | 0 | 4.582 / 11.64 | 4.555 / 11.61 |
+  | spawning | 1 | 6.619 / 15.68 | 6.551 / 15.63 |
+  | spawning | 2 | 7.430 / 19.33 | 7.348 / 19.24 |
+  | 11:11 (Jun 15) | 0 | 3.863 / 9.71 | 3.856 / 9.71 |
+  | 11:11 | 1 | 6.252 / 14.37 | 6.252 / 14.37 |
+  | 11:11 | 2 | 7.438 / 18.81 | 7.431 / 18.81 |
+
+  `smoke` at `FISHLOCK_NOW=2026-06-15T11:11` vs `T11:20`: 6.2% / 3.2% vs 6.9% / 2.6% CPU, within noise.
+- Gate: Opus review passed after fixes (docs, porthole/moss caching, day doorway weaker, sparkles, egg speed, one
+  vacuous test tightened). Event-free PNGs byte-identical to `17be7ec`; state hashes unchanged.
+- **Renders for Israel:** `~/.cache/fishlock-renders/phase03/` — `1-moon-plain-vs-full.png` (top plain night, bottom full
+  moon), `2-spawning-before-90s-140s.png` + `2b-spawning-overview.png`, `3-eleven-temple-off-night-day.png`,
+  `3b-eleven-overview-off-vs-on.png`, `3c-eleven-arch-seed3-off-vs-on.png`, `3d`/`3e`/`3f` chest, wreck, arch close-ups
+  (3d-3f are from before the gate's look fixes: the arch sparkles are now plus-shaped). Raw renders in `raw/`.
 
 ### Phase 02 (2026-12-19) → controller
 
