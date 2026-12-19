@@ -166,10 +166,10 @@ const BURST_BOOST: f64 = 26.0;
 /// A bubble starts within this many mm of its vent, mm.
 const VENT_SPREAD: f64 = 7.5;
 /// Bubbles rise `(BASE + PER_SIZE * size)` art pixels a second.
-const RISE_BASE: f64 = 20.0 * ART_MM;
-const RISE_PER_SIZE: f64 = 5.0 * ART_MM;
+pub(crate) const RISE_BASE: f64 = 20.0 * ART_MM;
+pub(crate) const RISE_PER_SIZE: f64 = 5.0 * ART_MM;
 /// A bubble pops this far under the surface, mm.
-const POP_DEPTH: f64 = 12.0;
+pub(crate) const POP_DEPTH: f64 = 12.0;
 /// Hard bound on live bubbles: the vents' own rates never reach it.
 const MAX_BUBBLES: usize = 400;
 

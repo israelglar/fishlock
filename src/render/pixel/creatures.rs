@@ -4,7 +4,7 @@
 
 use super::canvas::{round_half_up, Canvas};
 use super::frame::PX;
-use super::light::{hex, mix, mul};
+use super::light::{hex, mix, mul, Rgb};
 use super::plants::Env;
 use crate::rng::{mix as mix_seed, Rng};
 use crate::sim::{Bubble, Crab, Eel, PieceKind, Scene};
@@ -129,10 +129,40 @@ const HAT: [(f64, f64, bool); 10] = [
     (3.0, -10.0, true),
 ];
 
+/// How far a bubble's cells are mixed from the water towards white.
+pub(super) const BUBBLE_MIX: f64 = 0.62;
+
+/// A bubble's colour at canvas row `cy`: the water there mixed towards white by `k`.
+pub(super) fn bubble_colour(e: &Env, cy: i32, k: f64) -> Rgb {
+    mix(e.light.water(e.f.t(e.f.row_y(cy))), [235.0, 250.0, 255.0], k)
+}
+
+/// One bubble with its top-left cell at (`cx`, `cy`): size 1 one cell, 2 a 2 x 2 with a bright corner, 3 and up a
+/// 4 x 4 ring with a bright middle cell.
+pub(super) fn bubble_cells(c: &mut Canvas, e: &Env, cx: i32, cy: i32, size: u8) {
+    const RING: [(i32, i32); 8] = [(1, 0), (2, 0), (0, 1), (0, 2), (3, 1), (3, 2), (1, 3), (2, 3)];
+    let col = bubble_colour(e, cy, BUBBLE_MIX);
+    let hi = [255.0, 255.0, 255.0];
+    match size {
+        1 => c.put(cx, cy, col),
+        2 => {
+            c.put(cx, cy, hi);
+            for (dx, dy) in [(1, 0), (0, 1), (1, 1)] {
+                c.put(cx + dx, cy + dy, col);
+            }
+        }
+        _ => {
+            for (dx, dy) in RING {
+                c.put(cx + dx, cy + dy, col);
+            }
+            c.put(cx + 1, cy + 1, hi);
+        }
+    }
+}
+
 /// Bubbles: 1 cell, 2 x 2 with a highlight, or a 4 x 4 ring with a highlight, in the water colour
 /// of their row mixed with white. They wobble sideways by their phase.
 pub(super) fn bubbles(c: &mut Canvas, e: &Env, bubbles: &[Bubble], time: f64) {
-    const RING: [(i32, i32); 8] = [(1, 0), (2, 0), (0, 1), (0, 2), (3, 1), (3, 2), (1, 3), (2, 3)];
     let f = e.f;
     for b in bubbles {
         if !e.sees(b.pos.x, 8.0 * PX) {
@@ -143,23 +173,7 @@ pub(super) fn bubbles(c: &mut Canvas, e: &Env, bubbles: &[Bubble], time: f64) {
         if cy < -4 || cy > c.h + 4 {
             continue;
         }
-        let col = mix(e.light.water(f.t(f.row_y(cy))), [235.0, 250.0, 255.0], 0.62);
-        let hi = [255.0, 255.0, 255.0];
-        match b.size {
-            1 => c.put(cx, cy, col),
-            2 => {
-                c.put(cx, cy, hi);
-                for (dx, dy) in [(1, 0), (0, 1), (1, 1)] {
-                    c.put(cx + dx, cy + dy, col);
-                }
-            }
-            _ => {
-                for (dx, dy) in RING {
-                    c.put(cx + dx, cy + dy, col);
-                }
-                c.put(cx + 1, cy + 1, hi);
-            }
-        }
+        bubble_cells(c, e, cx, cy, b.size);
     }
 }
 

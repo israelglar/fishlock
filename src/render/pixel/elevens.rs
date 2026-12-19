@@ -3,7 +3,7 @@
 //! front of the doorway still hides it), halos and glints late (`halos`, with the other glows).
 use super::canvas::Canvas;
 use super::glow::glint_at;
-use super::light::hex;
+use super::light::{hex, Rgb};
 use super::plants::Env;
 use super::props::{arch, chest, place, temple, wreck, anchor};
 use crate::rng::mix;
@@ -61,10 +61,11 @@ fn moss_of(seed: u64) -> Vec<(i32, i32)> {
     }
 }
 
-/// The chest's crack in canvas cells: the closed lid's cells the raised lid leaves open, left to right.
-fn crack(ax: i32, ay: i32, flip: bool) -> Vec<(i32, i32)> {
+/// The chest's crack in canvas cells: the closed lid's cells that the lid raised by `open` rows leaves open, left to
+/// right. Empty when the lid is shut.
+pub(super) fn crack(ax: i32, ay: i32, flip: bool, open: i32) -> Vec<(i32, i32)> {
     let mut raised = BTreeSet::new();
-    chest::lid(LID_OPEN, &mut |x, y, _| {
+    chest::lid(open, &mut |x, y, _| {
         raised.insert((x, y));
     });
     let mut out = Vec::new();
@@ -75,6 +76,19 @@ fn crack(ax: i32, ay: i32, flip: bool) -> Vec<(i32, i32)> {
     });
     out.sort();
     out
+}
+
+/// The chest's lid raised by `open` rows, lit like the pen (the cell's own depth, no extra haze), with `light`'s colour
+/// blended into the crack it leaves: 11:11's warm light, or a hidden resident's dark. Shared, so both draw one lid.
+pub(super) fn chest_lid(c: &mut Canvas, e: &Env, p: &Piece, open: i32, light: (Rgb, f32)) {
+    let (ax, ay) = anchor(e.f, e.terrain, p);
+    chest::lid(open, &mut |x, y, col| {
+        let (cx, cy) = place(ax, ay, p.flip, (x, y));
+        c.put(cx, cy, e.light.lit(hex(col), e.f.t(e.f.row_y(cy)), 0.0));
+    });
+    for (cx, cy) in crack(ax, ay, p.flip, open) {
+        c.blend(cx, cy, light.0, light.1);
+    }
 }
 
 /// The cells, drawn right after the far fish.
@@ -100,16 +114,7 @@ pub(super) fn details(c: &mut Canvas, e: &Env, state: &State) {
                     c.put(cx, cy, hex(PORTHOLE));
                 }
             }
-            PieceKind::Chest => {
-                // Same lighting as the pen: the cell's own depth, no extra haze.
-                chest::lid(LID_OPEN, &mut |x, y, col| {
-                    let (cx, cy) = place(ax, ay, p.flip, (x, y));
-                    c.put(cx, cy, e.light.lit(hex(col), e.f.t(e.f.row_y(cy)), 0.0));
-                });
-                for (cx, cy) in crack(ax, ay, p.flip) {
-                    c.blend(cx, cy, hex(CRACK), CRACK_A);
-                }
-            }
+            PieceKind::Chest => chest_lid(c, e, p, LID_OPEN, (hex(CRACK), CRACK_A)),
             PieceKind::Arch => {
                 let moss = moss_of(p.seed);
                 if moss.is_empty() {
@@ -147,7 +152,7 @@ pub(super) fn halos(c: &mut Canvas, e: &Env, state: &State) {
                 c.glow(sx.div_euclid(n), sy.div_euclid(n), PORTHOLE_HALO.0, hex(PORTHOLE_HALO.1), PORTHOLE_HALO.2);
             }
             PieceKind::Chest if state.local_step % GLINT_EVERY < GLINT_ON => {
-                let cells = crack(ax, ay, p.flip);
+                let cells = crack(ax, ay, p.flip, LID_OPEN);
                 if let Some(&(x, y)) = cells.get(cells.len() / 2) {
                     glint_at(c, x, y);
                 }
@@ -170,6 +175,14 @@ mod tests {
     use std::sync::Arc;
 
     const HOUR: f64 = 23.0;
+
+    /// Every raised row of the lid leaves one closed-lid cell per column (22 columns) open; shut, there is no crack.
+    #[test]
+    fn the_crack_is_one_row_of_the_closed_lid_per_raised_row() {
+        let n = |open| crack(0, 0, false, open).len();
+        assert_eq!((n(0), n(1), n(2)), (0, 22, 44));
+        assert_eq!(crack(10, 50, true, 1).len(), 22);
+    }
 
     fn with_elevens(state: &State, elevens: Vec<Window>, step: u64) -> State {
         let mut s = state.clone();
