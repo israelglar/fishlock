@@ -1,5 +1,5 @@
 //! Render tests for the chest lid and the bubble ring (phase 02).
-use super::lid::{bubble_secs, open};
+use super::lid::{bubble_secs, bubble_y, open};
 use super::ring::{at, cells, width};
 use super::tests::incremental_equals_full_with;
 use crate::calendar::{LocalClock, Window};
@@ -154,7 +154,7 @@ fn the_ring_rises_over_its_vent_on_its_own_screen_only() {
         let v = first.scene.vents[ring.vent];
         let w = ring.rings[0];
         let mut bottoms = Vec::new();
-        for step in [w.start_step - 1, w.start_step, w.start_step + 30, w.start_step + 60, w.start_step + 90, w.end_step] {
+        for step in [w.start_step - 1, w.start_step, w.start_step + 30, w.start_step + 60, w.start_step + 90, w.start_step + 270, w.end_step] {
             let on = forced(&world, seed, step).state;
             let off = edited(&on, |s| s.residents.ring = None);
             for i in 0..world.screens.len() {
@@ -189,4 +189,13 @@ fn incremental_equals_full_through_a_ring() {
     let ranges = [(r.start_step - 3, r.start_step + 40), (r.end_step - 30, r.end_step + 3)];
     let n = incremental_equals_full_with(&world, 12.0, &ranges, |e| e.sees(v, 20.0), &start);
     assert!(n >= ranges.len(), "no screen shows the vent");
+}
+
+#[test]
+fn the_lid_bubble_rises_like_a_size_3_bubble_and_pops_at_the_top() {
+    // 52.5 mm/s (30 + 3 x 7.5) from 300 mm with the pop at 200 mm: just under 1.905 s.
+    assert_eq!(bubble_y(300.0, 200.0, 0.0), Some(300.0));
+    assert!(bubble_y(300.0, 200.0, 1.0).is_some_and(|y| (y - 247.5).abs() < 1e-9));
+    assert!(bubble_y(300.0, 200.0, 1.9).is_some());
+    assert_eq!(bubble_y(300.0, 200.0, 1.91), None);
 }

@@ -38,6 +38,13 @@ pub(super) fn bubble_secs(burps: &[Window], step: u64) -> Option<f64> {
     (k >= BUBBLE_STEP).then(|| (k - BUBBLE_STEP) as f64 * DT)
 }
 
+/// The bubble sprite's top in mm, `t` s after it left `y0`, rising at the sim's size-3 speed; None once it passed
+/// `top` (it popped).
+pub(super) fn bubble_y(y0: f64, top: f64, t: f64) -> Option<f64> {
+    let y = y0 - (RISE_BASE + RISE_PER_SIZE * f64::from(BUBBLE_SIZE)) * t;
+    (y >= top).then_some(y)
+}
+
 /// The chest and its burps, when this screen's canvas (`h` rows) holds the chest's ground row and no 11:11 is on: the
 /// calendar's lid wins for its minute, and a screen above the chest must not show the bubble.
 fn chest<'a>(e: &Env, h: i32, state: &'a State) -> Option<(&'a Piece, &'a [Window])> {
@@ -70,10 +77,8 @@ pub(super) fn bubble(c: &mut Canvas, e: &Env, state: &State) {
     let cells = crack(ax, ay, p.flip, BUBBLE_OPEN);
     let Some(&(mx, my)) = cells.get(cells.len() / 2) else { return };
     // The sprite's top row in mm: its bottom row starts on the crack.
-    let y = e.f.row_y(my + 1 - BUBBLE_ROWS) - (RISE_BASE + RISE_PER_SIZE * f64::from(BUBBLE_SIZE)) * t;
-    if y < (e.terrain.surface + POP_DEPTH).max(e.f.oy) {
-        return;
-    }
+    let top = (e.terrain.surface + POP_DEPTH).max(e.f.oy);
+    let Some(y) = bubble_y(e.f.row_y(my + 1 - BUBBLE_ROWS), top, t) else { return };
     let cy = round_half_up((y - e.f.oy) / e.f.ky - 0.5).clamp(-1.0e6, 1.0e6) as i32;
     bubble_cells(c, e, mx - 1 + sway(t), cy, BUBBLE_SIZE);
 }
