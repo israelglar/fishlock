@@ -11,8 +11,9 @@ use crate::sim::{Piece, PieceKind};
 /// the radius-5 halo never reaches its eyes (measured, phase 01).
 pub(in crate::render::pixel) const GHOST_PORTHOLE: usize = 2;
 const GHOST: u32 = 0xc8ffe0;
-/// Halo radius in cells and strength at full level.
-const HALO: (i32, f64) = (5, 0.45);
+/// Halo radius in cells and strength at full level. Larger than the spec's (5, 0.45): with the canvas's quadratic
+/// falloff that one only tinted the porthole's rim, and the light read as a lit square, not a glow.
+const HALO: (i32, f64) = (7, 0.7);
 /// Below this night amount nothing is drawn.
 const NIGHT_MIN: f32 = 0.5;
 /// Fade in and out over 1.5 s each, in this many levels.
