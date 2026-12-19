@@ -1,5 +1,5 @@
 //! Picker, placement, timeline and hash tests (spec 7).
-use super::place::{self, Ctx};
+use super::place::{self, Ctx, ROOT_CLEAR, SPARE_ROOM, SPOT, SPOT_FAR, SPOT_NEAR, SPOT_VAR, VENT_CLEAR};
 use super::*;
 use crate::calendar::{days_from_civil, LocalClock, MonthDay, DAY};
 use crate::fixtures;
@@ -152,6 +152,12 @@ fn one_screen(w: &World, t: &Terrain, x0: f64, x1: f64) -> Option<usize> {
 fn ranges(s: &State) -> Vec<(ResidentKind, f64, f64)> {
     let (r, sc) = (&s.scene.residents, &s.scene);
     let mut v = Vec::new();
+    if let Some(f) = &r.flounder {
+        v.extend(f.spots.iter().map(|&x| (ResidentKind::Flounder, x - SPOT / 2.0, x + SPOT / 2.0)));
+        if let (Some(lo), Some(hi)) = (f.spots.iter().copied().reduce(f64::min), f.spots.iter().copied().reduce(f64::max)) {
+            v.push((ResidentKind::Flounder, lo, hi));
+        }
+    }
     if let Some(st) = &r.starfish {
         let b = sc.boulders[st.boulder];
         v.push((ResidentKind::Starfish, b.x - b.rx, b.x + b.rx));
@@ -163,6 +169,9 @@ fn ranges(s: &State) -> Vec<(ResidentKind, f64, f64)> {
     if let Some(l) = &r.lid {
         let (a, b) = sc.pieces[l.piece].span();
         v.push((ResidentKind::Lid, a, b));
+    }
+    if let Some(h) = &r.hermit {
+        v.push((ResidentKind::Hermit, h.x0, h.x1));
     }
     if let Some(g) = &r.ghost {
         let (a, b) = sc.pieces[g.piece].span();
@@ -413,4 +422,74 @@ fn walking_across_a_segment_boundary_keeps_the_picks() {
             assert!(walked.state.scene.residents.kinds().len() >= 3, "{:?}", walked.state.scene.residents.kinds());
         }
     }
+}
+
+#[test]
+fn flounder_spots_are_clear_level_and_spaced() {
+    for (name, w, s) in with_kind(ResidentKind::Flounder) {
+        let f = s.scene.residents.flounder.as_ref().unwrap();
+        let (t, sc) = (&s.terrain, &s.scene);
+        assert!((2..=3).contains(&f.spots.len()), "{name}");
+        let screen = one_screen(&w, t, f.spots[0] - SPOT / 2.0, f.spots[0] + SPOT / 2.0);
+        assert!(screen.is_some(), "{name}: the first spot is not on one screen's shown floor");
+        for (i, &x) in f.spots.iter().enumerate() {
+            let (a, b) = (x - SPOT / 2.0, x + SPOT / 2.0);
+            assert_eq!(one_screen(&w, t, a, b), screen, "{name}: spots on different screens");
+            let clear = |lo: f64, hi: f64| hi <= a || lo >= b;
+            assert!(sc.pieces.iter().all(|p| clear(p.span().0, p.span().1)), "{name}: on a piece");
+            assert!(sc.clusters.iter().all(|&(lo, hi)| clear(lo, hi)), "{name}: on a cluster");
+            assert!(sc.anemones.iter().all(|&e| clear(e - 12.5, e + 12.5)), "{name}: on an anemone");
+            assert!(sc.crab.is_none_or(|(lo, hi)| clear(lo, hi)), "{name}: on the crab's path");
+            assert!(sc.eels.iter().all(|&e| clear(e, e)), "{name}: on the eels");
+            assert!(sc.vents.iter().all(|&v| clear(v - VENT_CLEAR, v + VENT_CLEAR)), "{name}: by a vent");
+            assert!(s.plants.iter().filter(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp)).all(|p| (p.x - x).abs() >= ROOT_CLEAR), "{name}: kelp on the eyes");
+            assert!(t.cliffs().iter().all(|c| c.x <= a - 45.0 || c.x >= b + 45.0), "{name}: near a cliff");
+            let (lo, hi) = t.ground_range(a, b).unwrap();
+            assert!(hi - lo <= SPOT_VAR, "{name}: ground varies {:.1}", hi - lo);
+            for &y in &f.spots[..i] {
+                assert!((x - y).abs() >= SPOT_NEAR, "{name}: spots {x:.1} {y:.1}");
+            }
+            if i > 0 {
+                assert!((x - f.spots[i - 1]).abs() <= SPOT_FAR, "{name}: spots {x:.1} {:.1}", f.spots[i - 1]);
+            }
+        }
+        let mut at = 0u8;
+        for m in &f.moves {
+            assert!(m.from == at && m.to != m.from && usize::from(m.to) < f.spots.len(), "{name}: {:?}", f.moves);
+            at = m.to;
+        }
+        assert!(!f.moves.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn the_hermit_walks_continuously_and_swaps_at_the_spare_shell() {
+    let mut swaps = 0;
+    for (name, _, s) in with_kind(ResidentKind::Hermit) {
+        let h = s.scene.residents.hermit.as_ref().unwrap();
+        assert!((h.x1 - h.x0 - 70.0).abs() < 1e-9, "{name}");
+        assert!((h.spare_x - h.x0 - 8.0).abs() < 1e-9 || (h.x1 - 8.0 - h.spare_x).abs() < 1e-9, "{name}");
+        for p in h.legs.windows(2) {
+            assert_eq!(p[0].end_step, p[1].start_step, "{name}: legs not contiguous");
+            assert_eq!(p[0].to, p[1].from, "{name}: legs jump");
+        }
+        assert_eq!(h.legs[0].start_step, 0);
+        let mut prev = leg_at(&h.legs, 0).unwrap();
+        for step in 0..SEGMENT_STEPS {
+            let p = leg_at(&h.legs, step).unwrap();
+            assert!((p.x - prev.x).abs() <= 0.2 && p.x >= h.x0 && p.x <= h.x1, "{name} step {step}: {:.2} -> {:.2}", prev.x, p.x);
+            // Away from the swap (the walk there, 6 s, the walk back), it keeps off the spare shell.
+            let near_swap = h.swap.is_some_and(|sw| step + 30 * STEP_HZ >= sw && step < sw + 36 * STEP_HZ);
+            assert!(near_swap || (p.x - h.spare_x).abs() >= SPARE_ROOM - 1e-9, "{name} step {step}: walks over the spare shell");
+            prev = p;
+        }
+        if let Some(sw) = h.swap {
+            swaps += 1;
+            assert!((SEGMENT_STEPS / 4..=3 * SEGMENT_STEPS / 4 + 60 * STEP_HZ).contains(&sw), "{name}: swap at {sw}");
+            for step in sw..sw + 6 * STEP_HZ {
+                assert!((leg_at(&h.legs, step).unwrap().x - h.spare_x).abs() < 1e-9, "{name}: not at the spare shell while swapping");
+            }
+        }
+    }
+    assert!(swaps > 0, "no hermit swapped");
 }
