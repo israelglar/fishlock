@@ -2,6 +2,8 @@
 //! `new_scene`, after plants and fish, from the clock and the segment; stored in `Scene::events`.
 //! Empty events add nothing to the scene's hash, so an ordinary day is exactly the old tank.
 use super::clock::{Date, LocalClock};
+use super::fireworks::{fireworks, Burst};
+use crate::terrain::Terrain;
 use crate::sim::{fnv, Plant, PlantKind, SEGMENT_STEPS};
 use crate::world::World;
 
@@ -19,6 +21,8 @@ pub struct Events {
     pub advent: Option<Advent>,
     /// The crab wears the Santa hat.
     pub hat: bool,
+    /// New Year fireworks, sorted by start step.
+    pub bursts: Vec<Burst>,
 }
 
 impl Events {
@@ -39,6 +43,16 @@ impl Events {
             None => fnv(h, 0),
         }
         fnv(h, u64::from(self.hat));
+        if !self.bursts.is_empty() {
+            fnv(h, self.bursts.len() as u64);
+            for b in &self.bursts {
+                fnv(h, b.start_step);
+                for v in [b.x, b.y0, b.top, b.radius] {
+                    fnv(h, v.to_bits());
+                }
+                fnv(h, b.seed);
+            }
+        }
     }
 }
 
@@ -69,10 +83,10 @@ fn tree(world: &World, plants: &[Plant]) -> Option<usize> {
 }
 
 /// The calendar events of `segment`, dated at the segment's start; empty without a clock.
-pub fn schedule(clock: &LocalClock, world: &World, plants: &[Plant], segment: u64) -> Events {
+pub fn schedule(clock: &LocalClock, world: &World, terrain: &Terrain, plants: &[Plant], vents: &[f64], scene_seed: u64, segment: u64) -> Events {
     let Some(date) = clock.date_at(segment.saturating_mul(SEGMENT_STEPS)) else { return Events::default() };
     let advent = advent_for(date).and_then(|(baubles, star)| Some(Advent { plant: tree(world, plants)?, baubles, star }));
-    Events { advent, hat: date.m == 12 && (24..=26).contains(&date.d) }
+    Events { advent, hat: date.m == 12 && (24..=26).contains(&date.d), bursts: fireworks(clock, world, terrain, vents, scene_seed, segment) }
 }
 
 #[cfg(test)]
@@ -94,9 +108,10 @@ mod tests {
     #[test]
     fn advent_counts_follow_the_date() {
         let w = world_of("docked");
-        let plants = new_scene(&w, 1, 0).plants;
+        let st = new_scene(&w, 1, 0);
+        let plants = &st.plants;
         assert!(plants.iter().any(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp)), "docked seed 1 has no kelp: pick another seed");
-        let count = |m, d| schedule(&noon(m, d), &w, &plants, 0).advent.map(|a| (a.baubles, a.star));
+        let count = |m, d| schedule(&noon(m, d), &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).advent.map(|a| (a.baubles, a.star));
         assert_eq!(count(11, 30), None);
         assert_eq!(count(12, 1), Some((1, false)));
         assert_eq!(count(12, 19), Some((19, false)));
@@ -110,20 +125,22 @@ mod tests {
     #[test]
     fn the_hat_is_for_christmas_only() {
         let w = world_of("docked");
-        let plants = new_scene(&w, 1, 0).plants;
+        let st = new_scene(&w, 1, 0);
+        let plants = &st.plants;
         for (d, want) in [(23, false), (24, true), (25, true), (26, true), (27, false)] {
-            assert_eq!(schedule(&noon(12, d), &w, &plants, 0).hat, want, "Dec {d}");
+            assert_eq!(schedule(&noon(12, d), &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).hat, want, "Dec {d}");
         }
     }
 
     #[test]
     fn the_date_is_the_segment_start() {
         let w = world_of("docked");
-        let plants = new_scene(&w, 1, 0).plants;
+        let st = new_scene(&w, 1, 0);
+        let plants = &st.plants;
         // 23:50 on Nov 30: segment 0 is November, segment 1 starts on Dec 1 at 00:20
         let c = LocalClock::at(days_from_civil(2026, 11, 30) * DAY + 23 * 3600 + 50 * 60);
-        assert!(schedule(&c, &w, &plants, 0).advent.is_none());
-        assert_eq!(schedule(&c, &w, &plants, 1).advent.map(|a| a.baubles), Some(1));
+        assert!(schedule(&c, &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).advent.is_none());
+        assert_eq!(schedule(&c, &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 1).advent.map(|a| a.baubles), Some(1));
     }
 
     #[test]
@@ -138,8 +155,9 @@ mod tests {
             }
             let mut with_tree = 0;
             for seed in 0..50u64 {
-                let plants = new_scene(&w, seed, 0).plants;
-                let Some(a) = schedule(&noon(12, 19), &w, &plants, 0).advent else {
+                let st = new_scene(&w, seed, 0);
+        let plants = &st.plants;
+                let Some(a) = schedule(&noon(12, 19), &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).advent else {
                     assert!(!plants.iter().any(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp)), "{name} {seed}");
                     continue;
                 };

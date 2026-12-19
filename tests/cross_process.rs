@@ -31,3 +31,10 @@ fn now_changes_the_state_only_on_a_calendar_day() {
     assert_ne!(advent, plain);
     assert_eq!(hash_with("7", "3000", &["--now", "2026-06-15T12:00"]), plain);
 }
+
+#[test]
+fn new_year_fireworks_are_the_same_in_two_processes() {
+    let a = hash_with("7", "3000", &["--now", "2027-01-01T00:02"]);
+    assert_eq!(a, hash_with("7", "3000", &["--now", "2027-01-01T00:02"]));
+    assert_ne!(a, hash("7", "3000"));
+}

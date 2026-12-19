@@ -56,7 +56,8 @@ pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option
     let plants = plants::place_plants(world, &terrain, &scene, scene_seed);
     let (eels, crab) = bottom::spawn(&terrain, &scene.eels, scene.crab, scene_seed);
     // After plants: the advent tree is one of them (spec 2).
-    scene.events = calendar::schedule(clock, world, &plants, segment);
+    let events = calendar::schedule(clock, world, &terrain, &plants, &scene.vents, scene_seed, segment);
+    scene.events = events;
     let scene = Arc::new(scene);
     let jellies = jelly::spawn(world, &terrain, scene_seed);
     let water = Arc::new(Water::new(world, &terrain));
