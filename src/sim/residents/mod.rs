@@ -5,6 +5,7 @@
 mod place;
 mod timeline;
 
+pub use place::den_point;
 pub use timeline::{leg_at, windows, Leg, FIRST_STEP, LAST_STEP};
 
 use self::place::{Claims, Ctx, Placed};

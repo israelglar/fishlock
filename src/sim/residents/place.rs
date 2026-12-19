@@ -1,18 +1,22 @@
 //! Where each resident lives and what it claims (spec 2, "Needs" and "Plan"). Pure: sim types only (pieces,
 //! boulders, corals, vents, plants, fish and the terrain), never the renderer's geometry. Each kind draws from its
 //! own lane, so a kind's choices move only when what it competes for moves.
-use super::timeline::{steps, windows, Leg};
-use super::{BabyPlan, Cleaner, Flounder, Ghost, Hermit, Lid, Move, Octopus, ResidentKind, Ring, Seahorses, Starfish};
-use crate::geom::V2;
+use super::timeline::{steps, windows, Leg, FIRST_STEP, LAST_STEP};
+use super::{BabyPlan, Cleaner, Crawl, Den, Flounder, Ghost, Hermit, Lid, Move, Octopus, ResidentKind, Ring, Seahorses, Starfish};
+use crate::calendar::Window;
+use crate::geom::{RectMm, V2};
 use crate::rng::{mix, Rng};
 use crate::sim::floor_plan::FloorPlan;
 use crate::sim::place::open_ground;
 use crate::sim::reef::SAND_SKIRT;
-use crate::sim::{Boulder, Fish, PieceKind, Plant, PlantKind, Scene, SEGMENT_STEPS};
+use crate::sim::{Boulder, Fish, PieceKind, Plant, PlantKind, Scene, Species, SEGMENT_STEPS};
 use crate::terrain::Terrain;
-use crate::world::World;
+use crate::world::{World, ART_MM};
 
 const STARFISH_LANE: u64 = 0xF15B_000A;
+const OCTOPUS_LANE: u64 = 0xF15B_0009;
+const CLEANER_LANE: u64 = 0xF15B_000E;
+const BABY_LANE: u64 = 0xF15B_000F;
 const SEAHORSE_LANE: u64 = 0xF15B_000B;
 const LID_LANE: u64 = 0xF15B_000C;
 const GHOST_LANE: u64 = 0xF15B_0010;
@@ -55,6 +59,29 @@ const SWAP_CHANCE: f64 = 0.6;
 const SWAP_SECS: f64 = 6.0;
 const MAX_LEGS: usize = 300;
 
+/// Octopus (spec 2.2). The wreck's hole: mm from the footprint centre (towards the stern, i.e. left when unflipped)
+/// and above the ground at the centre, measured from `wreck.rs`'s hull walk (centroid of the `hole < 0.95` cells at
+/// local cell (-4.7, -12.8), the anchor 2 rows under the ground). The chest's crack is this far above the ground.
+const WRECK_HOLE: (f64, f64) = (-7.0, 16.0);
+const CHEST_DEN_UP: f64 = 24.0;
+const CRAWL_CHANCE: f64 = 0.5;
+const CRAWL_SPEED: f64 = 6.0;
+pub(super) const CRAWL_REACH: (f64, f64) = (40.0, 180.0);
+/// The whole route keeps this far inside its screen's visible edges, mm.
+const CRAWL_EDGE: f64 = 20.0;
+const CRAWL_PAUSE: (f64, f64) = (10.0, 30.0);
+pub(super) const CRAWL_MAX_SECS: f64 = 150.0;
+/// A crawl needs a gap between peeks this much longer than itself, and starts this far into it, s.
+const CRAWL_ROOM_SECS: f64 = 10.0;
+const CRAWL_LEAD_SECS: f64 = 5.0;
+
+/// Cleaner station (spec 2.7): the host stops this far over the boulder's top, its box grown this much; who can host.
+const CLEAN_LIFT: f64 = 6.0;
+const CLEAN_PAD: f64 = 4.0;
+const HOSTS: [Species; 4] = [Species::Parrot, Species::Tang, Species::Idol, Species::Butterfly];
+/// Baby fish (spec 2.8): who can be a parent.
+const PARENTS: [Species; 5] = [Species::Tang, Species::Butterfly, Species::Idol, Species::Parrot, Species::Puffer];
+
 /// Starfish (spec 2.3): water kept above the boulder's top inside its screen, mm.
 const STAR_ROOM: f64 = 8.0;
 
@@ -73,8 +100,6 @@ pub(super) struct Ctx<'a> {
     pub terrain: &'a Terrain,
     pub scene: &'a Scene,
     pub plants: &'a [Plant],
-    // Read by the cleaner and the baby (task 4).
-    #[allow(dead_code)]
     pub fish: &'a [Fish],
     pub seed: u64,
     /// Shown floor per screen, nothing reserved: which screen a span lies on.
@@ -156,8 +181,6 @@ impl Claims {
 }
 
 /// One placed resident.
-// Tasks 3 and 4 construct the other variants (the attribute goes in task 4).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Placed {
     Flounder(Flounder),
@@ -183,8 +206,9 @@ pub(super) fn place(kind: ResidentKind, cx: &Ctx, claims: &Claims) -> Option<(Pl
         ResidentKind::Ring => ring(cx, claims),
         ResidentKind::Flounder => flounder(cx, claims),
         ResidentKind::Hermit => hermit(cx, claims),
-        // Placed by task 4.
-        ResidentKind::Octopus | ResidentKind::Cleaner | ResidentKind::Baby => None,
+        ResidentKind::Octopus => octopus(cx, claims),
+        ResidentKind::Cleaner => cleaner(cx, claims),
+        ResidentKind::Baby => baby(cx, claims),
     }
 }
 
@@ -374,4 +398,180 @@ fn hermit(cx: &Ctx, claims: &Claims) -> Option<(Placed, Claims)> {
     }
     let h = Hermit { x0, x1, legs, spare_x, swap };
     Some((Placed::Hermit(h), Claims { floor: vec![(x0, x1)], ..Claims::default() }))
+}
+
+/// The octopus's den in mm: the hole's middle or the chest's crack.
+pub fn den_point(scene: &Scene, t: &Terrain, den: Den) -> Option<V2> {
+    match den {
+        Den::Wreck(i) => {
+            let p = scene.pieces.get(i)?;
+            let side = if p.flip { -1.0 } else { 1.0 };
+            let x = p.x + side * WRECK_HOLE.0 * p.scale;
+            Some(V2::new(x, t.ground(p.x) - WRECK_HOLE.1 * p.scale))
+        }
+        Den::Chest(i) => {
+            let p = scene.pieces.get(i)?;
+            Some(V2::new(p.x, t.ground(p.x) - CHEST_DEN_UP * p.scale))
+        }
+    }
+}
+
+fn octopus(cx: &Ctx, claims: &Claims) -> Option<(Placed, Claims)> {
+    let wreck = cx.piece(PieceKind::Wreck).filter(|_| !claims.hole);
+    let chest = cx.piece(PieceKind::Chest).filter(|_| !claims.chest);
+    let mut rng = cx.rng(OCTOPUS_LANE);
+    let den = match (wreck, chest) {
+        (Some(w), Some(c)) => {
+            if rng.f64() < 0.5 {
+                Den::Wreck(w)
+            } else {
+                Den::Chest(c)
+            }
+        }
+        (Some(w), None) => Den::Wreck(w),
+        (None, Some(c)) => Den::Chest(c),
+        (None, None) => return None,
+    };
+    let peeks = windows(&mut rng, (60.0, 180.0), (40.0, 90.0));
+    let wants = rng.f64() < CRAWL_CHANCE;
+    let pause = steps(rng.range(CRAWL_PAUSE.0, CRAWL_PAUSE.1));
+    let crawl = if wants { crawl(cx, den, pause).and_then(|c| fit_crawl(c, &peeks)) } else { None };
+    let claim = match den {
+        Den::Wreck(_) => Claims { hole: true, ..Claims::default() },
+        Den::Chest(_) => Claims { chest: true, ..Claims::default() },
+    };
+    Some((Placed::Octopus(Octopus { den, peeks, crawl }), claim))
+}
+
+/// The crawl from the den to the nearest rock 40-180 mm beyond either end of the den's piece and back, its legs
+/// starting at step 0; None when no rock qualifies or it would last over 150 s.
+fn crawl(cx: &Ctx, den: Den, pause: u64) -> Option<Crawl> {
+    let t = cx.terrain;
+    let i = match den {
+        Den::Wreck(i) | Den::Chest(i) => i,
+    };
+    let piece = cx.scene.pieces.get(i)?;
+    let start = den_point(cx.scene, t, den)?;
+    let exit = on_ground(t, start.x);
+    let (a, b) = piece.span();
+    let s = cx.screen_of(a, b)?;
+    let v = cx.world.screens.get(s)?.visible;
+    // (route length, edge x, target flank x)
+    let mut best: Option<(f64, f64, f64)> = None;
+    for dir in [-1.0, 1.0] {
+        let edge = if dir < 0.0 { a } else { b };
+        let flanks = cx.scene.boulders.iter().map(|r| r.x - dir * r.rx).chain(cx.scene.corals.iter().map(|c| {
+            let bd = c.bounds();
+            if dir < 0.0 { c.x + bd.right } else { c.x - bd.left }
+        }));
+        for flank in flanks {
+            let d = (flank - edge) * dir;
+            if !(CRAWL_REACH.0..=CRAWL_REACH.1).contains(&d) {
+                continue;
+            }
+            let (lo, hi) = (edge.min(flank), edge.max(flank));
+            let inside = lo.min(start.x) >= v.x + CRAWL_EDGE && hi.max(start.x) <= v.right() - CRAWL_EDGE;
+            let one_floor = cx.screen_of(lo, hi) == Some(s);
+            let no_cliff = !t.cliffs().iter().any(|c| c.x > lo && c.x < hi);
+            let no_piece = cx.scene.pieces.iter().enumerate().all(|(k, p)| k == i || p.span().1 <= lo || p.span().0 >= hi);
+            let len = (start.y - exit.y).abs() + (edge - exit.x).abs() + d;
+            if inside && one_floor && no_cliff && no_piece && best.is_none_or(|(l, _, _)| len < l) {
+                best = Some((len, edge, flank));
+            }
+        }
+    }
+    let (_, edge, flank) = best?;
+    let (e, f) = (on_ground(t, edge), on_ground(t, flank));
+    let mut legs = Vec::new();
+    let mut at = 0u64;
+    for (from, to) in [(start, exit), (exit, e), (e, f)] {
+        let l = Leg::walk(at, from, to, CRAWL_SPEED);
+        at = l.end_step;
+        legs.push(l);
+    }
+    let p = Leg::pause(at, f, pause);
+    at = p.end_step;
+    legs.push(p);
+    for (from, to) in [(f, e), (e, exit), (exit, start)] {
+        let l = Leg::walk(at, from, to, CRAWL_SPEED);
+        at = l.end_step;
+        legs.push(l);
+    }
+    (at <= steps(CRAWL_MAX_SECS)).then_some(Crawl { exit, target_x: flank, legs })
+}
+
+/// Moves a crawl (legs from step 0) into the first gap between peeks (or before the first, or after the last) that is
+/// at least its length plus 10 s, starting 5 s into the gap; None when no gap is long enough.
+fn fit_crawl(mut c: Crawl, peeks: &[Window]) -> Option<Crawl> {
+    let len = c.legs.last()?.end_step;
+    let mut gaps = Vec::new();
+    let mut from = FIRST_STEP;
+    for w in peeks {
+        gaps.push((from, w.start_step));
+        from = w.end_step;
+    }
+    gaps.push((from, LAST_STEP));
+    let (g0, _) = gaps.into_iter().find(|&(a, b)| b.saturating_sub(a) >= len + steps(CRAWL_ROOM_SECS))?;
+    let by = g0 + steps(CRAWL_LEAD_SECS);
+    c.legs = c.legs.into_iter().map(|l| l.shifted(by)).collect();
+    Some(c)
+}
+
+/// Height of a fish's body, mm.
+fn body_h(f: &Fish) -> f64 {
+    let sp = f.species.spec();
+    sp.height * ART_MM * f.len / sp.len()
+}
+
+/// Where a host of `f`'s size stops over boulder `b` on screen `s`, if its box is open water inside that screen.
+fn stop_point(cx: &Ctx, b: &Boulder, s: usize, f: &Fish) -> Option<V2> {
+    let v = cx.world.screens.get(s)?.visible;
+    let h = body_h(f);
+    let stop = V2::new(b.x, b.base_y(cx.terrain) - b.ry - CLEAN_LIFT - h / 2.0);
+    let r = RectMm { x: stop.x - f.len / 2.0 - CLEAN_PAD, y: stop.y - h / 2.0 - CLEAN_PAD, w: f.len + 2.0 * CLEAN_PAD, h: h + 2.0 * CLEAN_PAD };
+    let inside = r.x >= v.x && r.right() <= v.right() && r.y >= v.y && r.bottom() <= v.bottom();
+    let open = (0..=4).all(|i| (0..=4).all(|j| !cx.terrain.solid(r.x + r.w * f64::from(i) / 4.0, r.y + r.h * f64::from(j) / 4.0)));
+    (inside && open && f.home.contains(stop)).then_some(stop)
+}
+
+/// Boulders (not claimed) the host `f` could stop over: (boulder, stop point).
+fn host_fits(cx: &Ctx, claims: &Claims, f: &Fish) -> Vec<(usize, V2)> {
+    let rocks = cx.scene.boulders.iter().enumerate().filter(|(i, _)| !claims.boulders.contains(i));
+    rocks.filter_map(|(i, b)| Some((i, stop_point(cx, b, cx.boulder_screen(b, 0.0)?, f)?))).collect()
+}
+
+/// Could `f` stop over any boulder of the scene (no claims)? For the longest-first test.
+#[cfg(test)]
+pub(super) fn fits_any_boulder(cx: &Ctx, f: &Fish) -> bool {
+    !host_fits(cx, &Claims::default(), f).is_empty()
+}
+
+fn cleaner(cx: &Ctx, claims: &Claims) -> Option<(Placed, Claims)> {
+    let mut hosts: Vec<usize> = (0..cx.fish.len()).filter(|i| !claims.fish.contains(i)).filter(|&i| cx.fish[i].school == 0 && HOSTS.contains(&cx.fish[i].species)).collect();
+    hosts.sort_by(|&a, &b| cx.fish[b].len.total_cmp(&cx.fish[a].len).then(a.cmp(&b)));
+    for host in hosts {
+        let f = &cx.fish[host];
+        let fits = host_fits(cx, claims, f);
+        if fits.is_empty() {
+            continue;
+        }
+        let mut rng = cx.rng(CLEANER_LANE);
+        let (boulder, stop) = fits[index(&mut rng, fits.len())];
+        let visits = windows(&mut rng, (360.0, 720.0), (20.0, 20.0));
+        let c = Cleaner { boulder, stop, host, species: f.species, visits };
+        return Some((Placed::Cleaner(c), Claims { boulders: vec![boulder], fish: vec![host], ..Claims::default() }));
+    }
+    None
+}
+
+fn baby(cx: &Ctx, claims: &Claims) -> Option<(Placed, Claims)> {
+    let cands: Vec<usize> = (0..cx.fish.len()).filter(|i| !claims.fish.contains(i)).filter(|&i| cx.fish[i].school == 0 && PARENTS.contains(&cx.fish[i].species)).collect();
+    if cands.is_empty() {
+        return None;
+    }
+    let mut rng = cx.rng(BABY_LANE);
+    let parent = cands[index(&mut rng, cands.len())];
+    let count = 1 + u8::from(rng.f64() < 0.5);
+    let b = BabyPlan { parent, species: cx.fish[parent].species, count };
+    Some((Placed::Baby(b), Claims { fish: vec![parent], ..Claims::default() }))
 }

@@ -1,5 +1,5 @@
 //! Picker, placement, timeline and hash tests (spec 7).
-use super::place::{self, Ctx, ROOT_CLEAR, SPARE_ROOM, SPOT, SPOT_FAR, SPOT_NEAR, SPOT_VAR, VENT_CLEAR};
+use super::place::{self, Ctx, CRAWL_MAX_SECS, CRAWL_REACH, ROOT_CLEAR, SPARE_ROOM, SPOT, SPOT_FAR, SPOT_NEAR, SPOT_VAR, VENT_CLEAR};
 use super::*;
 use crate::calendar::{days_from_civil, LocalClock, MonthDay, DAY};
 use crate::fixtures;
@@ -158,6 +158,18 @@ fn ranges(s: &State) -> Vec<(ResidentKind, f64, f64)> {
             v.push((ResidentKind::Flounder, lo, hi));
         }
     }
+    if let Some(o) = &r.octopus {
+        let i = match o.den {
+            Den::Wreck(i) | Den::Chest(i) => i,
+        };
+        let (a, b) = sc.pieces[i].span();
+        v.push((ResidentKind::Octopus, a, b));
+        if let Some(c) = &o.crawl {
+            let xs = c.legs.iter().flat_map(|l| [l.from.x, l.to.x]);
+            let (lo, hi) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
+            v.push((ResidentKind::Octopus, lo, hi));
+        }
+    }
     if let Some(st) = &r.starfish {
         let b = sc.boulders[st.boulder];
         v.push((ResidentKind::Starfish, b.x - b.rx, b.x + b.rx));
@@ -172,6 +184,10 @@ fn ranges(s: &State) -> Vec<(ResidentKind, f64, f64)> {
     }
     if let Some(h) = &r.hermit {
         v.push((ResidentKind::Hermit, h.x0, h.x1));
+    }
+    if let Some(c) = &r.cleaner {
+        let b = sc.boulders[c.boulder];
+        v.push((ResidentKind::Cleaner, b.x - b.rx, b.x + b.rx));
     }
     if let Some(g) = &r.ghost {
         let (a, b) = sc.pieces[g.piece].span();
@@ -217,13 +233,22 @@ fn check_scene(name: &str, world: &World, seed: u64) -> Vec<ResidentKind> {
     kinds
 }
 
-/// Spec 7 "Picker": every fixture x 200 seeds (about 4 s).
+/// Spec 7 "Picker": every fixture x 200 seeds (about 4 s); docked also gives each kind's share, which must be >= 3%.
 #[test]
 fn the_picker_follows_the_rules_on_every_fixture() {
     for name in fixtures::scene_worlds() {
         let world = world_of(name);
+        let mut count = [0usize; 10];
         for seed in 0..200 {
-            check_scene(name, &world, seed);
+            for k in check_scene(name, &world, seed) {
+                count[k as usize] += 1;
+            }
+        }
+        if name == "docked" {
+            println!("docked, 200 seeds: {:?}", ResidentKind::ALL.iter().zip(count).collect::<Vec<_>>());
+            for (k, c) in ResidentKind::ALL.iter().zip(count) {
+                assert!(c >= 6, "{k:?} in only {c} of 200 docked scenes");
+            }
         }
     }
 }
@@ -492,4 +517,68 @@ fn the_hermit_walks_continuously_and_swaps_at_the_spare_shell() {
         }
     }
     assert!(swaps > 0, "no hermit swapped");
+}
+
+#[test]
+fn the_octopus_crawl_fits_its_gap_and_comes_home() {
+    let mut crawls = 0;
+    for (name, w, s) in with_kind(ResidentKind::Octopus) {
+        let o = s.scene.residents.octopus.as_ref().unwrap();
+        let (i, kind) = match o.den {
+            Den::Wreck(i) => (i, PieceKind::Wreck),
+            Den::Chest(i) => (i, PieceKind::Chest),
+        };
+        assert_eq!(s.scene.pieces[i].kind, kind, "{name}");
+        let Some(c) = &o.crawl else { continue };
+        crawls += 1;
+        let den = den_point(&s.scene, &s.terrain, o.den).unwrap();
+        let (first, last) = (c.legs[0], *c.legs.last().unwrap());
+        assert!(first.from == den && last.to == den, "{name}: the crawl starts and ends in the den");
+        for p in c.legs.windows(2) {
+            assert!(p[0].end_step == p[1].start_step && p[0].to == p[1].from, "{name}: legs not contiguous");
+        }
+        let (a, b) = (first.start_step, last.end_step);
+        assert!(b - a <= (CRAWL_MAX_SECS * STEP_HZ as f64) as u64, "{name}: crawl {} s", (b - a) / STEP_HZ);
+        assert!(a >= FIRST_STEP && b <= LAST_STEP, "{name}");
+        for p in &o.peeks {
+            assert!(p.end_step + 5 * STEP_HZ <= a || p.start_step >= b + 5 * STEP_HZ, "{name}: crawl {a}..{b} meets peek {p:?}");
+        }
+        let (pa, pb) = s.scene.pieces[i].span();
+        let d = if c.target_x > pb { c.target_x - pb } else { pa - c.target_x };
+        assert!((CRAWL_REACH.0..=CRAWL_REACH.1).contains(&d), "{name}: rock {d:.1} mm beyond the piece");
+        let (lo, hi) = (c.target_x.min(c.exit.x), c.target_x.max(c.exit.x));
+        assert!(one_screen(&w, &s.terrain, lo, hi).is_some(), "{name}: crawl leaves the screen's floor");
+        assert!(s.terrain.cliffs().iter().all(|k| k.x <= lo || k.x >= hi), "{name}: crawl crosses a cliff");
+    }
+    assert!(crawls >= 3, "only {crawls} crawls");
+}
+
+#[test]
+fn the_cleaner_host_is_a_loner_that_fits_over_its_boulder() {
+    for (name, w, s) in with_kind(ResidentKind::Cleaner) {
+        let c = s.scene.residents.cleaner.as_ref().unwrap();
+        let f = &s.fish[c.host];
+        assert!(f.school == 0 && f.species == c.species && [Species::Parrot, Species::Tang, Species::Idol, Species::Butterfly].contains(&f.species), "{name}");
+        assert!(f.home.contains(c.stop), "{name}: stop outside the host's home");
+        let b = s.scene.boulders[c.boulder];
+        assert!((c.stop.x - b.x).abs() < 1e-9 && c.stop.y < b.base_y(&s.terrain) - b.ry, "{name}: stop not over the boulder");
+        let v = w.screens[one_screen(&w, &s.terrain, b.x - b.rx, b.x + b.rx).unwrap()].visible;
+        assert!(v.contains(c.stop) && !s.terrain.solid(c.stop.x, c.stop.y), "{name}");
+        // No longer loner of a host species could stop over a free boulder (the longest first).
+        let longer = s.fish.iter().enumerate().any(|(i, o)| i != c.host && o.school == 0 && [Species::Parrot, Species::Tang, Species::Idol, Species::Butterfly].contains(&o.species) && o.len > f.len && {
+            let cx = Ctx::new(&w, &s.terrain, &s.scene, &s.plants, &s.fish, s.scene_seed);
+            place::fits_any_boulder(&cx, o)
+        });
+        assert!(!longer, "{name}: a longer host was passed over");
+    }
+}
+
+#[test]
+fn the_baby_parent_is_a_loner_of_a_parent_species() {
+    for (name, _, s) in with_kind(ResidentKind::Baby) {
+        let b = s.scene.residents.baby.unwrap();
+        let f = &s.fish[b.parent];
+        assert!(f.school == 0 && f.species == b.species && (1..=2).contains(&b.count), "{name}");
+        assert!([Species::Tang, Species::Butterfly, Species::Idol, Species::Parrot, Species::Puffer].contains(&f.species), "{name}");
+    }
 }
