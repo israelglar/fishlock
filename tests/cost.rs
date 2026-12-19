@@ -183,3 +183,38 @@ fn record_advent_cost() {
         }
     }
 }
+
+/// Records (does not gate) what the New Year fireworks cost, as `record_advent_cost` does. Start steps
+/// come from the schedule: the midnight show at fixed steps, Jan 1 noon 30 steps before each of the
+/// first three bursts of segment 0 (per seed), each against the same steps with no clock.
+/// `cargo test --release --test cost -- --ignored --nocapture record_new_year`
+#[test]
+#[ignore = "records numbers, gates nothing"]
+fn record_new_year_cost() {
+    let (m, c) = fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    let show = LocalClock::at(days_from_civil(2026, 12, 31) * DAY + 23 * 3600 + 58 * 60);
+    let noon = LocalClock::at(days_from_civil(2027, 1, 1) * DAY + 12 * 3600);
+    println!("case      screen | clock mean%  worst% | none mean%  worst%");
+    for (name, hour, clock) in [("show", 0.0, show), ("Jan 1 noon", 12.0, noon)] {
+        for i in 0..world.screens.len() {
+            let (mut a, mut b, mut n) = ((0.0, 0.0f64), (0.0, 0.0f64), 0.0);
+            for seed in 1..=6u64 {
+                let starts: Vec<u64> = if name == "show" {
+                    vec![3600, 6000, 9000, 12000]
+                } else {
+                    let sim = Sim::with_clock(world.clone(), seed, 0, clock.clone());
+                    sim.state.scene.events.bursts.iter().take(3).map(|b| b.start_step.saturating_sub(30)).collect()
+                };
+                for start in starts {
+                    let r = run_with(&world, i, seed, start, hour, Crossing::None, clock.clone());
+                    a = (a.0 + r.mean, a.1.max(r.worst));
+                    let r = run(&world, i, seed, start, hour, Crossing::None);
+                    b = (b.0 + r.mean, b.1.max(r.worst));
+                    n += 1.0;
+                }
+            }
+            println!("{name:10} {i:4} | {:10.3} {:7.2} | {:9.3} {:7.2}", a.0 / n * 100.0, a.1 * 100.0, b.0 / n * 100.0, b.1 * 100.0);
+        }
+    }
+}
