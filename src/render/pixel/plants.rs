@@ -75,27 +75,40 @@ const KELP_PACE: f64 = 0.7;
 /// No stem leaves its root by more than this (what the placement rules keep clear), mm.
 const SWAY_CAP: f64 = crate::sim::SWAY;
 /// How far a kelp's stem and leaves can reach to the side of its root, mm.
-const KELP_REACH: f64 = SWAY_CAP + 3.0 * PX + 17.0 * 0.82 * PX + 2.0 * PX;
+pub(super) const KELP_REACH: f64 = SWAY_CAP + 3.0 * PX + 17.0 * 0.82 * PX + 2.0 * PX;
+
+/// Where a kelp's stem is on this canvas: the root row, the rows it rises and its width - 1.
+pub(super) struct Stem {
+    pub base: i32,
+    pub rows: i32,
+    pub w: i32,
+}
+
+pub(super) fn stem(e: &Env, p: &Plant) -> Stem {
+    // `w` is the mockup's stem width: the stem is `w + 1` cells.
+    let w: i32 = if p.height >= THICK_MM { 2 } else { 1 };
+    let base = e.ground_row(e.col_round(p.x)) + KELP_SINK;
+    Stem { base, rows: (p.height / e.f.ky).ceil().clamp(0.0, 4000.0) as i32, w }
+}
+
+/// Left cell of the stem at canvas row `cy` at plant time `e.t`, from the mm it stands at there.
+pub(super) fn stem_left(e: &Env, p: &Plant, s: &Stem, cy: i32) -> i32 {
+    let t = e.t * KELP_PACE;
+    let up = f64::from(s.base - cy) * e.f.ky;
+    let fr = (up / p.height).clamp(0.0, 1.0);
+    let i = up / PX;
+    let off = ((t * 0.7 + p.phase + i * 0.022).sin() * 13.0 * fr + (t * 0.35 + p.phase).sin() * 9.0 * fr * fr) * KELP_SWAY * PX;
+    let off = off.clamp(-SWAY_CAP, SWAY_CAP);
+    round_half_up(e.f.u(p.x + off) - f64::from(s.w + 1) / 2.0).clamp(-1.0e6, 1.0e6) as i32
+}
 
 /// Stem and leaves of one kelp or giant kelp, per canvas row from mm.
 fn kelp(c: &mut Canvas, e: &Env, p: &Plant) {
     let f = e.f;
-    // `w` is the mockup's stem width: the stem is `w + 1` cells.
-    let w: i32 = if p.height >= THICK_MM { 2 } else { 1 };
-    let root_col = e.col_round(p.x);
-    let base = e.ground_row(root_col) + KELP_SINK;
-    let rows = (p.height / f.ky).ceil().clamp(0.0, 4000.0) as i32;
+    let s = stem(e, p);
+    let (w, base, rows) = (s.w, s.base, s.rows);
     let key = f64::from((p.seed % 997) as u32);
-    let t = e.t * KELP_PACE;
-    // Left cell of the stem at canvas row `cy`, from the mm it stands at there.
-    let left = |cy: i32| -> i32 {
-        let up = f64::from(base - cy) * f.ky;
-        let fr = (up / p.height).clamp(0.0, 1.0);
-        let i = up / PX;
-        let off = ((t * 0.7 + p.phase + i * 0.022).sin() * 13.0 * fr + (t * 0.35 + p.phase).sin() * 9.0 * fr * fr) * KELP_SWAY * PX;
-        let off = off.clamp(-SWAY_CAP, SWAY_CAP);
-        round_half_up(f.u(p.x + off) - f64::from(w + 1) / 2.0).clamp(-1.0e6, 1.0e6) as i32
-    };
+    let left = |cy: i32| stem_left(e, p, &s, cy);
     let col = |a: i32| hex(KE[if a == 0 { 2 } else if a == w { 0 } else { 1 }]);
     for cy in (base - rows).max(0)..=base.min(c.h - 1) {
         let x = left(cy);
