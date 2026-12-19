@@ -271,3 +271,38 @@ fn record_moon_cost() {
         }
     }
 }
+
+/// Records (does not gate) what a birthday heart costs: per seed 1-6 whose segment-0 heart forms, ten seconds from one
+/// second before its gather (6 s gather, 3 s of hold), noon and 22:00, against the same steps with no clock.
+/// `cargo test --release --test cost -- --ignored --nocapture record_heart`
+#[test]
+#[ignore = "records numbers, gates nothing"]
+fn record_heart_cost() {
+    use fishlock::calendar::MonthDay;
+    let (m, c) = fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    println!("case       screen | clock mean%  worst% | none mean%  worst%");
+    for (name, hour, h) in [("heart noon", 12.0, 12i64), ("heart 22h", 22.0, 22)] {
+        let clock = LocalClock::at(days_from_civil(2026, 3, 14) * DAY + h * 3600).with_birthdays(vec![MonthDay { m: 3, d: 14 }]);
+        let mut cases: Vec<(u64, u64)> = Vec::new();
+        for seed in 1..=6u64 {
+            let Some(w) = Sim::with_clock(world.clone(), seed, 0, clock.clone()).state.scene.events.heart else { continue };
+            if Sim::with_clock(world.clone(), seed, w.start_step, clock.clone()).state.heart.is_some() {
+                cases.push((seed, w.start_step - 30));
+            }
+        }
+        println!("{name} contributors (seed, start): {cases:?}");
+        assert!(cases.len() >= 3, "too few hearts: {cases:?}");
+        for i in 0..world.screens.len() {
+            let (mut a, mut b, mut n) = ((0.0, 0.0f64), (0.0, 0.0f64), 0.0);
+            for &(seed, start) in &cases {
+                let r = run_with(&world, i, seed, start, hour, Crossing::None, clock.clone());
+                a = (a.0 + r.mean, a.1.max(r.worst));
+                let r = run(&world, i, seed, start, hour, Crossing::None);
+                b = (b.0 + r.mean, b.1.max(r.worst));
+                n += 1.0;
+            }
+            println!("{name:10} {i:4} | {:10.3} {:7.2} | {:9.3} {:7.2}", a.0 / n * 100.0, a.1 * 100.0, b.0 / n * 100.0, b.1 * 100.0);
+        }
+    }
+}
