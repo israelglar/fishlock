@@ -19,8 +19,6 @@ pub fn draw(p: &mut Pen) {
     let a = -0.13f64;
     let (ca, sa) = (a.cos(), a.sin());
     let t = |u: f64, v: f64| (u * ca - v * sa, u * sa + v * ca);
-    let top = |u: f64| -30.0 - if u > 38.0 { (u - 38.0) * 0.36 } else { 0.0 } - if u < -44.0 { 14.0 } else { 0.0 };
-    let keel = |u: f64| -(u.abs() / 72.0).powi(3) * 22.0 + 6.0;
     let mast = |p: &mut Pen, u: f64, h: f64, br: bool| {
         let (a, b) = (t(u, -28.0), t(u + if br { 3.0 } else { 0.0 }, -28.0 - h));
         p.line(a, b, 4, |k| wood(if k < 0.3 { 4 } else if k > 0.7 { 1 } else { 3 }));
@@ -46,7 +44,7 @@ pub fn draw(p: &mut Pen) {
             p.pl(pt.0, pt.1, wood(1));
         }
     }
-    hull(p, ca, sa, top, keel);
+    hull(&mut |x, y, c, _| p.pl(f64::from(x), f64::from(y), c));
     let (bs, be) = (t(80.0, -46.0), t(112.0, -62.0));
     p.line(bs, be, 2, |k| wood(if k < 0.5 { 5 } else { 2 }));
 }
@@ -67,8 +65,26 @@ fn sail(p: &mut Pen, yd: (f64, f64)) {
     }
 }
 
+/// The four porthole glasses, in local cells (the module's `off` applied): the cells where the hull
+/// draws glass and no moss covers it. Walks the whole hull, so call it only for a wreck that is seen.
+pub fn portholes() -> [Vec<(i32, i32)>; 4] {
+    let mut out: [Vec<(i32, i32)>; 4] = Default::default();
+    hull(&mut |x, y, _, glass| {
+        if let Some(i) = glass {
+            out[i].push((x - CENTRE as i32, y));
+        }
+    });
+    out
+}
+
 /// Planked hull in the ship's own (u, v) frame: top edge, keel, planks, joints, hole, portholes, moss.
-fn hull(p: &mut Pen, ca: f64, sa: f64, top: impl Fn(f64) -> f64, keel: impl Fn(f64) -> f64) {
+/// Calls `put(x, y, colour, porthole)` for every cell, in mockup cells (before `off`); `porthole` is
+/// the index of the glass that cell shows, if it shows one.
+fn hull(put: &mut dyn FnMut(i32, i32, Rgb, Option<usize>)) {
+    let a = -0.13f64;
+    let (ca, sa) = (a.cos(), a.sin());
+    let top = |u: f64| -30.0 - if u > 38.0 { (u - 38.0) * 0.36 } else { 0.0 } - if u < -44.0 { 14.0 } else { 0.0 };
+    let keel = |u: f64| -(u.abs() / 72.0).powi(3) * 22.0 + 6.0;
     for yy in -120..30 {
         for xx in -95..110 {
             let (x, y) = (f64::from(xx), f64::from(yy));
@@ -102,18 +118,22 @@ fn hull(p: &mut Pen, ca: f64, sa: f64, top: impl Fn(f64) -> f64, keel: impl Fn(f
                 s = 0;
             }
             let mut c = wood(s as usize);
-            for pu in [-58.0, -26.0, 42.0, 54.0] {
+            let mut glass = None;
+            for (i, pu) in [-58.0, -26.0, 42.0, 54.0].into_iter().enumerate() {
                 let d = (u - pu).hypot(v + 24.0 - if pu > 40.0 { 5.0 } else { 0.0 });
                 if d < 2.2 {
                     c = wood(0);
+                    glass = Some(i);
                 } else if d < 3.3 {
                     c = hex(0xb98a3a);
+                    glass = None;
                 }
             }
             if s != 0 && n2(u / 7.0, v / 5.0, 15) > 0.76 {
                 c = hex(MOSS[if s > 3 { 2 } else if s > 2 { 1 } else { 0 }]);
+                glass = None;
             }
-            p.pl(x, y, c);
+            put(xx, yy, c, glass);
         }
     }
 }

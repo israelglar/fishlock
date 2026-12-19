@@ -110,22 +110,42 @@ impl Shape {
     }
 }
 
-pub fn draw(p: &mut Pen, seed: u64) {
+/// The moss cells of the arch of `seed`, in local cells: every rock cell `shade` gives a moss colour
+/// and every hanging strand cell. (The sand and loose stones drawn after may cover a few.)
+pub fn moss(seed: u64) -> Vec<(i32, i32)> {
     let shape = Shape::new(seed);
     let m = shape.mask();
-    let ground = |_: i32| -GROUND_H;
     let feet = feet(&m, shape.s);
+    let mut out = Vec::new();
+    rock(&m, &shape, &feet, &mut |x, y, c| {
+        if MOSS.contains(&c) {
+            out.push((x, y));
+        }
+    });
+    out
+}
+
+/// Every rock and hanging-moss cell, column by column, as `put(x, y, colour)` in local cells.
+fn rock(m: &Mask, shape: &Shape, feet: &[Foot], put: &mut dyn FnMut(i32, i32, u32)) {
     for x in -HALF_W..HALF_W {
         let foot = feet.iter().find(|f| x >= f.x0 && x <= f.x1);
         // Lowest height of rock that the sand leaves open in this column.
         let open = foot.map_or(GROUND_H + 1, |f| GROUND_H + f.rise(x) + 1);
         for h in open..=MAX_H {
             if m.at(x, h) {
-                p.pl_hex(f64::from(x), f64::from(-h), shade(&m, &shape, x, h, h - open));
+                put(x, -h, shade(m, shape, x, h, h - open));
             }
         }
-        hanging_moss(p, &m, &shape, x);
+        hanging_moss(put, m, shape, x);
     }
+}
+
+pub fn draw(p: &mut Pen, seed: u64) {
+    let shape = Shape::new(seed);
+    let m = shape.mask();
+    let ground = |_: i32| -GROUND_H;
+    let feet = feet(&m, shape.s);
+    rock(&m, &shape, &feet, &mut |x, y, c| p.pl_hex(f64::from(x), f64::from(y), c));
     for f in &feet {
         f.draw_sand(p, &ground);
     }
@@ -172,7 +192,7 @@ fn shade(m: &Mask, shape: &Shape, x: i32, h: i32, low: i32) -> u32 {
 }
 
 /// Strands that hang from the bridge's underside and from overhangs of the outline.
-fn hanging_moss(p: &mut Pen, m: &Mask, shape: &Shape, x: i32) {
+fn hanging_moss(put: &mut dyn FnMut(i32, i32, u32), m: &Mask, shape: &Shape, x: i32) {
     for h in 30..MAX_H {
         if !m.at(x, h) || m.at(x, h - 1) || hash2(x, shape.s + 17) < 0.62 {
             continue;
@@ -182,7 +202,7 @@ fn hanging_moss(p: &mut Pen, m: &Mask, shape: &Shape, x: i32) {
             if m.at(x, h - 1 - k) {
                 break;
             }
-            p.pl_hex(f64::from(x), f64::from(k + 1 - h), MOSS[usize::from(k < len / 2)]);
+            put(x, k + 1 - h, MOSS[usize::from(k < len / 2)]);
         }
     }
 }

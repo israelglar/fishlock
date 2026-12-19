@@ -41,6 +41,12 @@ fn column(p: &mut Pen, x: f64, by: f64, h: i32, broken: bool) {
     }
 }
 
+/// The open cells between the two columns, in local cells with the module's `off` applied: below the
+/// lintel (rows -69 and up) and above the sunk base, between the flanges (-43..=-24).
+pub fn doorway() -> Vec<(i32, i32)> {
+    (-69..=-2).flat_map(|y| (-43..=-24).map(move |x| (x, y))).collect()
+}
+
 pub fn draw(p: &mut Pen) {
     p.off = -CENTRE;
     let (x, by) = (0.0, 0.0);

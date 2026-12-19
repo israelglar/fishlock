@@ -6,13 +6,13 @@
 //! Mockup randomness (`R()` / `rr()`) becomes `Rng::new(item.seed)`: an item looks the same on
 //! every screen and every rebuild.
 
-mod arch;
+pub(in crate::render::pixel) mod arch;
 mod boulder;
 mod buried;
-mod chest;
+pub(in crate::render::pixel) mod chest;
 mod corals;
-mod temple;
-mod wreck;
+pub(in crate::render::pixel) mod temple;
+pub(in crate::render::pixel) mod wreck;
 
 use super::canvas::{line, round_half_up as round, Canvas};
 use super::frame::{Frame, PX};
@@ -62,8 +62,7 @@ impl<'a> Pen<'a> {
     fn put_lit(&mut self, x: i32, y: i32, c: Rgb, haze: f32) {
         let x = x.clamp(-100_000, 100_000);
         let y = y.clamp(-100_000, 100_000);
-        let cx = if self.flip { self.ax - 1 - x } else { self.ax + x };
-        let cy = self.ay + y;
+        let (cx, cy) = place(self.ax, self.ay, self.flip, (x, y));
         if cx < 0 || cy < 0 || cx >= self.canvas.w || cy >= self.canvas.h {
             return;
         }
@@ -148,8 +147,8 @@ pub(super) fn glint_spots(f: &Frame, terrain: &Terrain, scene: &Scene) -> Vec<[(
     for p in scene.pieces.iter().filter(|p| p.kind == PieceKind::Chest) {
         let (x0, x1) = p.span();
         if p.x.is_finite() && on_screen(f, x0, x1) {
-            let (ax, ay) = (f.u(p.x).round() as i32, f.first_row(terrain.ground(p.x)) + SINK);
-            out.push(chest::glint_spots().map(|(x, y)| (if p.flip { ax - 1 - x } else { ax + x }, ay + y)));
+            let (ax, ay) = anchor(f, terrain, p);
+            out.push(chest::glint_spots().map(|c| place(ax, ay, p.flip, c)));
         }
     }
     out
@@ -164,11 +163,20 @@ pub fn paint_stars(canvas: &mut Canvas, f: &Frame, light: &Light, terrain: &Terr
     }
 }
 
+/// The anchor cell of a set piece on this screen: the footprint centre, on the base row.
+pub(in crate::render::pixel) fn anchor(f: &Frame, terrain: &Terrain, p: &Piece) -> (i32, i32) {
+    (f.u(p.x).round() as i32, f.first_row(terrain.ground(p.x)) + SINK)
+}
+
+/// A piece's local cell (x right of the anchor, y down from it) as a canvas cell, as the pen puts it.
+pub(in crate::render::pixel) fn place(ax: i32, ay: i32, flip: bool, (x, y): (i32, i32)) -> (i32, i32) {
+    (if flip { ax - 1 - x } else { ax + x }, ay + y)
+}
+
 /// One set piece, centred on its footprint and standing in the flattened ground.
 fn piece(canvas: &mut Canvas, f: &Frame, light: &Light, terrain: &Terrain, p: &Piece) {
-    let ground = f.first_row(terrain.ground(p.x));
-    let ax = f.u(p.x).round() as i32;
-    let mut pen = Pen::new(canvas, f, light, ax, ground + SINK).flipped(p.flip);
+    let (ax, ay) = anchor(f, terrain, p);
+    let mut pen = Pen::new(canvas, f, light, ax, ay).flipped(p.flip);
     match p.kind {
         PieceKind::Wreck => wreck::draw(&mut pen),
         PieceKind::Temple => temple::draw(&mut pen),

@@ -580,3 +580,112 @@ fn the_temples_standing_part_is_where_the_scene_says() {
     }
     assert!(measured >= 8, "{measured}");
 }
+
+/// One piece alone on a blank canvas, with what is needed to ask about its cells.
+struct Solo {
+    canvas: Canvas,
+    f: Frame,
+    light: Light,
+    piece: Piece,
+    anchor: (i32, i32),
+}
+
+impl Solo {
+    fn new(kind: PieceKind, flip: bool, seed: u64) -> Solo {
+        let (r, s, x) = fits(kind, 2).into_iter().next().unwrap();
+        let (w, _) = r.foot(s, kind);
+        let t = r.level(x, w);
+        let Shot { canvas, frame: f } = shot(&r, &t, s, &Scene::default(), NO_PROPS);
+        let (light, piece) = (Light::at(12.0), Piece { kind, x, flip, seed, scale: 1.0 });
+        let mut canvas = Canvas::new(canvas.w, canvas.h);
+        piece_fn(&mut canvas, &f, &light, &t, &piece);
+        let anchor = anchor(&f, &t, &piece);
+        Solo { canvas, f, light, piece, anchor }
+    }
+
+    /// The canvas cell of a local cell.
+    fn cell(&self, c: (i32, i32)) -> (i32, i32) {
+        place(self.anchor.0, self.anchor.1, self.piece.flip, c)
+    }
+
+    fn drawn(&self, c: (i32, i32)) -> bool {
+        let (x, y) = self.cell(c);
+        self.canvas.get(x, y) != 0
+    }
+
+    /// Is the local cell drawn in `colour` as the pen lights it?
+    fn drawn_as(&self, c: (i32, i32), colour: u32) -> bool {
+        let (x, y) = self.cell(c);
+        self.canvas.get(x, y) == crate::render::pixel::light::pack(self.light.lit(hex(colour), self.f.t(self.f.row_y(y)), 0.0))
+    }
+
+    fn on_canvas(&self, c: (i32, i32)) -> bool {
+        let (x, y) = self.cell(c);
+        x >= 0 && y >= 0 && x < self.canvas.w && y < self.canvas.h
+    }
+}
+
+use super::piece as piece_fn;
+
+#[test]
+fn the_temples_doorway_is_open_between_the_columns() {
+    for flip in [false, true] {
+        let solo = Solo::new(PieceKind::Temple, flip, 5);
+        let door = temple::doorway();
+        assert!(door.iter().all(|&c| solo.on_canvas(c)));
+        assert!(door.iter().all(|&c| !solo.drawn(c)), "flip {flip}: a doorway cell is drawn");
+        for y in -69..=-2 {
+            let near = |lo: i32, hi: i32| (lo..=hi).any(|x| solo.drawn((x, y)));
+            assert!(near(-46, -44) && near(-23, -21), "flip {flip}: row {y} has no shaft beside the doorway");
+        }
+    }
+}
+
+#[test]
+fn the_wrecks_porthole_cells_are_lit_glass() {
+    for flip in [false, true] {
+        let solo = Solo::new(PieceKind::Wreck, flip, 5);
+        let holes = wreck::portholes();
+        let some = holes.iter().filter(|h| !h.is_empty()).count();
+        assert!(some >= 3, "flip {flip}: only {some} portholes have cells");
+        for c in holes.iter().flatten().filter(|&&c| solo.on_canvas(c)) {
+            assert!(solo.drawn_as(*c, WOOD[0]), "flip {flip}: {c:?} is not glass");
+        }
+    }
+}
+
+#[test]
+fn the_chests_closed_lid_is_the_lid_that_is_drawn() {
+    for flip in [false, true] {
+        let solo = Solo::new(PieceKind::Chest, flip, 5);
+        let mut cells = std::collections::BTreeMap::new();
+        chest::lid(0, &mut |x, y, c| {
+            cells.insert((x, y), c);
+        });
+        assert!(cells.len() > 100);
+        // The lid is drawn last: its cells have exactly its colours.
+        for (&c, &colour) in &cells {
+            assert!(solo.drawn_as(c, colour), "flip {flip}: {c:?}");
+        }
+        // Raised by two rows, the same cells shift up.
+        let mut up = std::collections::BTreeMap::new();
+        chest::lid(2, &mut |x, y, c| {
+            up.insert((x, y), c);
+        });
+        assert_eq!(cells.iter().map(|(&(x, y), &c)| ((x, y - 2), c)).collect::<std::collections::BTreeMap<_, _>>(), up);
+    }
+}
+
+#[test]
+fn the_arch_moss_cells_are_drawn_in_moss() {
+    use crate::render::pixel::ground::MOSS;
+    for seed in 0..20u64 {
+        let cells = arch::moss(seed);
+        assert!(cells.len() >= 30, "seed {seed}: {} moss cells", cells.len());
+        let solo = Solo::new(PieceKind::Arch, seed % 2 == 1, seed);
+        let on: Vec<_> = cells.iter().filter(|&&c| solo.on_canvas(c)).collect();
+        let bad = on.iter().filter(|&&&c| !MOSS.iter().any(|&m| solo.drawn_as(c, m))).count();
+        // Sand and loose stones drawn after the rock may cover the cells at the very foot.
+        assert!(bad * 50 <= on.len(), "seed {seed}: {bad} of {} moss cells are not moss", on.len());
+    }
+}

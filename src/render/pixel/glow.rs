@@ -117,10 +117,15 @@ fn glints(c: &mut Canvas, e: &Env, scene: &Scene) {
     let Some(i) = glint_now(e.t) else { return };
     for spots in glint_spots(e.f, e.terrain, scene) {
         let (x, y) = spots[i];
-        for k in -GLINT_ARM..=GLINT_ARM {
-            c.put(x + k, y, GLINT);
-            c.put(x, y + k, GLINT);
-        }
+        glint_at(c, x, y);
+    }
+}
+
+/// One glint: a plus of arm `GLINT_ARM` around the cell.
+pub(super) fn glint_at(c: &mut Canvas, x: i32, y: i32) {
+    for k in -GLINT_ARM..=GLINT_ARM {
+        c.put(x + k, y, GLINT);
+        c.put(x, y + k, GLINT);
     }
 }
 

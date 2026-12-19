@@ -39,18 +39,24 @@ pub fn draw(p: &mut Pen) {
             p.pl_hex(x + kf, y - 11.0 - f64::from(j), c);
         }
     }
+    lid(0, &mut |x, y, c| p.put_i(x, y, hex(c)));
+}
+
+/// The lid's local cells (the module's `off` applied) with their colours, raised by `open` rows.
+pub fn lid(open: i32, put: &mut dyn FnMut(i32, i32, u32)) {
     for k in 0..22 {
         for j in 0..7 {
-            let (sx, kf) = (x + f64::from(k) - 5.0, f64::from(k));
-            let yy = y - 19.0 - f64::from(j) - round((21.0 - kf) * -0.15);
+            let (sx, kf) = (f64::from(k) - 5.0, f64::from(k));
+            let yy = -19.0 - f64::from(j) - round((21.0 - kf) * -0.15);
             if j > 4 && (k < 2 || k > 19) {
                 continue;
             }
-            if k < 2 || k > 19 || (k > 9 && k < 12) || j == 0 {
-                p.pl_hex(sx, yy, 0xd9a63a);
+            let c = if k < 2 || k > 19 || (k > 9 && k < 12) || j == 0 {
+                0xd9a63a
             } else {
-                p.pl_hex(sx, yy, WOOD[if j > 4 { 5 } else { 3 }]);
-            }
+                WOOD[if j > 4 { 5 } else { 3 }]
+            };
+            put((sx - CENTRE).floor() as i32, yy.floor() as i32 - open, c);
         }
     }
 }
