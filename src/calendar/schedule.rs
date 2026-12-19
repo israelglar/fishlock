@@ -109,7 +109,7 @@ mod tests {
     fn advent_counts_follow_the_date() {
         let w = world_of("docked");
         let st = new_scene(&w, 1, 0);
-                let plants = &st.plants;
+        let plants = &st.plants;
         assert!(plants.iter().any(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp)), "docked seed 1 has no kelp: pick another seed");
         let count = |m, d| schedule(&noon(m, d), &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).advent.map(|a| (a.baubles, a.star));
         assert_eq!(count(11, 30), None);
@@ -126,7 +126,7 @@ mod tests {
     fn the_hat_is_for_christmas_only() {
         let w = world_of("docked");
         let st = new_scene(&w, 1, 0);
-                let plants = &st.plants;
+        let plants = &st.plants;
         for (d, want) in [(23, false), (24, true), (25, true), (26, true), (27, false)] {
             assert_eq!(schedule(&noon(12, d), &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).hat, want, "Dec {d}");
         }
@@ -136,7 +136,7 @@ mod tests {
     fn the_date_is_the_segment_start() {
         let w = world_of("docked");
         let st = new_scene(&w, 1, 0);
-                let plants = &st.plants;
+        let plants = &st.plants;
         // 23:50 on Nov 30: segment 0 is November, segment 1 starts on Dec 1 at 00:20
         let c = LocalClock::at(days_from_civil(2026, 11, 30) * DAY + 23 * 3600 + 50 * 60);
         assert!(schedule(&c, &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).advent.is_none());
@@ -156,7 +156,7 @@ mod tests {
             let mut with_tree = 0;
             for seed in 0..50u64 {
                 let st = new_scene(&w, seed, 0);
-                let plants = &st.plants;
+        let plants = &st.plants;
                 let Some(a) = schedule(&noon(12, 19), &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).advent else {
                     assert!(!plants.iter().any(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp)), "{name} {seed}");
                     continue;

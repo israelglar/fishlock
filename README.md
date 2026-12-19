@@ -56,7 +56,7 @@ The tank follows the date. So far (phases 01-02):
 - Dec 24-26: a star tops the kelp, and the crab wears a Santa hat.
 - Jan 1: a firework every 3-6 minutes from a random vent (a rocket rises, bursts into sparks that spread, sink and fade). From 00:00 to 00:05 every vent fires about every 1.5 s.
 
-More to come: New Year, the full moon, birthdays, 11:11. Design: `docs/superpowers/specs/2026-12-19-calendar-events-design.md`.
+More to come: the full moon, birthdays, 11:11. Design: `docs/superpowers/specs/2026-12-19-calendar-events-design.md`.
 
 To see it: `fishlock render-png --now 2026-12-24T22:00`, or the fireworks with `fishlock render-png --now 2027-01-01T00:02 --secs 2.5`.
 

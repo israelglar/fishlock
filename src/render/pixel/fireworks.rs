@@ -58,7 +58,7 @@ fn draw(c: &mut Canvas, e: &Env, b: &Burst, step: u64) {
     // None in the first TAIL_SECS of the spread, where every tail would sit on the centre.
     let tail = if s >= TAIL_SECS { b.sparks(t - TAIL_SECS) } else { Vec::new() };
     for (i, sp) in b.sparks(t).iter().enumerate() {
-        if s > TWINKLE_AFTER && mix(b.seed ^ i as u64, step / 3) % 3 == 0 {
+        if s > TWINKLE_AFTER && mix(b.seed ^ i as u64, step / 3).is_multiple_of(3) {
             continue;
         }
         let (cx, cy) = cell(sp.x, sp.y);
