@@ -38,8 +38,13 @@ sprites in the existing style, render them, and judge them yourself by opening t
 | Phase | File | What | Installs? |
 |---|---|---|---|
 | 00 | `00-spec.md` | spec + phase table | no |
+| 01 | `01-core-still.md` | core (modes, picker, every placement and timeline, CLI, gates, Off-hash test) + starfish, seahorses, ghost light; written at the start of the phase | yes |
+| 02 | `02-lid-ring.md` | shared chest overlay refactor, chest lid, bubble ring; written at the start of the phase | yes |
+| 03 | `03-floor-walkers.md` | flounder, hermit crab, octopus; written at the start of the phase | yes |
+| 04 | `04-fish.md` | baby fish, cleaner station (the only new sim state); written at the start of the phase | yes |
 
-Phases after 00 are added by phase 00, and each phase file is written at the start of its own phase.
+Spec: `docs/superpowers/specs/2026-12-19-hidden-residents-design.md` (§8 has the phase split). Each phase file is written
+at the start of its own phase.
 
 **Progress:** `docs/superpowers/progress/2026-12-19-hidden-residents.md`.
 
