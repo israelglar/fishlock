@@ -1,7 +1,10 @@
 //! New Year fireworks (spec 3.3): on Jan 1 a rocket every 3-6 minutes from a random bubble vent,
 //! and from 00:00 to 00:05 every vent fires every ~1.5 s. The schedule and the spark motion are pure
 //! functions of the clock, the scene seed and the step; the renderer only draws what they say.
-//! Geometry (`fits`) only ever changes *where* a burst goes, never how many random numbers are drawn.
+//! Geometry (`fits`) only ever changes *where* a burst goes, never how many random numbers a burst
+//! draws. A vent that cannot fire at all is dropped, so each show vent has its own stream keyed on
+//! its index in the scene's vent list (a dropped vent does not shift the others), and the regular
+//! rockets' times come from a stream keyed on the local day, so their rhythm survives segment bounds.
 use super::clock::{civil_from_days, days_from_civil, LocalClock, DAY};
 use crate::geom::RectMm;
 use crate::rng::{mix, Rng};
@@ -88,10 +91,14 @@ impl Burst {
 
 /// A vent that can fire: where, which screen shows it, and one burst that is known to fit.
 struct Spot {
+    /// Index in the scene's vent list.
+    idx: usize,
     x: f64,
     y0: f64,
     vis: RectMm,
     ceiling: f64,
+    /// How many 1 mm samples up from `y0` are clear water on the screen (the rocket's column).
+    clear: usize,
     /// `(top, radius)` of the fallback burst.
     safe: (f64, f64),
 }
@@ -100,25 +107,33 @@ fn inside(r: &RectMm, x: f64, y: f64) -> bool {
     r.contains_x(x) && y >= r.y && y < r.bottom()
 }
 
-/// The one geometry check: the rocket's column and the sparks' reach stay in open water on the screen.
-fn fits(t: &Terrain, x: f64, y0: f64, vis: &RectMm, ceiling: f64, top: f64, radius: f64) -> bool {
-    let sink = SINK * SPREAD * SPREAD;
-    if y0 - top < radius + sink + MARGIN {
-        return false;
+/// Samples `y0, y0-1, ...` that are open water on the screen, before the first rock or screen edge.
+fn clear_samples(t: &Terrain, x: f64, y0: f64, vis: &RectMm) -> usize {
+    let mut n = 0;
+    while !t.solid(x, y0 - n as f64) && inside(vis, x, y0 - n as f64) {
+        n += 1;
     }
-    let mut y = y0;
-    while y >= top {
-        if t.solid(x, y) || !inside(vis, x, y) {
-            return false;
-        }
-        y -= 1.0;
+    n
+}
+
+/// Does the rocket's column reach `top`? (Independent of the burst's radius.)
+fn column_ok(spot: &Spot, top: f64) -> bool {
+    let reach = spot.y0 - top;
+    reach < 0.0 || (reach.floor() as usize) < spot.clear
+}
+
+/// The sparks' reach stays in open water on the screen (the column is `column_ok`'s business).
+fn ring_fits(t: &Terrain, spot: &Spot, top: f64, radius: f64) -> bool {
+    let sink = SINK * SPREAD * SPREAD;
+    if spot.y0 - top < radius + sink + MARGIN {
+        return false;
     }
     (0..32).all(|k| {
         let a = k as f64 * TAU / 32.0;
-        let (px, py) = (x + a.cos() * (radius + 1.0), top + a.sin() * (radius + 1.0));
+        let (px, py) = (spot.x + a.cos() * (radius + 1.0), top + a.sin() * (radius + 1.0));
         [0.0, sink / 2.0, sink].iter().all(|d| {
             let y = py + d;
-            !t.solid(px, y) && inside(vis, px, y) && px >= t.x_min && px <= t.x_max && y >= ceiling
+            !t.solid(px, y) && inside(&spot.vis, px, y) && px >= t.x_min && px <= t.x_max && y >= spot.ceiling
         })
     })
 }
@@ -126,30 +141,40 @@ fn fits(t: &Terrain, x: f64, y0: f64, vis: &RectMm, ceiling: f64, top: f64, radi
 fn spots(world: &World, t: &Terrain, vents: &[f64]) -> Vec<Spot> {
     vents
         .iter()
-        .filter_map(|&x| {
+        .enumerate()
+        .filter_map(|(idx, &x)| {
             let y0 = t.ground(x) - 1.0;
             let vis = world.screens.iter().filter(|s| !s.mirror).map(|s| s.visible).find(|v| inside(v, x, y0))?;
             let ceiling = world.surface.max(vis.y) + MARGIN;
-            let safe = (0..7).map(|k| 0.40 + 0.05 * k as f64).find_map(|frac| {
+            let mut spot = Spot { idx, x, y0, vis, ceiling, clear: clear_samples(t, x, y0, &vis), safe: (0.0, MIN_RADIUS) };
+            spot.safe.0 = (0..7).map(|k| 0.40 + 0.05 * k as f64).find_map(|frac| {
                 let top = y0 - frac * (y0 - ceiling);
-                fits(t, x, y0, &vis, ceiling, top, MIN_RADIUS).then_some((top, MIN_RADIUS))
+                (column_ok(&spot, top) && ring_fits(t, &spot, top, MIN_RADIUS)).then_some(top)
             })?;
-            Some(Spot { x, y0, vis, ceiling, safe })
+            Some(spot)
         })
         .collect()
 }
 
 /// One burst at `spot`; always draws the same three numbers, so the stream never depends on geometry.
-fn burst(rng: &mut Rng, t: &Terrain, spot: &Spot, start_step: u64) -> Burst {
+/// A burst that is not `keep`t skips the geometry and returns `None`.
+fn burst(rng: &mut Rng, t: &Terrain, spot: &Spot, start_step: u64, keep: bool) -> Option<Burst> {
     let frac = rng.range(HEIGHT.0, HEIGHT.1);
     let mut radius = rng.range(RADIUS.0, RADIUS.1);
     let seed = rng.next_u64();
-    let top = (spot.y0 - frac * (spot.y0 - spot.ceiling)).max(spot.ceiling + radius);
-    while radius >= MIN_RADIUS && !fits(t, spot.x, spot.y0, &spot.vis, spot.ceiling, top, radius) {
-        radius -= 2.0;
+    if !keep {
+        return None;
+    }
+    let top = (spot.y0 - frac * (spot.y0 - spot.ceiling)).max(spot.ceiling + radius + 1.0);
+    if column_ok(spot, top) {
+        while radius >= MIN_RADIUS && !ring_fits(t, spot, top, radius) {
+            radius -= 2.0;
+        }
+    } else {
+        radius = 0.0;
     }
     let (top, radius) = if radius >= MIN_RADIUS { (top, radius) } else { spot.safe };
-    Burst { start_step, x: spot.x, y0: spot.y0, top, radius, seed }
+    Some(Burst { start_step, x: spot.x, y0: spot.y0, top, radius, seed })
 }
 
 /// The fireworks of `segment`, sorted by start; empty unless the segment touches Jan 1.
@@ -161,42 +186,47 @@ pub fn fireworks(clock: &LocalClock, world: &World, terrain: &Terrain, vents: &[
         (d.m == 1 && d.d == 1).then_some(d.y)
     };
     let seg_secs = (SEGMENT_STEPS / STEP_HZ) as i64;
-    let Some(year) = is_jan1(l0).or_else(|| is_jan1(l0 + seg_secs)) else { return Vec::new() };
+    let Some(year) = is_jan1(l0).or_else(|| is_jan1(l0.saturating_add(seg_secs))) else { return Vec::new() };
     let spots = spots(world, terrain, vents);
     if spots.is_empty() {
         return Vec::new();
     }
-    let mut rng = Rng::new(mix(scene_seed, FIREWORK_LANE));
+    let lane = mix(scene_seed, FIREWORK_LANE);
+    let day = days_from_civil(year, 1, 1);
     // The show window in segment seconds (may start before the segment).
-    let show_start = (days_from_civil(year, 1, 1) * DAY - l0) as f64;
+    let show_start = (day * DAY - l0) as f64;
     let show_end = show_start + SHOW_SECS as f64;
     let step_of = |t: f64| (t * STEP_HZ as f64).floor() as u64;
     let steps = Burst::steps();
     let mut out = Vec::new();
 
-    // Regular rockets: only on Jan 1 and outside the show.
-    let mut t = rng.range(0.0, GAP.1);
-    while step_of(t) + steps <= SEGMENT_STEPS {
-        let start = step_of(t);
-        let idx = (rng.next_u64() % spots.len() as u64) as usize;
-        let b = burst(&mut rng, terrain, &spots[idx], start);
-        let on_jan1 = clock.date_at(first + start).is_some_and(|d| d.m == 1 && d.d == 1);
-        if on_jan1 && !(show_start..show_end).contains(&t) {
-            out.push(b);
+    // Regular rockets: start times walk from 00:00 of Jan 1 on a stream keyed on the day, so the
+    // rhythm continues across segments; this segment keeps those outside the show that end inside it.
+    let mut rng = Rng::new(lane);
+    let mut days_rng = Rng::new(mix(FIREWORK_LANE, day as u64));
+    let mut t_day = days_rng.range(0.0, GAP.1);
+    while t_day < DAY as f64 {
+        let t = show_start + t_day; // segment seconds
+        if t >= seg_secs as f64 {
+            break;
         }
-        t += rng.range(GAP.0, GAP.1);
+        let start = step_of(t.max(0.0));
+        if t >= 0.0 && start + steps <= SEGMENT_STEPS && !(show_start..show_end).contains(&t) {
+            let idx = (rng.next_u64() % spots.len() as u64) as usize;
+            out.extend(burst(&mut rng, terrain, &spots[idx], start, true));
+        }
+        t_day += days_rng.range(GAP.0, GAP.1);
     }
 
-    // The midnight show: every vent, every ~1.5 s.
+    // The midnight show: every vent, every ~1.5 s, each vent on its own stream.
     if show_start < seg_secs as f64 && show_end > 0.0 {
         for spot in &spots {
+            let mut rng = Rng::new(mix(lane, spot.idx as u64 + 1));
             let mut t = show_start + rng.range(0.0, SHOW_PERIOD.0);
             while t < show_end {
                 let start = step_of(t.max(0.0));
-                let b = burst(&mut rng, terrain, spot, start);
-                if t >= 0.0 && start + steps <= SEGMENT_STEPS {
-                    out.push(b);
-                }
+                let keep = t >= 0.0 && start + steps <= SEGMENT_STEPS;
+                out.extend(burst(&mut rng, terrain, spot, start, keep));
                 t += rng.range(SHOW_PERIOD.0, SHOW_PERIOD.1);
             }
         }
@@ -242,6 +272,25 @@ mod tests {
     }
 
     #[test]
+    fn the_rhythm_continues_across_segment_boundaries() {
+        let w = world_of("docked");
+        let c = at(2027, 1, 1, 6 * 3600);
+        for seed in 0..20 {
+            let st = new_scene(&w, seed, 0);
+            for seg in 0..4u64 {
+                let a = run(&w, &st, &c, seg);
+                let b = run(&w, &st, &c, seg + 1);
+                let (Some(last), Some(next)) = (a.last(), b.first()) else { panic!("seed {seed} seg {seg}: empty") };
+                let gap = (seg + 1) * SEGMENT_STEPS + next.start_step - (seg * SEGMENT_STEPS + last.start_step);
+                // Over 6 min only when the rocket that fell in the last 6 s of the segment was dropped
+                // for crossing its end: then the gap is two walk gaps (3-6 min each), never more.
+                let ok = (5400..=10800 + 6 * STEP_HZ).contains(&gap) || (10800..=21600).contains(&gap);
+                assert!(ok, "seed {seed} seg {seg}: gap {gap}");
+            }
+        }
+    }
+
+    #[test]
     fn other_days_get_none() {
         let w = world_of("docked");
         let st = new_scene(&w, 3, 0);
@@ -272,6 +321,7 @@ mod tests {
                 }
             }
             assert!(shown >= 1, "seed {seed}: no vent fired");
+            assert_eq!(shown, spots(&w, &st.terrain, &st.scene.vents).len(), "seed {seed}: a spot did not fire");
             // none on Dec 31, regular rockets resume after the show
             assert!(b.iter().all(|x| x.start_step >= m0), "seed {seed}: a burst before midnight");
             let after = b.iter().filter(|x| x.start_step >= m5 + 54).count();
@@ -283,10 +333,12 @@ mod tests {
     fn every_spark_stays_in_open_water_on_its_screen() {
         for name in fixtures::scene_worlds() {
             let w = world_of(name);
+            let mut total = 0;
             for seed in 0..20 {
                 let st = new_scene(&w, seed, 0);
                 for c in [at(2027, 1, 1, 12 * 3600), at(2026, 12, 31, 23 * 3600 + 58 * 60)] {
                     for b in run(&w, &st, &c, 0) {
+                        total += 1;
                         let vis = w.screens.iter().filter(|s| !s.mirror).map(|s| s.visible).find(|v| inside(v, b.x, b.y0)).unwrap();
                         let ok = |x: f64, y: f64, what: &str, t: f64| {
                             let t_ = &st.terrain;
@@ -305,6 +357,50 @@ mod tests {
                                 ok(s.x, s.y, "spark", t);
                             }
                             k += 1;
+                        }
+                    }
+                }
+            }
+            let has_vents = (0..20).any(|seed| !new_scene(&w, seed, 0).scene.vents.is_empty());
+            assert!(!has_vents || total > 0, "{name}: has vents but no burst in 20 seeds");
+        }
+    }
+
+    #[test]
+    fn most_vents_get_a_safe_burst() {
+        for name in ["docked", "row3"] {
+            let w = world_of(name);
+            let (mut vents, mut safe) = (0, 0);
+            for seed in 0..20 {
+                let st = new_scene(&w, seed, 0);
+                vents += st.scene.vents.len();
+                safe += spots(&w, &st.terrain, &st.scene.vents).len();
+            }
+            // Measured over seeds 0..20: docked 65/80 (81%), row3 56/74 (76%); the rest sit in rock or tight nooks.
+            assert!(vents > 0 && safe * 100 >= vents * 70, "{name}: only {safe} of {vents} vents get a safe burst");
+        }
+    }
+
+    #[test]
+    fn short_screens_keep_sparks_in_open_water() {
+        use crate::geom::RectPx;
+        use crate::layout::Source;
+        use crate::world::Screen;
+        for h in [40.0, 55.0, 70.0, 90.0, 120.0] {
+            let visible = RectMm { x: 0.0, y: 0.0, w: 300.0, h };
+            let outer = visible.grow(8.0, 8.0, 8.0, 8.0);
+            let sc = Screen { px: RectPx::new(0, 0, 1000, (1000.0 * h / 300.0) as i32), visible, outer, mirror: false };
+            let w = World { screens: vec![sc], surface: -8.0, x_min: outer.x, x_max: outer.right(), source: Source::Auto };
+            for seed in 0..20 {
+                let st = new_scene(&w, seed, 0);
+                for c in [at(2027, 1, 1, 12 * 3600), at(2026, 12, 31, 23 * 3600 + 58 * 60)] {
+                    for b in run(&w, &st, &c, 0) {
+                        for k in 0..=60 {
+                            let t = k as f64 * 0.1;
+                            let pts: Vec<(f64, f64)> = b.head(t).into_iter().chain(b.sparks(t).iter().map(|s| (s.x, s.y))).collect();
+                            for (x, y) in pts {
+                                assert!(!st.terrain.solid(x, y) && inside(&visible, x, y) && y > w.surface, "h {h} seed {seed} t{t}: ({x},{y})");
+                            }
                         }
                     }
                 }
