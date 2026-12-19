@@ -73,6 +73,11 @@ impl FloorPlan {
         FloorPlan { stretches: self.stretches.clone(), reserved }
     }
 
+    /// The screen of the stretch that holds all of [x0, x1], reserved or not; None when no single stretch does.
+    pub(super) fn screen_of(&self, x0: f64, x1: f64) -> Option<usize> {
+        self.stretches.iter().find(|s| x0 >= s.x0 - 1e-9 && x1 <= s.x1 + 1e-9).map(|s| s.screen)
+    }
+
     pub fn reserve(&mut self, x0: f64, x1: f64) {
         if x0.is_finite() && x1.is_finite() && x1 > x0 {
             self.reserved.push((x0, x1));

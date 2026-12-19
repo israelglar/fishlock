@@ -2,13 +2,20 @@
 //! once per segment from what the scene can hold, each doing its special thing only now and then. A pure function of
 //! the scene and its seed: never the date (it runs before the calendar), never `State::rng` (fish wander and bubbles
 //! stay as they are). `Mode::Off` gives nothing and hashes nothing: the old tank.
+mod place;
 mod timeline;
 
 pub use timeline::{leg_at, windows, Leg, FIRST_STEP, LAST_STEP};
 
-use super::{fnv, Species};
+use self::place::{Claims, Ctx, Placed};
+use super::{fnv, Fish, Plant, Scene, Species};
 use crate::calendar::Window;
 use crate::geom::V2;
+use crate::rng::{mix, Rng};
+use crate::terrain::Terrain;
+use crate::world::World;
+
+const RESIDENT_LANE: u64 = 0xF15B_0007;
 
 /// On: the saver and every ordinary constructor. Off: no residents at all (tests, cost comparisons, `--no-residents`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -221,6 +228,21 @@ impl Residents {
         ResidentKind::ALL.into_iter().filter(|&k| self.has(k)).collect()
     }
 
+    fn set(&mut self, p: Placed) {
+        match p {
+            Placed::Flounder(r) => self.flounder = Some(r),
+            Placed::Octopus(r) => self.octopus = Some(r),
+            Placed::Starfish(r) => self.starfish = Some(r),
+            Placed::Seahorses(r) => self.seahorses = Some(r),
+            Placed::Lid(r) => self.lid = Some(r),
+            Placed::Hermit(r) => self.hermit = Some(r),
+            Placed::Cleaner(r) => self.cleaner = Some(r),
+            Placed::Baby(r) => self.baby = Some(r),
+            Placed::Ghost(r) => self.ghost = Some(r),
+            Placed::Ring(r) => self.ring = Some(r),
+        }
+    }
+
     /// Folds every field into a `State::hash`. Like `Events`, nothing at all when empty, so `Mode::Off` hashes as the
     /// old tank; each present kind writes a tag of its own, then its fields.
     pub fn hash_into(&self, h: &mut u64) {
@@ -327,6 +349,47 @@ fn hash_legs(h: &mut u64, legs: &[Leg]) {
             fnv(h, v.to_bits());
         }
     }
+}
+
+/// The residents of a scene (spec 1, "Picking"). Called once per segment from `new_scene`, after plants, fish and
+/// bottom animals and before the calendar.
+#[allow(clippy::too_many_arguments)]
+pub fn pick(mode: Mode, force: &[ResidentKind], world: &World, terrain: &Terrain, scene: &Scene, plants: &[Plant], fish: &[Fish], scene_seed: u64) -> Residents {
+    pick_with_claims(mode, force, world, terrain, scene, plants, fish, scene_seed).0
+}
+
+/// `pick`, with the claims it ended with and the `n` it drew (for the tests).
+#[allow(clippy::too_many_arguments)]
+fn pick_with_claims(mode: Mode, force: &[ResidentKind], world: &World, terrain: &Terrain, scene: &Scene, plants: &[Plant], fish: &[Fish], scene_seed: u64) -> (Residents, Claims, usize) {
+    let mut res = Residents::default();
+    let mut claims = Claims::default();
+    if mode == Mode::Off {
+        return (res, claims, 0);
+    }
+    let mut rng = Rng::new(mix(scene_seed, RESIDENT_LANE));
+    let n = 2 + usize::from(rng.f64() < 0.5);
+    let cx = Ctx::new(world, terrain, scene, plants, fish, scene_seed);
+    let mut placed = 0;
+    for kind in ResidentKind::ALL.into_iter().filter(|k| force.contains(k)) {
+        if let Some((p, c)) = place::place(kind, &cx, &claims) {
+            res.set(p);
+            claims.add(c);
+            placed += 1;
+        }
+    }
+    // Each round places one kind or stops, and a placed kind is never offered again: at most 10 rounds.
+    while placed < n {
+        let mut options: Vec<(Placed, Claims)> = ResidentKind::ALL.into_iter().filter(|&k| !res.has(k)).filter_map(|k| place::place(k, &cx, &claims)).collect();
+        if options.is_empty() {
+            break;
+        }
+        let i = ((rng.f64() * options.len() as f64) as usize).min(options.len() - 1);
+        let (p, c) = options.swap_remove(i);
+        res.set(p);
+        claims.add(c);
+        placed += 1;
+    }
+    (res, claims, n)
 }
 
 #[cfg(test)]

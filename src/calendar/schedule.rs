@@ -108,7 +108,7 @@ fn advent_for(d: Date) -> Option<(u8, bool)> {
 }
 
 /// Tallest kelp rooted on the largest visible screen, else the tallest anywhere.
-fn tree(world: &World, plants: &[Plant]) -> Option<usize> {
+pub(crate) fn tree(world: &World, plants: &[Plant]) -> Option<usize> {
     let big = world.screens.iter().filter(|s| !s.mirror).max_by(|a, b| (a.visible.w * a.visible.h).total_cmp(&(b.visible.w * b.visible.h)));
     let on_big = |p: &Plant| big.is_some_and(|s| s.visible.contains_x(p.x) && p.base_y >= s.visible.y && p.base_y <= s.visible.bottom());
     let mut best: Option<(usize, bool, f64)> = None;

@@ -24,6 +24,8 @@ pub use plants::{Plant, PlantKind, SWAY};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
 pub use residents::{Mode, Picks, ResidentKind, Residents};
 pub use scene::new_scene;
+use scene::new_scene_picked;
+#[cfg(test)]
 use scene::new_scene_with;
 pub use species::Species;
 pub use visitors::{forced as forced_visit, visitor_at, VisitorKind};
@@ -229,6 +231,8 @@ pub struct Sim {
     /// Test hook: total fish, kept across segment changes.
     population: Option<usize>,
     clock: LocalClock,
+    /// How every scene of this sim picks its residents (the saver's default: on, nothing forced).
+    picks: Picks,
     pub state: State,
 }
 
@@ -238,17 +242,22 @@ impl Sim {
     }
 
     pub fn with_population(world: World, seed: u64, step: u64, population: Option<usize>) -> Sim {
-        Sim::build(world, seed, step, population, LocalClock::none())
+        Sim::build(world, seed, step, population, LocalClock::none(), Picks::default())
     }
 
     /// A sim whose scenes carry the calendar events of `clock` (the saver's; tests use `none`).
     pub fn with_clock(world: World, seed: u64, step: u64, clock: LocalClock) -> Sim {
-        Sim::build(world, seed, step, None, clock)
+        Sim::build(world, seed, step, None, clock, Picks::default())
     }
 
-    fn build(world: World, seed: u64, step: u64, population: Option<usize>, clock: LocalClock) -> Sim {
-        let state = new_scene_with(&world, seed, step / SEGMENT_STEPS, population, &clock);
-        let mut sim = Sim { world, seed, population, clock, state };
+    /// A sim whose scenes pick their residents by `picks` (tests, `--resident`, `--no-residents`); the saver never forces.
+    pub fn with_residents(world: World, seed: u64, step: u64, clock: LocalClock, picks: Picks) -> Sim {
+        Sim::build(world, seed, step, None, clock, picks)
+    }
+
+    fn build(world: World, seed: u64, step: u64, population: Option<usize>, clock: LocalClock, picks: Picks) -> Sim {
+        let state = new_scene_picked(&world, seed, step / SEGMENT_STEPS, population, &clock, &picks);
+        let mut sim = Sim { world, seed, population, clock, picks, state };
         sim.advance_to(step);
         sim
     }
@@ -281,7 +290,7 @@ impl Sim {
             return false;
         }
         if seg != self.state.segment || local < self.state.local_step {
-            self.state = new_scene_with(&self.world, self.seed, seg, self.population, &self.clock);
+            self.state = new_scene_picked(&self.world, self.seed, seg, self.population, &self.clock, &self.picks);
             reset = true;
         }
         while self.state.local_step < local {

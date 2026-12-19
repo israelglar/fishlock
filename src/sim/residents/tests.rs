@@ -1,6 +1,10 @@
 //! Picker, placement, timeline and hash tests (spec 7).
+use super::place::{self, Ctx};
 use super::*;
+use crate::calendar::{days_from_civil, LocalClock, MonthDay, DAY};
+use crate::fixtures;
 use crate::sim::testkit::world_of;
+use crate::sim::{new_scene_picked, PieceKind, PlantKind, State, SEGMENT_STEPS, STEP_HZ};
 
 /// A full set of residents with made-up values, every vector non-empty.
 fn full() -> Residents {
@@ -109,4 +113,304 @@ fn the_hash_covers_every_resident_field() {
     sc.residents.starfish = Some(Starfish { boulder: 99, from_left: false });
     b.scene = std::sync::Arc::new(sc);
     assert_ne!(a.hash(), b.hash());
+}
+
+fn scene(world: &World, seed: u64, picks: &Picks) -> State {
+    new_scene_picked(world, seed, 0, None, &LocalClock::none(), picks)
+}
+
+fn forced(kinds: &[ResidentKind]) -> Picks {
+    Picks { mode: Mode::On, force: kinds.to_vec() }
+}
+
+/// The screen that owns and shows every 1 mm column of [x0, x1] (column centres), from the world's and terrain's
+/// public API, not from the floor plan the placement uses.
+fn one_screen(w: &World, t: &Terrain, x0: f64, x1: f64) -> Option<usize> {
+    let owner = |x: f64| {
+        w.screens
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.mirror)
+            .find(|(_, s)| s.visible.contains_x(x) && (w.floor(x) - (s.visible.bottom() - crate::world::GROUND_MM)).abs() < 1e-6 && t.shown(x))
+            .map(|(i, _)| i)
+    };
+    if x1 - x0 < 1.0 {
+        return owner((x0 + x1) / 2.0);
+    }
+    let first = owner(x0 + 0.5)?;
+    let mut x = x0 + 0.5;
+    while x < x1 {
+        if owner(x) != Some(first) {
+            return None;
+        }
+        x += 1.0;
+    }
+    Some(first)
+}
+
+/// Every x-range a placed resident lives on, with the kind (for messages).
+fn ranges(s: &State) -> Vec<(ResidentKind, f64, f64)> {
+    let (r, sc) = (&s.scene.residents, &s.scene);
+    let mut v = Vec::new();
+    if let Some(st) = &r.starfish {
+        let b = sc.boulders[st.boulder];
+        v.push((ResidentKind::Starfish, b.x - b.rx, b.x + b.rx));
+    }
+    if let Some(h) = &r.seahorses {
+        let p = &s.plants[h.plant];
+        v.push((ResidentKind::Seahorses, p.x, p.x));
+    }
+    if let Some(l) = &r.lid {
+        let (a, b) = sc.pieces[l.piece].span();
+        v.push((ResidentKind::Lid, a, b));
+    }
+    if let Some(g) = &r.ghost {
+        let (a, b) = sc.pieces[g.piece].span();
+        v.push((ResidentKind::Ghost, a, b));
+    }
+    if let Some(g) = &r.ring {
+        let x = sc.vents[g.vent];
+        v.push((ResidentKind::Ring, x - 6.0, x + 6.0));
+    }
+    v
+}
+
+/// What the picker checks for one scene; returns its kinds.
+fn check_scene(name: &str, world: &World, seed: u64) -> Vec<ResidentKind> {
+    let s = scene(world, seed, &Picks::default());
+    let (res, claims, n) = pick_with_claims(Mode::On, &[], world, &s.terrain, &s.scene, &s.plants, &s.fish, s.scene_seed);
+    assert_eq!(res, s.scene.residents, "{name} s{seed}: the scene keeps what pick returns");
+    let kinds = res.kinds();
+    assert!((2..=3).contains(&n) && kinds.len() <= n, "{name} s{seed}: {kinds:?} of {n}");
+    if kinds.len() < n {
+        let cx = Ctx::new(world, &s.terrain, &s.scene, &s.plants, &s.fish, s.scene_seed);
+        for k in ResidentKind::ALL.into_iter().filter(|&k| !res.has(k)) {
+            assert!(place::place(k, &cx, &claims).is_none(), "{name} s{seed}: {k:?} was still eligible with {kinds:?}");
+        }
+    }
+    let chest_den = matches!(res.octopus.as_ref().map(|o| o.den), Some(Den::Chest(_)));
+    assert!(!(res.lid.is_some() && chest_den), "{name} s{seed}: the chest is both the lid and the octopus's den");
+    for list in [&claims.boulders, &claims.kelps, &claims.vents, &claims.fish] {
+        let mut l = list.clone();
+        l.sort();
+        l.dedup();
+        assert_eq!(l.len(), list.len(), "{name} s{seed}: a claim used twice: {claims:?}");
+    }
+    for (i, a) in claims.floor.iter().enumerate() {
+        for b in &claims.floor[i + 1..] {
+            assert!(a.1 <= b.0 || b.1 <= a.0, "{name} s{seed}: floor claimed twice: {a:?} {b:?}");
+        }
+    }
+    for (k, a, b) in ranges(&s) {
+        assert!(one_screen(world, &s.terrain, a, b).is_some(), "{name} s{seed}: {k:?} {a:.1}..{b:.1} is not on one screen's shown floor");
+    }
+    assert_eq!(pick(Mode::Off, &[], world, &s.terrain, &s.scene, &s.plants, &s.fish, s.scene_seed), Residents::default());
+    kinds
+}
+
+/// Spec 7 "Picker": every fixture x 200 seeds (about 4 s).
+#[test]
+fn the_picker_follows_the_rules_on_every_fixture() {
+    for name in fixtures::scene_worlds() {
+        let world = world_of(name);
+        for seed in 0..200 {
+            check_scene(name, &world, seed);
+        }
+    }
+}
+
+#[test]
+fn forced_kinds_come_first_and_every_holdable_one_is_kept() {
+    let world = world_of("docked");
+    for seed in 0..20u64 {
+        let s = scene(&world, seed, &forced(&ResidentKind::ALL));
+        let cx = Ctx::new(&world, &s.terrain, &s.scene, &s.plants, &s.fish, s.scene_seed);
+        let pick_of = |force: &[ResidentKind]| pick_with_claims(Mode::On, force, &world, &s.terrain, &s.scene, &s.plants, &s.fish, s.scene_seed);
+        for k in ResidentKind::ALL {
+            // Forced alone, a kind is placed exactly when the scene can hold it at all.
+            let alone = scene(&world, seed, &forced(&[k]));
+            assert_eq!(alone.scene.residents.has(k), place::place(k, &cx, &Claims::default()).is_some(), "seed {seed}: {k:?} alone");
+            // And the picker still fills the scene up to its n, unless nothing else fits.
+            let (one, claims, n) = pick_of(&[k]);
+            assert_eq!(one, alone.scene.residents, "seed {seed}: {k:?}");
+            if one.kinds().len() != n {
+                for o in ResidentKind::ALL.into_iter().filter(|&o| !one.has(o)) {
+                    assert!(place::place(o, &cx, &claims).is_none(), "seed {seed}: {k:?} forced, {:?} of {n}, but {o:?} still fits", one.kinds());
+                }
+            }
+        }
+        // Forcing all: a kind left out could not be placed against what the others took.
+        let (all, claims, _) = pick_of(&ResidentKind::ALL);
+        assert_eq!(all, s.scene.residents, "seed {seed}");
+        for k in ResidentKind::ALL.into_iter().filter(|&k| !all.has(k)) {
+            assert!(place::place(k, &cx, &claims).is_none(), "seed {seed}: forced {k:?} left out but still fits with {:?}", all.kinds());
+        }
+        assert!(all.kinds().len() >= 3, "seed {seed}: {:?}", all.kinds());
+    }
+}
+
+#[test]
+fn residents_do_not_depend_on_the_date() {
+    let at = |y, m, d, h: i64, mi: i64| LocalClock::at(days_from_civil(y, m, d) * DAY + h * 3600 + mi * 60);
+    let clocks = [at(2026, 12, 24, 22, 0), at(2026, 6, 15, 11, 11), at(2026, 3, 14, 12, 0).with_birthdays(vec![MonthDay { m: 3, d: 14 }])];
+    let all = forced(&ResidentKind::ALL);
+    for name in fixtures::scene_worlds() {
+        let world = world_of(name);
+        let mut held = [0usize; 2];
+        for seed in 0..15u64 {
+            for (i, picks) in [Picks::default(), all.clone()].iter().enumerate() {
+                let plain = scene(&world, seed, picks).scene.residents.clone();
+                held[i] += usize::from(plain != Residents::default());
+                for c in &clocks {
+                    let s = new_scene_picked(&world, seed, 0, None, c, picks);
+                    assert_eq!(s.scene.residents, plain, "{name} s{seed} {picks:?}");
+                }
+            }
+        }
+        // Not vacuous: every fixture holds some resident in some seed, picked and forced.
+        assert!(held.iter().all(|&n| n > 0), "{name}: scenes with residents (picked, forced) {held:?}");
+    }
+}
+
+/// Every window list of every kind (forced), docked/row3/mobile: inside [FIRST_STEP, LAST_STEP], in order, apart.
+#[test]
+fn behaviour_windows_lie_inside_the_segment_and_never_overlap() {
+    let ok = |name: &str, ws: &[Window]| {
+        let mut prev = FIRST_STEP;
+        for w in ws {
+            assert!(w.start_step >= prev && w.start_step < w.end_step && w.end_step <= LAST_STEP, "{name}: {ws:?}");
+            prev = w.end_step;
+        }
+    };
+    for fixture in ["docked", "row3", "mobile"] {
+        let world = world_of(fixture);
+        for seed in 0..10u64 {
+            let s = scene(&world, seed, &forced(&ResidentKind::ALL));
+            let r = &s.scene.residents;
+            if let Some(f) = &r.flounder {
+                let ws: Vec<Window> = f.moves.iter().map(|m| Window { start_step: m.start_step, end_step: m.start_step + 3 * STEP_HZ }).collect();
+                ok("flounder", &ws);
+            }
+            if let Some(o) = &r.octopus {
+                ok("octopus", &o.peeks);
+            }
+            if let Some(h) = &r.seahorses {
+                ok("seahorses", &h.turns);
+            }
+            if let Some(l) = &r.lid {
+                ok("lid", &l.burps);
+            }
+            if let Some(c) = &r.cleaner {
+                ok("cleaner", &c.visits);
+            }
+            if let Some(g) = &r.ghost {
+                ok("ghost", &g.glows);
+            }
+            if let Some(g) = &r.ring {
+                ok("ring", &g.rings);
+            }
+        }
+    }
+}
+
+/// Scenes (docked and row3, 30 seeds each) where `kind` is forced and placed.
+fn with_kind(kind: ResidentKind) -> Vec<(String, World, State)> {
+    let mut out = Vec::new();
+    for fixture in ["docked", "row3"] {
+        let world = world_of(fixture);
+        for seed in 0..30u64 {
+            let s = scene(&world, seed, &forced(&[kind]));
+            if s.scene.residents.has(kind) {
+                out.push((format!("{fixture} s{seed}"), world.clone(), s));
+            }
+        }
+    }
+    assert!(out.len() >= 5, "{kind:?} placed in only {} of 60 scenes", out.len());
+    out
+}
+
+#[test]
+fn the_starfish_crosses_a_boulder_alone_on_one_screen() {
+    for (name, w, s) in with_kind(ResidentKind::Starfish) {
+        let st = s.scene.residents.starfish.unwrap();
+        let b = s.scene.boulders[st.boulder];
+        assert!(one_screen(&w, &s.terrain, b.x - b.rx - 6.0, b.x + b.rx + 6.0).is_some(), "{name}");
+        for (k, o) in s.scene.boulders.iter().enumerate() {
+            assert!(k == st.boulder || o.x + o.rx <= b.x - b.rx || o.x - o.rx >= b.x + b.rx, "{name}: another boulder leans on it");
+        }
+    }
+    assert_eq!(Starfish::progress(0), 0.0);
+    assert_eq!(Starfish::progress(SEGMENT_STEPS - 1), 1.0);
+    assert!((1..SEGMENT_STEPS).all(|s| Starfish::progress(s) >= Starfish::progress(s - 1)));
+}
+
+#[test]
+fn the_seahorses_hold_a_kelp_that_is_not_the_advent_tree() {
+    for (name, w, s) in with_kind(ResidentKind::Seahorses) {
+        let h = s.scene.residents.seahorses.as_ref().unwrap();
+        let p = &s.plants[h.plant];
+        assert!(matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp), "{name}");
+        assert_ne!(Some(h.plant), crate::calendar::schedule::tree(&w, &s.plants), "{name}: the advent tree");
+        assert!((0.4..0.6).contains(&h.at), "{name}");
+        let v = w.screens[one_screen(&w, &s.terrain, p.x, p.x).unwrap()].visible;
+        let y = p.base_y - h.at * p.height;
+        assert!(y - 9.0 >= v.y && y + 9.0 <= v.bottom(), "{name}: the pair is off its screen");
+    }
+}
+
+#[test]
+fn lid_ghost_and_ring_take_the_right_piece_and_vent() {
+    for (name, _, s) in with_kind(ResidentKind::Lid) {
+        assert_eq!(s.scene.pieces[s.scene.residents.lid.as_ref().unwrap().piece].kind, PieceKind::Chest, "{name}");
+    }
+    for (name, _, s) in with_kind(ResidentKind::Ghost) {
+        assert_eq!(s.scene.pieces[s.scene.residents.ghost.as_ref().unwrap().piece].kind, PieceKind::Wreck, "{name}");
+    }
+    for (name, _, s) in with_kind(ResidentKind::Ring) {
+        let v = s.scene.residents.ring.as_ref().unwrap().vent;
+        let floor_vents = (0..s.scene.vents.len()).any(|i| !s.scene.is_chest_vent(i));
+        assert!(!floor_vents || !s.scene.is_chest_vent(v), "{name}: the chest's vent while a floor vent was free");
+    }
+}
+
+/// Residents never draw from `State::rng`: with them on or off, everything the sim moves is the same, every 300
+/// steps through the segment and past the next segment's start.
+#[test]
+fn residents_change_nothing_that_moves() {
+    let world = world_of("docked");
+    for seed in [3u64, 8] {
+        let mut on = crate::sim::Sim::with_residents(world.clone(), seed, 0, LocalClock::none(), forced(&ResidentKind::ALL));
+        let mut off = crate::sim::Sim::with_residents(world.clone(), seed, 0, LocalClock::none(), Picks { mode: Mode::Off, force: Vec::new() });
+        assert!(!on.state.scene.residents.kinds().is_empty());
+        for step in (0..=SEGMENT_STEPS + 300).step_by(300) {
+            on.advance_to(step);
+            off.advance_to(step);
+            assert!(!on.state.scene.residents.kinds().is_empty(), "seed {seed} step {step}");
+            let mut same = on.state.clone();
+            same.scene = off.state.scene.clone();
+            assert_eq!(same.hash(), off.state.hash(), "seed {seed} step {step}");
+        }
+    }
+}
+
+/// Stepping one step at a time across a segment boundary gives the state a sim built at the target has, with the
+/// sim's own picks: `advance_to` builds the next scene with them, not with the saver's default.
+#[test]
+fn walking_across_a_segment_boundary_keeps_the_picks() {
+    let world = world_of("docked");
+    let target = SEGMENT_STEPS + 300;
+    for picks in [Picks { mode: Mode::Off, force: Vec::new() }, forced(&ResidentKind::ALL)] {
+        let jumped = crate::sim::Sim::with_residents(world.clone(), 9, target, LocalClock::none(), picks.clone());
+        let mut walked = crate::sim::Sim::with_residents(world.clone(), 9, 0, LocalClock::none(), picks.clone());
+        for step in 1..=target {
+            walked.advance_to(step);
+        }
+        assert_eq!(walked.state.segment, 1);
+        assert_eq!(walked.state.hash(), jumped.state.hash(), "{picks:?}");
+        if picks.mode == Mode::Off {
+            assert_eq!(walked.state.scene.residents, Residents::default());
+        } else {
+            assert!(walked.state.scene.residents.kinds().len() >= 3, "{:?}", walked.state.scene.residents.kinds());
+        }
+    }
 }

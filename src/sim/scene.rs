@@ -2,7 +2,7 @@ use super::place::build_scene;
 use super::plants;
 use super::water::Water;
 use super::{bottom, jelly, visitors};
-use super::{population, Scene, State};
+use super::{population, residents, Picks, Scene, State};
 use crate::calendar::{self, LocalClock};
 use crate::rng::{mix, Rng};
 use crate::terrain::Terrain;
@@ -27,6 +27,11 @@ pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
 
 /// `population` forces the total fish count (a test hook); None is the usual count for the water.
 pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option<usize>, clock: &LocalClock) -> State {
+    new_scene_picked(world, seed, segment, population, clock, &Picks::default())
+}
+
+/// `new_scene_with` whose residents are picked by `picks`.
+pub fn new_scene_picked(world: &World, seed: u64, segment: u64, population: Option<usize>, clock: &LocalClock, picks: &Picks) -> State {
     let scene_seed = mix(seed, segment);
     let rng = Rng::new(scene_seed);
     let mut terrain = Terrain::new(world, scene_seed);
@@ -56,6 +61,8 @@ pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option
     let fish = population::spawn(world, &terrain, &scene, scene_seed, population);
     let plants = plants::place_plants(world, &terrain, &scene, scene_seed);
     let (eels, crab) = bottom::spawn(&terrain, &scene.eels, scene.crab, scene_seed);
+    // After plants, fish and bottom animals; before the calendar, so residents never depend on the date (spec 1).
+    scene.residents = residents::pick(picks.mode, &picks.force, world, &terrain, &scene, &plants, &fish, scene_seed);
     // After plants: the advent tree is one of them (spec 2).
     let events = calendar::schedule(clock, world, &terrain, &plants, &scene, scene_seed, segment);
     scene.events = events;
