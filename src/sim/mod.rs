@@ -21,10 +21,10 @@ pub use plants::{Plant, PlantKind, SWAY};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
 pub use scene::new_scene;
 use scene::new_scene_with;
-use crate::calendar::LocalClock;
 pub use species::Species;
 pub use visitors::{forced as forced_visit, visitor_at, VisitorKind};
 
+use crate::calendar::LocalClock;
 use crate::geom::{RectMm, V2};
 use crate::rng::Rng;
 use crate::terrain::Terrain;
@@ -209,7 +209,7 @@ pub struct Sim {
     seed: u64,
     /// Test hook: total fish, kept across segment changes.
     population: Option<usize>,
-    clock: crate::calendar::LocalClock,
+    clock: LocalClock,
     pub state: State,
 }
 

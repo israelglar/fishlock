@@ -30,7 +30,7 @@ pub(super) fn bauble_spots(e: &Env, p: &Plant, s: &Stem, n: u8) -> Vec<(i32, i32
             let fr = LOW + (HIGH - LOW) * (slot as f64 + 0.5) / SLOTS as f64;
             let cy = s.base - (fr * p.height / e.f.ky).round() as i32;
             let left = stem_left(e, p, s, cy);
-            let x = if slot % 2 == 0 { left + s.w + 1 } else { left - 2 };
+            let x = if slot.is_multiple_of(2) { left + s.w + 1 } else { left - 2 };
             (x, cy, i % 3)
         })
         .collect()

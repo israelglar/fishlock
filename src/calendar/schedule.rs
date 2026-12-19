@@ -13,6 +13,7 @@ pub struct Advent {
     pub star: bool,
 }
 
+/// What the calendar adds to one segment's scene; empty on an ordinary day.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Events {
     pub advent: Option<Advent>,
@@ -67,17 +68,19 @@ fn tree(world: &World, plants: &[Plant]) -> Option<usize> {
     best.map(|b| b.0)
 }
 
+/// The calendar events of `segment`, dated at the segment's start; empty without a clock.
 pub fn schedule(clock: &LocalClock, world: &World, plants: &[Plant], segment: u64) -> Events {
     let Some(date) = clock.date_at(segment.saturating_mul(SEGMENT_STEPS)) else { return Events::default() };
     let advent = advent_for(date).and_then(|(baubles, star)| Some(Advent { plant: tree(world, plants)?, baubles, star }));
     Events { advent, hat: date.m == 12 && (24..=26).contains(&date.d) }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::calendar::{days_from_civil, DAY};
     use crate::fixtures;
-    use crate::sim::{new_scene, PlantKind, Sim, SEGMENT_STEPS};
+    use crate::sim::{new_scene, Sim};
     use crate::world::World;
 
     fn world_of(name: &str) -> World {
@@ -130,6 +133,10 @@ mod tests {
             let w = world_of(name);
             let big = w.screens.iter().filter(|s| !s.mirror)
                 .max_by(|a, b| (a.visible.w * a.visible.h).total_cmp(&(b.visible.w * b.visible.h))).unwrap();
+            // docked has two equal externals; `max_by` keeps the last of equal maxima, so screen 1.
+            if name == "docked" {
+                assert_eq!(w.screens.iter().position(|s| std::ptr::eq(s, big)), Some(1));
+            }
             let mut with_tree = 0;
             for seed in 0..50u64 {
                 let plants = new_scene(&w, seed, 0).plants;
@@ -155,6 +162,20 @@ mod tests {
         }
     }
 
+    fn kelp(x: f64, height: f64) -> Plant {
+        Plant { kind: PlantKind::Kelp, x, base_y: 300.0, height, phase: 0.0, palette: 0, seed: 0 }
+    }
+
+    #[test]
+    fn equal_kelp_on_the_big_screen_pick_the_lower_index() {
+        let w = world_of("docked");
+        // both rooted on docked's screen 1 (x 613..1210, y 0..336), equal height
+        assert_eq!(tree(&w, &[kelp(700.0, 200.0), kelp(900.0, 200.0)]), Some(0));
+        assert_eq!(tree(&w, &[kelp(900.0, 200.0), kelp(700.0, 200.0)]), Some(0));
+        // a taller one on the big screen still wins over the earlier one
+        assert_eq!(tree(&w, &[kelp(700.0, 200.0), kelp(900.0, 250.0)]), Some(1));
+    }
+
     #[test]
     fn no_events_leave_the_hash_as_it_was() {
         let w = world_of("docked");
@@ -165,6 +186,5 @@ mod tests {
         assert_ne!(Sim::with_clock(w.clone(), 7, 3000, noon(12, 19)).state.hash(), plain);
         assert_ne!(Sim::with_clock(w.clone(), 7, 3000, noon(12, 19)).state.hash(),
                    Sim::with_clock(w, 7, 3000, noon(12, 20)).state.hash());
-        let _ = SEGMENT_STEPS;
     }
 }
