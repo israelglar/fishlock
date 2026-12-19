@@ -121,7 +121,10 @@ fn water(canvas: &mut Canvas, f: &Frame, light: &Light, scene_seed: u64, paint: 
     let tank_w = (f.x_max - f.x_min).max(0.0);
     let rays = if paint.shafts { shafts(tank_w, scene_seed) } else { Vec::new() };
     let shaft_col = [255.0, 250.0, 225.0].iter().enumerate().map(|(i, v)| v * (1.0 + (f64::from(light.tint[i]) - 1.0) * 0.7) as f32).collect::<Vec<f32>>();
-    let shaft_col: Rgb = [shaft_col[0], shaft_col[1], shaft_col[2]];
+    let mut shaft_col: Rgb = [shaft_col[0], shaft_col[1], shaft_col[2]];
+    if light.moon > 0.0 {
+        shaft_col = mix(shaft_col, [225.0, 235.0, 255.0], f64::from(light.moon));
+    }
     let foam = mix(light.top, [255.0, 255.0, 245.0], 0.75);
     let mut accum = vec![0.0f32; f.w as usize];
     for cy in 0..f.h {

@@ -192,7 +192,7 @@ pub(in crate::render::pixel) mod tests {
         let mut bare = sim.state.clone();
         let mut scene = (*bare.scene).clone();
         let tree = scene.events.advent.expect("advent").plant;
-        scene.events = Events::default();
+        scene.events = Events { moon: scene.events.moon, ..Events::default() };
         bare.scene = std::sync::Arc::new(scene);
         let tree_x = sim.state.plants[tree].x;
         let mut on_tree_screen = 0;
@@ -248,7 +248,7 @@ pub(in crate::render::pixel) mod tests {
     fn without_events(state: &State) -> State {
         let mut bare = state.clone();
         let mut scene = (*bare.scene).clone();
-        scene.events = Events::default();
+        scene.events = Events { moon: scene.events.moon, ..Events::default() };
         bare.scene = std::sync::Arc::new(scene);
         bare
     }

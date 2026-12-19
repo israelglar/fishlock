@@ -39,8 +39,8 @@ pub struct PixelRenderer {
     prev: Option<Canvas>,
     /// (segment, scene_seed) the backdrop was built for.
     last_scene: Option<(u64, u64)>,
-    /// Hour the current `light` was made for, and the light itself.
-    hour: Option<f64>,
+    /// (hour bits, moon bits) the current `light` was made for, and the light itself.
+    key: Option<(u64, u64)>,
     light: Option<Light>,
     /// The far fish of the scene `backdrop` was built for.
     shoals: Vec<creatures::Shoal>,
@@ -89,7 +89,7 @@ impl Renderer for PixelRenderer {
         self.cur = None;
         self.prev = None;
         self.last_scene = None;
-        self.hour = None;
+        self.key = None;
         self.light = None;
         self.full = true;
     }
@@ -111,13 +111,15 @@ impl PixelRenderer {
     fn draw_frame(&mut self, vp: &Viewport, state: &State, hour: f64, fb: &mut Framebuffer) -> Vec<RectPx> {
         // Light: only a different Light rebuilds, so a steady day or night never does.
         let mut rebuild = self.backdrop.is_none() || self.last_scene != Some((state.segment, state.scene_seed));
-        if self.hour.map(f64::to_bits) != Some(hour.to_bits()) || self.light.is_none() {
-            let l = Light::at(hour);
+        let moon = state.scene.events.moon;
+        let key = (hour.to_bits(), moon.to_bits());
+        if self.key != Some(key) || self.light.is_none() {
+            let l = Light::at_moon(hour, moon);
             if self.light.as_ref() != Some(&l) {
                 self.light = Some(l);
                 rebuild = true;
             }
-            self.hour = Some(hour);
+            self.key = Some(key);
         }
         let Some(light) = self.light.take() else { return Vec::new() };
         let out = self.compose(vp, &light, rebuild, state, fb);
@@ -372,6 +374,49 @@ mod tests {
         r.invalidate();
         assert_eq!(r.draw(&sim.state, 12.0, &mut fb), vec![fb.bounds()]);
         assert!(r.draw(&sim.state, 12.0, &mut fb).is_empty());
+    }
+
+    /// `state` with the segment's moonlight set to `moon`.
+    fn with_moon(state: &State, moon: f64) -> State {
+        let mut lit = state.clone();
+        let mut scene = (*lit.scene).clone();
+        scene.events.moon = moon;
+        lit.scene = std::sync::Arc::new(scene);
+        lit
+    }
+
+    fn brightness(fb: &Framebuffer) -> f64 {
+        let sum: u64 = fb.px.iter().map(|&p| u64::from(p >> 16 & 255) + u64::from(p >> 8 & 255) + u64::from(p & 255)).sum();
+        sum as f64 / fb.px.len().max(1) as f64
+    }
+
+    #[test]
+    fn moonlight_brightens_only_full_moon_nights() {
+        let world = world_of("docked");
+        let plain = Sim::new(world.clone(), 3, 900).state;
+        let lit = with_moon(&plain, 1.0);
+        for i in 0..world.screens.len() {
+            let vp = vp_of(&world, i);
+            assert!(fresh(&world, &vp, &plain, 12.0) == fresh(&world, &vp, &lit, 12.0), "screen {i}: noon must not change");
+            let (a, b) = (fresh(&world, &vp, &plain, 23.0), fresh(&world, &vp, &lit, 23.0));
+            let differ = a.px.iter().zip(&b.px).filter(|(x, y)| x != y).count();
+            assert!(differ * 10 > a.px.len() * 3, "screen {i}: {differ} of {} differ", a.px.len());
+            assert!(brightness(&b) > brightness(&a), "screen {i}: not brighter");
+        }
+    }
+
+    #[test]
+    fn a_moon_change_alone_rebuilds_the_light() {
+        let world = world_of("docked");
+        let vp = vp_of(&world, 0);
+        let plain = Sim::new(world.clone(), 3, 900).state;
+        let lit = with_moon(&plain, 1.0);
+        let mut r = PixelRenderer::default();
+        r.prepare(&world, &vp);
+        let mut fb = Framebuffer::new(vp.w, vp.h);
+        r.draw(&plain, 23.0, &mut fb);
+        r.draw(&lit, 23.0, &mut fb);
+        assert!(fb == fresh(&world, &vp, &lit, 23.0), "the light stayed the plain one");
     }
 
     #[test]

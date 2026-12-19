@@ -45,6 +45,16 @@ const TOD: [Key; 9] = [
     (24.0, 0x1c3f78, 0x0d2350, 0x050c26, [0.40, 0.52, 0.88], 0.20, 1.0),
 ];
 
+/// Full-moon night colours mixed into top, mid and deep by `MOON_MIX` x w, the tint by `MOON_TINT_MIX` x w, and the
+/// shaft strength pulled to `MOON_SHAFT` by w, where w is the moonlight times the night amount.
+const MOON_TOP: u32 = 0x4a6f9e;
+const MOON_MID: u32 = 0x1a3a6e;
+const MOON_DEEP: u32 = 0x0a1838;
+const MOON_MIX: (f64, f64, f64) = (0.30, 0.25, 0.15);
+const MOON_TINT: [f32; 3] = [0.62, 0.70, 0.92];
+const MOON_TINT_MIX: f32 = 0.35;
+const MOON_SHAFT: f32 = 0.6;
+
 /// Depth ramp resolution: `RAMP_N + 1` entries over depth 0..1.
 const RAMP_N: usize = 1024;
 
@@ -56,6 +66,8 @@ pub struct Light {
     pub tint: [f32; 3],
     pub shaft: f32,
     pub night: f32,
+    /// Moonlight in force: the segment's moon times the night amount.
+    pub moon: f32,
     ramp: Vec<Rgb>,
 }
 
@@ -69,8 +81,14 @@ fn water_exact(top: Rgb, mid: Rgb, deep: Rgb, t: f64) -> Rgb {
 }
 
 impl Light {
-    /// Light at a local `hour`. Wraps into 0..24; non-finite becomes noon.
+    /// Light at a local `hour` without moonlight.
     pub fn at(hour: f64) -> Light {
+        Light::at_moon(hour, 0.0)
+    }
+
+    /// Light at a local `hour` with `moon` (0..1) extra moonlight, which counts only as far as it is night.
+    /// Wraps into 0..24; non-finite becomes noon.
+    pub fn at_moon(hour: f64, moon: f64) -> Light {
         let h = if hour.is_finite() { hour.rem_euclid(24.0) } else { 12.0 };
         let mut i = 0;
         while i < TOD.len() - 2 && h >= TOD[i + 1].0 {
@@ -78,18 +96,34 @@ impl Light {
         }
         let (a, b) = (&TOD[i], &TOD[i + 1]);
         let t = ((h - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
-        let top = mix(hex(a.1), hex(b.1), t);
-        let mid = mix(hex(a.2), hex(b.2), t);
-        let deep = mix(hex(a.3), hex(b.3), t);
+        let mut top = mix(hex(a.1), hex(b.1), t);
+        let mut mid = mix(hex(a.2), hex(b.2), t);
+        let mut deep = mix(hex(a.3), hex(b.3), t);
         let tint = |k: usize| lerp(a.4[k], b.4[k], t) as f32;
+        let mut tints = [tint(0), tint(1), tint(2)];
+        let mut shaft = lerp(a.5, b.5, t) as f32;
+        let night = lerp(a.6, b.6, t) as f32;
+        // Moonlight: nights only. Day (w == 0) keeps exactly the expressions above.
+        let w = if moon.is_finite() { moon.clamp(0.0, 1.0) as f32 * night } else { 0.0 };
+        if w > 0.0 {
+            let wf = f64::from(w);
+            top = mix(top, hex(MOON_TOP), MOON_MIX.0 * wf);
+            mid = mix(mid, hex(MOON_MID), MOON_MIX.1 * wf);
+            deep = mix(deep, hex(MOON_DEEP), MOON_MIX.2 * wf);
+            for (k, t) in tints.iter_mut().enumerate() {
+                *t += (MOON_TINT[k] - *t) * MOON_TINT_MIX * w;
+            }
+            shaft = MOON_SHAFT * w + shaft * (1.0 - w);
+        }
         let ramp = (0..=RAMP_N).map(|k| water_exact(top, mid, deep, k as f64 / RAMP_N as f64)).collect();
         Light {
             top,
             mid,
             deep,
-            tint: [tint(0), tint(1), tint(2)],
-            shaft: lerp(a.5, b.5, t) as f32,
-            night: lerp(a.6, b.6, t) as f32,
+            tint: tints,
+            shaft,
+            night,
+            moon: w,
             ramp,
         }
     }
@@ -213,6 +247,17 @@ mod tests {
             let want = c[k] * l.tint[k] * (1.0 - d) + l.top[k] * d;
             assert!((got[k] - want).abs() < 1e-3);
         }
+    }
+
+    #[test]
+    fn moonlight_changes_only_nights() {
+        assert_eq!(Light::at_moon(12.0, 1.0), Light::at(12.0));
+        let (plain, lit) = (Light::at(23.0), Light::at_moon(23.0, 1.0));
+        assert_eq!(lit.moon, 1.0);
+        assert!(lit.shaft > plain.shaft + 0.2, "shaft {} vs {}", lit.shaft, plain.shaft);
+        let sum = |c: Rgb| c[0] + c[1] + c[2];
+        assert!(sum(lit.top) > sum(plain.top));
+        assert!(sum(lit.mid) > sum(plain.mid));
     }
 
     #[test]
