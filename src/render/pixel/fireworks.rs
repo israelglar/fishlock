@@ -30,14 +30,19 @@ pub(super) fn fireworks(c: &mut Canvas, e: &Env, state: &State) {
     }
 }
 
+/// Like `Env::pl`: a wild coordinate must not wrap in the cast.
+fn clamp_cell(v: f64) -> i32 {
+    v.clamp(-1.0e6, 1.0e6) as i32
+}
+
 fn draw(c: &mut Canvas, e: &Env, b: &Burst, step: u64) {
     let t = (step - b.start_step) as f64 * DT;
-    let cell = |x: f64, y: f64| ((e.f.u(x)).floor() as i32, ((y - e.f.oy) / e.f.ky).floor() as i32);
+    let cell = |x: f64, y: f64| (clamp_cell(e.f.u(x).floor()), clamp_cell(((y - e.f.oy) / e.f.ky).floor()));
     if let Some((x, y)) = b.head(t) {
         let (cx, cy) = cell(x, y);
         c.blend(cx, cy, hex(HEAD), 1.0);
         for (k, &a) in TRAIL_ALPHA.iter().enumerate() {
-            let ty = cy + 1 + k as i32;
+            let ty = cy.saturating_add(1 + k as i32);
             if ty < e.ground_row(cx) {
                 c.blend(cx, ty, hex(TRAIL), a);
             }
@@ -50,7 +55,8 @@ fn draw(c: &mut Canvas, e: &Env, b: &Burst, step: u64) {
         c.glow(cx, cy, FLASH.1, hex(0xffffff), FLASH.2);
     }
     // Each spark drags a dim tail: where it was TAIL_SECS ago, so the burst reads as streaks.
-    let tail = b.sparks((t - TAIL_SECS).max(RISE));
+    // None in the first TAIL_SECS of the spread, where every tail would sit on the centre.
+    let tail = if s >= TAIL_SECS { b.sparks(t - TAIL_SECS) } else { Vec::new() };
     for (i, sp) in b.sparks(t).iter().enumerate() {
         if s > TWINKLE_AFTER && mix(b.seed ^ i as u64, step / 3) % 3 == 0 {
             continue;
@@ -71,7 +77,7 @@ mod tests {
     use super::*;
     use crate::calendar::{days_from_civil, Burst, LocalClock, DAY};
     use crate::render::pixel::events::tests::{canvas, differing};
-    use crate::render::pixel::plants::tests::{vp_of, with_env, world_of};
+    use crate::render::pixel::plants::tests::{drawn, vp_of, with_env, world_of};
     use crate::render::pixel::PixelRenderer;
     use crate::render::{Framebuffer, Renderer};
     use crate::sim::Sim;
@@ -101,14 +107,28 @@ mod tests {
         panic!("no vent with a screen");
     }
 
+    /// What `fireworks` draws on a blank canvas of screen `i` with `bursts` at `step`.
+    fn drawn_with(world: &crate::world::World, i: usize, state: &State, bursts: Vec<Burst>, step: u64) -> Vec<(i32, i32)> {
+        let st = with_bursts(state, bursts, step);
+        with_env(&st, &vp_of(world, i), |c, e| {
+            fireworks(c, e, &st);
+            drawn(c)
+        })
+    }
+
     #[test]
     fn nothing_without_bursts() {
         let world = world_of("docked");
         let sim = Sim::with_clock(world.clone(), 1, 900, LocalClock::none());
-        let b = canvas(&world, 1, &with_bursts(&sim.state, Vec::new(), 950), 12.0);
-        let mut plain = sim.state.clone();
-        plain.local_step = 950;
-        assert_eq!(differing(&canvas(&world, 1, &plain, 12.0), &b), Vec::new());
+        let (i, b) = burst_on_screen(&world, &sim.state);
+        let live = b.start_step + 60;
+        // Control: the same burst mid-flight does draw.
+        assert!(!drawn_with(&world, i, &sim.state, vec![b], live).is_empty());
+        assert_eq!(drawn_with(&world, i, &sim.state, Vec::new(), live), Vec::new(), "empty list");
+        assert_eq!(drawn_with(&world, i, &sim.state, vec![b], b.start_step - 1), Vec::new(), "not started");
+        assert_eq!(drawn_with(&world, i, &sim.state, vec![b], b.start_step + Burst::steps()), Vec::new(), "over");
+        let far = Burst { x: -10_000.0, ..b };
+        assert_eq!(drawn_with(&world, i, &sim.state, vec![far], live), Vec::new(), "off screen");
     }
 
     #[test]
@@ -145,7 +165,8 @@ mod tests {
         let mk = || Sim::with_clock(world.clone(), 3, first, clock.clone());
         let sim0 = mk();
         assert!(!sim0.state.scene.events.bursts.is_empty());
-        // Frames from 00:02:00 on; the first 200 reach past the rise into the spread.
+        // Step 900 is 00:02:30; 200 frames reach past rises into spreads and the twinkle.
+        let mut seen = false;
         for i in 0..world.screens.len() {
             let vp = vp_of(&world, i);
             let mut inc = PixelRenderer::default();
@@ -161,6 +182,17 @@ mod tests {
             let mut fb2 = Framebuffer::new(vp.w, vp.h);
             fresh.draw(&sim.state, 0.03, &mut fb2);
             assert!(fb == fb2, "screen {i}: incremental != full");
+            // The test needs fireworks on this screen to mean anything: compare with none.
+            let mut bare = sim.state.clone();
+            let mut scene = (*bare.scene).clone();
+            scene.events.bursts.clear();
+            bare.scene = std::sync::Arc::new(scene);
+            let mut plain = PixelRenderer::default();
+            plain.prepare(&world, &vp);
+            let mut fb3 = Framebuffer::new(vp.w, vp.h);
+            plain.draw(&bare, 0.03, &mut fb3);
+            seen |= fb2 != fb3;
         }
+        assert!(seen, "no screen had fireworks in flight at the last frame");
     }
 }

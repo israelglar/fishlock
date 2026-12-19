@@ -27,7 +27,7 @@ Phases 02 and 03 are written after the phase before them lands, from the code as
 used (keeps phase 01 small for its deadline). `LocalClock` stores `local0` (local wall seconds at step 0, which is
 `epoch_secs + utc_offset`) instead of the two separately: same information, one field. Baubles sit in 24 fixed slots
 up the stem, filled in the order `(n * 7) % 24` with colours by day, instead of re-spacing all baubles each day: they
-then never move from one day to the next. The hat is drawn in `creatures.rs` (with the crab), not `events.rs`. Baubles are 2×2 art pixels (the spec says 1–2) and the star a 14-cell pixel star: smaller ones did not read on renders.
+then never move from one day to the next. The hat is drawn in `creatures.rs` (with the crab), not `events.rs`. Baubles are 2×2 art pixels (the spec says 1–2) and the star a 14-cell pixel star: smaller ones did not read on renders. Fireworks have 24–36 sparks (the spec says 20–30) that travel 0.35–1.0 of the radius and drag a short tail: 20–30 sparks in a thin ring read as a circle on renders, not as a firework.
 
 **Progress:** `docs/superpowers/progress/2026-12-19-calendar-events.md` (created in phase 01, task 5).
 
