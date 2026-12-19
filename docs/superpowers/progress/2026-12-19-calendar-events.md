@@ -3,7 +3,7 @@
 | phase | file | status | commit | notes |
 |---|---|---|---|---|
 | 01 | 01-core-advent.md | done | 69cda0b | commit of the cost-recording step; docs commit follows it. installed 2026-12-19 |
-| 02 | 02-new-year.md | done | 5ccb2bf | commit of the cost-recording step; docs commit follows it. not installed yet |
+| 02 | 02-new-year.md | done | 5ccb2bf | commit of the cost-recording step; docs commit follows it. installed 2026-12-19 |
 | 03 | | todo | | |
 
 ## Handover (newest first)
