@@ -313,13 +313,17 @@ fn record_heart_cost() {
     }
 }
 
+/// The kinds drawn so far; phases 03-04 add theirs.
+const DRAWN: [ResidentKind; 5] = [ResidentKind::Starfish, ResidentKind::Seahorses, ResidentKind::Ghost, ResidentKind::Lid, ResidentKind::Ring];
+
 /// The drawn residents' cases: (kind, hour, seed, start step). Seeds are the first three of 1..=10 whose segment 0 holds
 /// the kind when it is forced. Spec 5: the 10 s run starts one second before the kind's first behaviour window: the
 /// ghost's first glow at 23:00, the seahorses' first turn at noon and at 23:00; the starfish (no window) at step 3000
-/// at noon and at 23:00. Later phases add their kinds here.
+/// at noon and at 23:00; the lid and the ring from one second before their first window, at noon and at 23:00.
+/// Later phases add their kinds here.
 fn resident_cases(world: &World) -> Vec<(ResidentKind, f64, u64, u64)> {
     let mut out = Vec::new();
-    for kind in [ResidentKind::Starfish, ResidentKind::Seahorses, ResidentKind::Ghost] {
+    for kind in DRAWN {
         let forced = Picks { force: vec![kind], ..Picks::default() };
         let seeds: Vec<(u64, Sim)> = (1..=10u64)
             .map(|seed| (seed, Sim::with_residents(world.clone(), seed, 0, LocalClock::none(), forced.clone())))
@@ -331,6 +335,11 @@ fn resident_cases(world: &World) -> Vec<(ResidentKind, f64, u64, u64)> {
             let r = &sim.state.scene.residents;
             match kind {
                 ResidentKind::Ghost => out.push((kind, 23.0, seed, r.ghost.as_ref().unwrap().glows[0].start_step - 30)),
+                ResidentKind::Lid | ResidentKind::Ring => {
+                    let w = if kind == ResidentKind::Lid { r.lid.as_ref().unwrap().burps[0] } else { r.ring.as_ref().unwrap().rings[0] };
+                    out.push((kind, 12.0, seed, w.start_step - 30));
+                    out.push((kind, 23.0, seed, w.start_step - 30));
+                }
                 _ => {
                     let start = if kind == ResidentKind::Seahorses { r.seahorses.as_ref().unwrap().turns[0].start_step - 30 } else { 3_000 };
                     out.push((kind, 12.0, seed, start));
@@ -391,7 +400,7 @@ fn record_resident_cost() {
     let off = Picks { mode: Mode::Off, force: Vec::new() };
     println!("case            screen | forced mean%  worst% | off mean%  worst%");
     let cases = resident_cases(&world);
-    for kind in [ResidentKind::Starfish, ResidentKind::Seahorses, ResidentKind::Ghost] {
+    for kind in DRAWN {
         for hour in [12.0, 23.0] {
             let mine: Vec<(u64, u64)> = cases.iter().filter(|c| c.0 == kind && c.1 == hour).map(|c| (c.2, c.3)).collect();
             if mine.is_empty() {
