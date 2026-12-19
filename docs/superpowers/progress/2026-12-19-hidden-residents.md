@@ -3,7 +3,7 @@
 | phase | file | status | commit | notes |
 |---|---|---|---|---|
 | 00 | 00-spec.md | done | | spec review approved after 2 rounds; no code |
-| 01 | 01-core-still.md | todo | | |
+| 01 | 01-core-still.md | in-progress | | |
 | 02 | 02-lid-ring.md | todo | | |
 | 03 | 03-floor-walkers.md | todo | | |
 | 04 | 04-fish.md | todo | | |
