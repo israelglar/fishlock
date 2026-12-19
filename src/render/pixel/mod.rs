@@ -622,5 +622,17 @@ mod tests {
                 assert!(fb == fresh(&world, &vp, &sim.state, 12.0), "step {step}: incremental != full");
             }
         }
+        // Through the hold's end, the beat switching back and the scatter.
+        let from = w.end_step - 30;
+        let mut sim = Sim::with_clock(world.clone(), seed, from, clock.clone());
+        let mut inc = PixelRenderer::default();
+        inc.prepare(&world, &vp);
+        for step in from..w.end_step + 30 {
+            sim.advance_to(step);
+            inc.draw(&sim.state, 12.0, &mut fb);
+            if step % 10 == 0 {
+                assert!(fb == fresh(&world, &vp, &sim.state, 12.0), "step {step}: incremental != full (hold end / scatter)");
+            }
+        }
     }
 }
