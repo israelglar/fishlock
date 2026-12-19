@@ -2,7 +2,9 @@
 use super::clock::{LocalClock, DAY};
 use super::schedule::Window;
 use crate::rng::{mix, Rng};
-use crate::sim::{SEGMENT_STEPS, STEP_HZ};
+use crate::sim::{Coral, SEGMENT_STEPS, STEP_HZ};
+use crate::terrain::Terrain;
+use std::f64::consts::TAU;
 
 const SPAWN_LANE: u64 = 0xC05A_0001;
 /// Spawning: local dates this many days after the full moon's local date, these local hours.
@@ -10,6 +12,16 @@ const SPAWN_DAYS: [i64; 3] = [3, 4, 5];
 const SPAWN_HOURS: (i64, i64) = (20, 24);
 pub const EPISODE_SECS: i64 = 180;
 const SPAWN_CHANCE: f64 = 0.5;
+/// Eggs per episode (the spec's cap on screen), release spread, one coral's puff, rise speed mm/s,
+/// wobble mm, fade under the surface mm, fade at the episode's end s.
+pub const EGGS: usize = 120;
+const RELEASE: f64 = 100.0;
+const PUFF: f64 = 12.0;
+const RISE_SPEED: (f64, f64) = (2.0, 4.0);
+const WOBBLE: f64 = 1.2;
+const FADE: f64 = 25.0;
+const END_FADE: f64 = 15.0;
+const EGG_COLOURS: [u32; 2] = [0xffb6d5, 0xfff6f0]; // pink, white
 
 const SYNODIC: f64 = 29.530588861;
 /// JDE of lunation 0, the new moon of 2000-01-06 18:14 UTC; JD of the unix epoch.
@@ -68,6 +80,48 @@ pub fn spawns(clock: &LocalClock, has_corals: bool, scene_seed: u64, segment: u6
     let (lo, hi) = ((o0 - l0) as u64 * STEP_HZ, (o1 - EPISODE_SECS - l0) as u64 * STEP_HZ);
     let start = (lo + (rng.f64() * (hi - lo + 1) as f64) as u64).min(hi);
     vec![Window { start_step: start, end_step: start + EPISODE_SECS as u64 * STEP_HZ }]
+}
+
+pub struct Egg {
+    /// Which of the episode's `EGGS` this is.
+    pub index: usize,
+    pub x: f64,
+    pub y: f64,
+    pub colour: u32,
+    pub alpha: f32,
+}
+
+/// The eggs of episode `w` at segment step `step`; empty outside it. Pure in (episode, egg index, step):
+/// each coral lets its eggs go in one puff, they rise with a slight wobble and fade under the surface and at the end.
+pub fn eggs(w: &Window, scene_seed: u64, corals: &[Coral], terrain: &Terrain, surface: f64, step: u64) -> Vec<Egg> {
+    if corals.is_empty() || !w.contains(step) {
+        return Vec::new();
+    }
+    let seed = mix(scene_seed ^ w.start_step, SPAWN_LANE);
+    let t = (step - w.start_step) as f64 / STEP_HZ as f64;
+    let end = (((w.end_step - step) as f64 / STEP_HZ as f64) / END_FADE).clamp(0.0, 1.0);
+    let unit = |h: u64, k: u32| ((h >> k) & 0xFFFF) as f64 / 65535.0;
+    (0..EGGS)
+        .filter_map(|i| {
+            let (h, g) = (mix(seed, i as u64), mix(seed, (i + EGGS) as u64));
+            let ci = (h >> 48) as usize % corals.len();
+            let c = &corals[ci];
+            let puff = unit(mix(seed, 1_000_000 + ci as u64), 0) * (RELEASE - PUFF);
+            let age = t - puff - unit(h, 0) * PUFF;
+            if age < 0.0 {
+                return None;
+            }
+            let b = c.bounds();
+            let x0 = c.x - b.left * 0.6 + unit(h, 16) * (b.left + b.right) * 0.6;
+            let y = c.base_y - b.up * (0.5 + 0.4 * unit(h, 32)) - age * (RISE_SPEED.0 + (RISE_SPEED.1 - RISE_SPEED.0) * unit(g, 0));
+            let x = x0 + WOBBLE * (age * 0.9 + unit(g, 16) * TAU).sin();
+            if y <= surface || !(terrain.x_min..terrain.x_max).contains(&x) || terrain.solid(x, y) {
+                return None;
+            }
+            let alpha = (((y - surface) / FADE).clamp(0.0, 1.0) * age.min(1.0) * end) as f32;
+            (alpha > 0.0).then(|| Egg { index: i, x, y, colour: EGG_COLOURS[(g >> 40) as usize % 2], alpha })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -179,5 +233,64 @@ mod tests {
         let zoned = |d, h| LocalClock { utc_offset: -7200, ..local(2026, 12, d, h, 0) };
         assert!(any_spawn(&zoned(26, 21), 0));
         assert!(!any_spawn(&zoned(29, 21), 0));
+    }
+
+    fn scene_of(name: &str, seed: u64) -> crate::sim::State {
+        let (m, c) = crate::fixtures::by_name(name).unwrap();
+        crate::sim::Sim::new(crate::world::World::build(&m, &c), seed, 0).state
+    }
+
+    #[test]
+    fn eggs_rise_from_corals_and_stay_in_water() {
+        let w = Window { start_step: 1000, end_step: 1000 + 5400 };
+        let (mut most, mut scenes) = (0, 0);
+        for name in crate::fixtures::scene_worlds() {
+            for seed in 0..20 {
+                let st = scene_of(name, seed);
+                let corals = &st.scene.corals;
+                if corals.is_empty() {
+                    assert!(eggs(&w, st.scene_seed, corals, &st.terrain, st.terrain.surface, 3000).is_empty());
+                    continue;
+                }
+                scenes += 1;
+                let mut prev: Vec<Egg> = Vec::new();
+                let mut peak = 0;
+                for step in (1000..6400).step_by(30) {
+                    let es = eggs(&w, st.scene_seed, corals, &st.terrain, st.terrain.surface, step);
+                    assert!(es.len() <= EGGS);
+                    peak = peak.max(es.len());
+                    for e in &es {
+                        assert!(e.y > st.terrain.surface && !st.terrain.solid(e.x, e.y));
+                        assert!((st.terrain.x_min..st.terrain.x_max).contains(&e.x));
+                        assert!(e.alpha > 0.0 && e.alpha <= 1.0);
+                        if let Some(p) = prev.iter().find(|p| p.index == e.index) {
+                            assert!(e.y <= p.y, "egg {} sank", e.index);
+                        }
+                    }
+                    prev = es;
+                }
+                most = most.max(peak);
+                for step in [0, 999, 6400, 9000] {
+                    assert!(eggs(&w, st.scene_seed, corals, &st.terrain, st.terrain.surface, step).is_empty());
+                }
+            }
+        }
+        assert!(scenes > 0);
+        assert!(most >= 40, "at most {most} eggs at once");
+    }
+
+    #[test]
+    fn eggs_are_a_function_of_the_step() {
+        let w = Window { start_step: 1000, end_step: 6400 };
+        for name in crate::fixtures::scene_worlds() {
+            let st = scene_of(name, 3);
+            let run = || {
+                eggs(&w, st.scene_seed, &st.scene.corals, &st.terrain, st.terrain.surface, 3000)
+                    .iter()
+                    .map(|e| (e.x.to_bits(), e.y.to_bits()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(run(), run());
+        }
     }
 }
