@@ -46,7 +46,8 @@ not drawn. Before any of that, the 11:11 lid code is split into a shared overlay
   pixel change), starting with its bottom row on the crack's middle cell (crack at 2 rows open), rising at the size-3
   speed with the ring's sway (±1 cell, 0.7 Hz): `residents::sway`.
 - **Walls:** sim bubbles also pop inside a cliff wall (`terrain.solid`); the lid bubble and the ring do not check.
-  Vents and pieces keep 45 mm from cliffs (`WALL_MAX`), and both rise straight up, so they never reach one.
+  Pieces keep 45 mm from cliffs (`CLIFF_CLEAR` >= `WALL_MAX`) and floor vents stand on free floor; a wall
+  overhanging a vent's column is not checked (not measured; rare if ever). Look for it in the task 5 renders.
 - **The bubble's start:** its bottom row starts on the crack, drawn after the lid, so for about 0.2 s it lies over the
   raised lid's wood (it squeezes out). Judged by eye in task 5; the alternative is to start it above the raised lid.
 - **11:11:** during an 11:11 window neither the burp's lid nor its bubble is drawn (spec 3.1). The ring is not a piece
