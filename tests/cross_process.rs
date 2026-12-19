@@ -14,6 +14,60 @@ fn hash_with(seed: &str, step: &str, extra: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+fn hash_of(fixture: &str, step: &str, extra: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_fishlock"))
+        .args(["state-hash", "--fixture", fixture, "--seed", "7", "--step", step])
+        .args(extra)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// `--no-residents` is the tank of before the residents in another process: the hashes the installed phase-04
+/// binary (HEAD 39cba27) printed for seed 7.
+#[test]
+fn no_residents_is_the_old_tank_in_another_process() {
+    for (fixture, step, want) in [
+        ("docked", "900", "30a13453905b3b58"),
+        ("docked", "30000", "be989dcbbacf6294"),
+        ("row3", "900", "d1eafc27e6ee9d29"),
+        ("row3", "30000", "1d6adf01b8105c52"),
+        ("mobile", "900", "30962c581397b170"),
+        ("mobile", "30000", "769bbe78f5a1baaf"),
+    ] {
+        assert_eq!(hash_of(fixture, step, &["--no-residents"]), want, "{fixture} step {step}");
+    }
+    // Seed 7 on docked picks a starfish, a cleaner and a ghost: they are in the state.
+    assert_ne!(hash_of("docked", "900", &[]), "30a13453905b3b58");
+    let forced = hash_of("docked", "900", &["--resident", "seahorses", "--resident", "octopus"]);
+    assert_eq!(forced, hash_of("docked", "900", &["--resident", "seahorses", "--resident", "octopus"]));
+    assert_ne!(forced, hash_of("docked", "900", &[]));
+}
+
+/// A forced kind the scene cannot hold (`tiny` has no wreck, so no ghost) is named on stderr by render-png and
+/// state-hash, as by `fishlock residents`; state-hash's stdout stays just the hash. A kind it holds says nothing.
+#[test]
+fn a_forced_resident_the_scene_cannot_hold_is_named_on_stderr() {
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_fishlock")).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    let line = "residents: this scene cannot hold ghost\n";
+    let (stdout, stderr) = run(&["state-hash", "--fixture", "tiny", "--seed", "1", "--step", "0", "--resident", "ghost"]);
+    assert_eq!(stderr, line);
+    assert!(stdout.len() == 17 && stdout.ends_with('\n') && stdout[..16].chars().all(|c| c.is_ascii_hexdigit()), "{stdout:?}");
+    let dir = std::env::temp_dir().join(format!("fishlock-xproc-res-{}", std::process::id()));
+    let (_, stderr) = run(&["render-png", "--fixture", "tiny", "--seed", "1", "--secs", "0", "--resident", "ghost", "--out", dir.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(stderr, line);
+    let (_, stderr) = run(&["residents", "--fixture", "tiny", "--seed", "1", "--resident", "ghost"]);
+    assert_eq!(stderr, line);
+    let (_, stderr) = run(&["state-hash", "--fixture", "docked", "--seed", "1", "--step", "0", "--resident", "ghost"]);
+    assert_eq!(stderr, "");
+}
+
 #[test]
 fn two_processes_compute_the_same_state() {
     let a = hash("11", "60000"); // past the first segment boundary

@@ -4,7 +4,7 @@ use crate::fixtures;
 use crate::monitors::MonitorInfo;
 use crate::png_out::{overview, write_png};
 use crate::render::{self, Framebuffer, Viewport};
-use crate::sim::{Sim, VisitorKind, STEP_HZ};
+use crate::sim::{Mode, Picks, ResidentKind, Sim, State, VisitorKind, SEGMENT_STEPS, STEP_HZ};
 use crate::world::World;
 use anyhow::{anyhow, Context, Result};
 use std::path::PathBuf;
@@ -13,12 +13,15 @@ use x11rb::connection::Connection as _;
 pub const USAGE: &str = "usage:
   fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
   fishlock monitors             print monitors, EDID keys and a layout.toml profile draft
-  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--renderer pixel|calibrate] [--visitor whale|turtle [--progress P]] [--out DIR]
+  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents] [--renderer pixel|calibrate] [--visitor whale|turtle [--progress P]] [--out DIR]
       --now sets the local time at step 0: calendar events follow it, and the light unless --hour is given
       --dates reads birthdays from PATH (dates.toml format); without it no dates file is read
+      --resident puts a hidden resident in the scene when it can hold one (repeatable): flounder, octopus, starfish,
+        seahorses, lid, hermit, cleaner, baby, ghost, ring; --no-residents draws the tank without any
       --visitor forces a whale or a turtle across the tank, at P (0..1, default 0.5) of its crossing
   fishlock render-png --sheet [--out DIR]   fish contact sheet (every species, frame and facing) as sheet.png
-  fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM [--dates PATH]]
+  fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents]
+  fishlock residents [--fixture NAME] [--seed N] [--segment K] [--resident NAME]...   a scene's hidden residents and when each acts (safe to run)
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
   fishlock calibrate [--secs N] alignment grid on every monitor (takes over displays)
   fishlock smoke [--secs N]     savers on invisible windows, prints CPU and memory use (invisible; safe to run)
@@ -39,6 +42,20 @@ pub fn opt(args: &[String], name: &str) -> Result<Option<String>> {
             _ => Err(anyhow!("{name} needs a value")),
         },
     }
+}
+
+/// Every value of a repeatable `--name VALUE`, in order; an error if any occurrence has no value.
+pub fn opts(args: &[String], name: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for (i, a) in args.iter().enumerate() {
+        if a == name {
+            match args.get(i + 1) {
+                Some(v) if !v.starts_with("--") => out.push(v.clone()),
+                _ => return Err(anyhow!("{name} needs a value")),
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn parse_opt<T>(args: &[String], name: &str) -> Result<Option<T>>
@@ -111,6 +128,30 @@ fn parse_visitor(args: &[String]) -> Result<Option<(VisitorKind, f64)>> {
     Ok(Some((kind, p)))
 }
 
+/// `--resident NAME` (repeatable) and `--no-residents`: how the scenes pick their hidden residents. They refuse each
+/// other; a name given twice counts once.
+fn parse_picks(args: &[String]) -> Result<Picks> {
+    let off = args.iter().any(|a| a == "--no-residents");
+    let mut force = Vec::new();
+    for name in opts(args, "--resident")? {
+        let k = ResidentKind::parse(&name).ok_or_else(|| anyhow!("--resident {name}: must be one of {}", ResidentKind::ALL.map(|k| k.name()).join(", ")))?;
+        force.push(k);
+    }
+    force.sort();
+    force.dedup();
+    if off && !force.is_empty() {
+        return Err(anyhow!("--resident with --no-residents: use one or the other"));
+    }
+    Ok(Picks { mode: if off { Mode::Off } else { Mode::On }, force })
+}
+
+/// One stderr line per forced kind the scene could not hold (render-png, state-hash and residents say the same).
+fn warn_unplaced(picks: &Picks, state: &State) {
+    for k in picks.force.iter().filter(|&&k| !state.scene.residents.has(k)) {
+        eprintln!("residents: this scene cannot hold {}", k.name());
+    }
+}
+
 fn layout(args: &[String]) -> Result<(Vec<MonitorInfo>, Config)> {
     match opt(args, "--fixture")? {
         Some(n) => fixtures::by_name(&n).ok_or_else(|| anyhow!("unknown fixture {n}")),
@@ -137,13 +178,18 @@ pub fn render_png(args: &[String]) -> Result<()> {
     if clock.is_some() && visitor.is_some() {
         return Err(anyhow!("--now with --visitor: --visitor draws without the calendar"));
     }
+    let picks = parse_picks(args)?;
+    if visitor.is_some() && picks != Picks::default() {
+        return Err(anyhow!("--resident or --no-residents with --visitor: --visitor draws the scene's own residents"));
+    }
     let hour = crate::daylight::pick_hour(hour, &clock.clone().unwrap_or_default(), clock.is_some(), step).unwrap_or(12.0);
     let (monitors, cfg) = layout(args)?;
     let world = World::build(&monitors, &cfg);
     let sim = match visitor {
         Some((kind, p)) => Sim::with_forced_visit(world.clone(), seed, step, kind, p),
-        None => Sim::with_clock(world.clone(), seed, step, clock.unwrap_or_default()),
+        None => Sim::with_residents(world.clone(), seed, step, clock.unwrap_or_default(), picks.clone()),
     };
+    warn_unplaced(&picks, &sim.state);
     std::fs::create_dir_all(&out)?;
     let mut frames = Vec::new();
     for (i, s) in world.screens.iter().enumerate() {
@@ -170,11 +216,84 @@ pub fn state_hash(args: &[String]) -> Result<()> {
     let seed: u64 = parse_opt(args, "--seed")?.ok_or_else(|| anyhow!("--seed required"))?;
     let step: u64 = parse_opt(args, "--step")?.ok_or_else(|| anyhow!("--step required"))?;
     let clock = parse_clock(args)?.unwrap_or_default();
-    println!(
-        "{:016x}",
-        Sim::with_clock(World::build(&m, &c), seed, step, clock).state.hash()
-    );
+    let picks = parse_picks(args)?;
+    let sim = Sim::with_residents(World::build(&m, &c), seed, step, clock, picks.clone());
+    warn_unplaced(&picks, &sim.state);
+    println!("{:016x}", sim.state.hash());
     Ok(())
+}
+
+/// `fishlock residents`: the hidden residents a scene picks and every behaviour window, so a by-eye check knows which
+/// `--secs` to render. Builds one scene; touches no display when `--fixture` is given.
+pub fn residents(args: &[String]) -> Result<()> {
+    let seed: u64 = parse_opt(args, "--seed")?.unwrap_or(7);
+    let segment: u64 = parse_opt(args, "--segment")?.unwrap_or(0);
+    let picks = parse_picks(args)?;
+    if picks.mode == Mode::Off {
+        return Err(anyhow!("--no-residents: there would be nothing to list"));
+    }
+    let (monitors, cfg) = layout(args)?;
+    let world = World::build(&monitors, &cfg);
+    let sim = Sim::with_residents(world, seed, segment.saturating_mul(SEGMENT_STEPS), crate::calendar::LocalClock::none(), picks.clone());
+    warn_unplaced(&picks, &sim.state);
+    print!("{}", residents_text(&sim.state, seed, segment));
+    Ok(())
+}
+
+/// The `residents` report: one line per resident, times in seconds from the segment's start.
+fn residents_text(state: &State, seed: u64, segment: u64) -> String {
+    use crate::calendar::Window;
+    use crate::sim::residents::Den;
+    use std::fmt::Write as _;
+    let secs = |step: u64| step as f64 / STEP_HZ as f64;
+    let spans = |ws: &[Window]| ws.iter().map(|w| format!("{:.1}-{:.1}", secs(w.start_step), secs(w.end_step))).collect::<Vec<_>>().join(" ");
+    let r = &state.scene.residents;
+    let mut o = String::new();
+    let _ = writeln!(o, "# seed {seed} segment {segment}: times are seconds from the segment's start (render-png --secs = 1800 x segment + time)");
+    let kinds: Vec<&str> = r.kinds().into_iter().map(ResidentKind::name).collect();
+    let _ = writeln!(o, "picked: {}", if kinds.is_empty() { "(none)".to_string() } else { kinds.join(" ") });
+    if let Some(f) = &r.flounder {
+        let spots: Vec<String> = f.spots.iter().map(|x| format!("{x:.1}")).collect();
+        let moves: Vec<String> = f.moves.iter().map(|m| format!("{:.1}", secs(m.start_step))).collect();
+        let _ = writeln!(o, "flounder spots {} moves {} (3 s each)", spots.join(" "), moves.join(" "));
+    }
+    if let Some(c) = &r.octopus {
+        let den = match c.den {
+            Den::Wreck(i) => format!("wreck {i}"),
+            Den::Chest(i) => format!("chest {i}"),
+        };
+        let crawl = match &c.crawl {
+            Some(k) => format!(" crawl {:.1}-{:.1} to x {:.1}", secs(k.legs.first().map_or(0, |l| l.start_step)), secs(k.legs.last().map_or(0, |l| l.end_step)), k.target_x),
+            None => String::new(),
+        };
+        let _ = writeln!(o, "octopus den {den} peeks {}{crawl}", spans(&c.peeks));
+    }
+    if let Some(s) = &r.starfish {
+        let _ = writeln!(o, "starfish boulder {} from the {} (crosses its top over the whole segment)", s.boulder, if s.from_left { "left" } else { "right" });
+    }
+    if let Some(s) = &r.seahorses {
+        let _ = writeln!(o, "seahorses plant {} at {:.2} turns {}", s.plant, s.at, spans(&s.turns));
+    }
+    if let Some(l) = &r.lid {
+        let _ = writeln!(o, "lid piece {} burps {}", l.piece, spans(&l.burps));
+    }
+    if let Some(h) = &r.hermit {
+        let swap = h.swap.map_or(String::new(), |s| format!(" swap {:.1}-{:.1}", secs(s), secs(s + 6 * STEP_HZ)));
+        let _ = writeln!(o, "hermit range {:.1}-{:.1} spare shell {:.1}{swap}", h.x0, h.x1, h.spare_x);
+    }
+    if let Some(c) = &r.cleaner {
+        let _ = writeln!(o, "cleaner boulder {} host {} ({:?}) visits {}", c.boulder, c.host, c.species, spans(&c.visits));
+    }
+    if let Some(b) = &r.baby {
+        let _ = writeln!(o, "baby parent {} ({:?}) count {}", b.parent, b.species, b.count);
+    }
+    if let Some(g) = &r.ghost {
+        let _ = writeln!(o, "ghost piece {} glows {} (only at night: --hour 23)", g.piece, spans(&g.glows));
+    }
+    if let Some(g) = &r.ring {
+        let _ = writeln!(o, "ring vent {} rings {}", g.vent, spans(&g.rings));
+    }
+    o
 }
 
 fn live_layout() -> Result<(Vec<MonitorInfo>, Config)> {
@@ -825,6 +944,54 @@ mod tests {
         assert!(render_png(&a(&["--sheet", "--out"])).is_err());
         assert!(USAGE.contains("--sheet"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn residents_flags_are_checked_and_documented() {
+        assert_eq!(parse_picks(&a(&[])).unwrap(), Picks::default());
+        let p = parse_picks(&a(&["--resident", "ghost", "--resident", "starfish", "--resident", "ghost"])).unwrap();
+        assert_eq!(p, Picks { mode: Mode::On, force: vec![ResidentKind::Starfish, ResidentKind::Ghost] });
+        assert_eq!(parse_picks(&a(&["--no-residents"])).unwrap().mode, Mode::Off);
+        for bad in [&["--resident", "shark"][..], &["--resident"], &["--resident", "--seed", "1"], &["--no-residents", "--resident", "ghost"]] {
+            assert!(parse_picks(&a(bad)).is_err(), "{bad:?}");
+        }
+        let e = parse_picks(&a(&["--resident", "shark"])).unwrap_err();
+        assert!(e.to_string().contains("flounder, octopus, starfish, seahorses, lid, hermit, cleaner, baby, ghost, ring"), "{e}");
+        let out = std::env::temp_dir().join(format!("fishlock-cli-res-{}", std::process::id())).display().to_string();
+        let run = |extra: &[&str]| {
+            let mut v = vec!["--fixture", "tiny", "--secs", "0", "--out", out.as_str()];
+            v.extend_from_slice(extra);
+            render_png(&a(&v))
+        };
+        assert!(run(&["--resident", "seahorses"]).is_ok());
+        assert!(run(&["--no-residents"]).is_ok());
+        assert!(run(&["--resident", "ghost", "--visitor", "whale"]).is_err());
+        assert!(run(&["--no-residents", "--visitor", "turtle"]).is_err());
+        assert!(state_hash(&a(&["--fixture", "tiny", "--seed", "1", "--step", "0", "--resident", "nope"])).is_err());
+        assert!(residents(&a(&["--fixture", "tiny", "--no-residents"])).is_err());
+        assert!(residents(&a(&["--fixture", "tiny", "--seed", "3", "--segment", "2", "--resident", "lid"])).is_ok());
+        assert!(USAGE.contains("--resident NAME]... [--no-residents]") && USAGE.contains("fishlock residents [--fixture NAME] [--seed N] [--segment K] [--resident NAME]..."));
+        let _ = std::fs::remove_dir_all(out);
+    }
+
+    #[test]
+    fn the_residents_report_lists_every_resident_and_its_windows() {
+        let (m, c) = fixtures::by_name("docked").unwrap();
+        let world = World::build(&m, &c);
+        let picks = Picks { mode: Mode::On, force: ResidentKind::ALL.to_vec() };
+        let sim = (0..20u64).map(|s| Sim::with_residents(world.clone(), s, 0, crate::calendar::LocalClock::none(), picks.clone())).find(|s| s.state.scene.residents.kinds().len() >= 8).expect("a scene with 8 kinds");
+        let text = residents_text(&sim.state, 1, 0);
+        let picked = text.lines().find_map(|l| l.strip_prefix("picked: ")).expect("a picked line");
+        for k in sim.state.scene.residents.kinds() {
+            assert!(picked.split(' ').any(|w| w == k.name()), "{text}");
+            assert!(text.lines().any(|l| l.starts_with(&format!("{} ", k.name()))), "{k:?} has no line: {text}");
+        }
+        let g = sim.state.scene.residents.ghost.as_ref().map(|g| g.glows[0]);
+        if let Some(w) = g {
+            assert!(text.contains(&format!("{:.1}-{:.1}", w.start_step as f64 / 30.0, w.end_step as f64 / 30.0)), "{text}");
+        }
+        let empty = Sim::with_residents(world, 1, 0, crate::calendar::LocalClock::none(), Picks { mode: Mode::Off, force: Vec::new() });
+        assert!(residents_text(&empty.state, 1, 0).contains("picked: (none)"));
     }
 
     #[test]
