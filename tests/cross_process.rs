@@ -65,3 +65,32 @@ fn moon_spawning_and_eleven_are_the_same_in_two_processes() {
     assert_eq!(a, hash_with(&seed, "3000", &["--now", now]));
     assert_ne!(a, hash(&seed, "3000"));
 }
+
+#[test]
+fn a_birthday_heart_is_the_same_in_two_processes() {
+    use fishlock::calendar::{parse_now, LocalClock, MonthDay};
+    use fishlock::sim::Sim;
+    use fishlock::world::World;
+    let path = std::env::temp_dir().join(format!("fishlock-xproc-dates-{}.toml", std::process::id()));
+    std::fs::write(&path, "[[birthday]]\ndate = \"03-14\"\n").unwrap();
+    let now = "2026-03-14T12:00";
+    let (m, c) = fishlock::fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    let clock = LocalClock::at(parse_now(now).unwrap()).with_birthdays(vec![MonthDay { m: 3, d: 14 }]);
+    // a seed and a step inside its hold
+    let (seed, step) = (1..30u64)
+        .find_map(|s| {
+            let w = Sim::with_clock(world.clone(), s, 0, clock.clone()).state.scene.events.heart?;
+            let step = w.start_step + 200;
+            Sim::with_clock(world.clone(), s, step, clock.clone()).state.heart.is_some().then_some((s, step))
+        })
+        .expect("a heart in seeds 1..30");
+    let (seed, step, p) = (seed.to_string(), step.to_string(), path.to_str().unwrap().to_string());
+    let p = p.as_str();
+    let a = hash_with(&seed, &step, &["--now", now, "--dates", p]);
+    assert_eq!(a, hash_with(&seed, &step, &["--now", now, "--dates", p]));
+    assert_ne!(a, hash_with(&seed, &step, &["--now", now]));
+    // without the dates file it is an ordinary day
+    assert_eq!(hash_with(&seed, &step, &["--now", now]), hash(&seed, &step));
+    let _ = std::fs::remove_file(&path);
+}

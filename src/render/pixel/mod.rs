@@ -58,9 +58,9 @@ impl PixelRenderer {
         let art = f64::from(self.art);
         let depth = |cy: i32| env.f.t(env.f.row_y(cy));
         let mut spots = Vec::new();
-        for f in &state.fish {
+        for (i, f) in state.fish.iter().enumerate() {
             let (x, y) = vp.to_px(f.pos);
-            fish::draw(c, f, state.time(), x / art, y / art, env.light, &depth);
+            fish::draw(c, f, fish::beat_time(state, i), x / art, y / art, env.light, &depth);
             glow::stalk(c, env, f, x / art, y / art);
             spots.extend(glow::lure(f, x / art, y / art, env.t));
         }
@@ -590,6 +590,37 @@ mod tests {
         for stride in [1, 4] {
             assert_damage_covers("docked", 2, stride);
             assert_damage_covers("mobile", 0, stride);
+        }
+    }
+
+    /// Through the end of a heart's gather and into its hold, the incremental renderer equals a full redraw on the
+    /// screen showing the heart.
+    #[test]
+    fn incremental_frames_equal_full_redraws_through_a_heart() {
+        use crate::calendar::{days_from_civil, LocalClock, MonthDay, DAY};
+        use crate::sim::HEART_GATHER_STEPS;
+        let world = world_of("docked");
+        let clock = LocalClock::at(days_from_civil(2026, 3, 14) * DAY + 12 * 3600).with_birthdays(vec![MonthDay { m: 3, d: 14 }]);
+        let (seed, w, centre) = (1..20u64)
+            .find_map(|s| {
+                let w = Sim::with_clock(world.clone(), s, 0, clock.clone()).state.scene.events.heart?;
+                let h = Sim::with_clock(world.clone(), s, w.start_step, clock.clone()).state.heart?;
+                Some((s, w, h.centre))
+            })
+            .expect("a heart in seeds 1..20");
+        let i = world.screens.iter().position(|s| !s.mirror && s.visible.contains(centre)).expect("the heart's screen");
+        let vp = vp_of(&world, i);
+        let mut inc = PixelRenderer::default();
+        inc.prepare(&world, &vp);
+        let mut fb = Framebuffer::new(vp.w, vp.h);
+        let from = w.start_step + HEART_GATHER_STEPS - 30;
+        let mut sim = Sim::with_clock(world.clone(), seed, from, clock.clone());
+        for step in from..from + 90 {
+            sim.advance_to(step);
+            inc.draw(&sim.state, 12.0, &mut fb);
+            if step % 10 == 0 {
+                assert!(fb == fresh(&world, &vp, &sim.state, 12.0), "step {step}: incremental != full");
+            }
         }
     }
 }

@@ -28,3 +28,31 @@ fn one_full_segment_with_67_fish_fast_forwards_under_half_a_second() {
         assert!(e < 0.5, "{name}: fast-forward took {e:.3} s");
     }
 }
+
+/// A segment with a birthday heart (planned once, up to 30 fish moved for 11 s) must fast-forward as fast. Default
+/// population: there is no clock-plus-population builder.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing test: run with --release")]
+fn a_segment_with_a_birthday_heart_fast_forwards_under_half_a_second() {
+    use fishlock::calendar::{days_from_civil, LocalClock, MonthDay, DAY};
+    let clock = LocalClock::at(days_from_civil(2026, 3, 14) * DAY + 12 * 3600).with_birthdays(vec![MonthDay { m: 3, d: 14 }]);
+    for name in ["docked", "row3"] {
+        let (m, c) = fixtures::by_name(name).unwrap();
+        let world = World::build(&m, &c);
+        let seed = (1..20u64)
+            .find(|&s| {
+                let Some(w) = Sim::with_clock(world.clone(), s, 0, clock.clone()).state.scene.events.heart else { return false };
+                Sim::with_clock(world.clone(), s, w.start_step, clock.clone()).state.heart.is_some()
+            })
+            .expect("a heart in seeds 1..20");
+        let mut best = f64::INFINITY;
+        for _ in 0..3 {
+            let t = Instant::now();
+            let sim = Sim::with_clock(world.clone(), seed, SEGMENT_STEPS - 1, clock.clone());
+            best = best.min(t.elapsed().as_secs_f64());
+            assert_eq!(sim.state.local_step, SEGMENT_STEPS - 1);
+        }
+        println!("{name}: a segment with a heart (seed {seed}) took {best:.3} s");
+        assert!(best < 0.5, "{name}: fast-forward with a heart took {best:.3} s");
+    }
+}

@@ -7,7 +7,7 @@ use super::canvas::{round_half_up, Canvas};
 use super::light::{hex, mix, mul, Light, Rgb};
 use crate::noise::h2;
 use crate::render::Framebuffer;
-use crate::sim::{Fish, Species};
+use crate::sim::{Fish, Species, State, DT};
 use std::sync::OnceLock;
 
 /// Fastest swimmers beat their tail 1.4 times as often, above this cruise speed (mm/s).
@@ -332,6 +332,24 @@ pub fn frames(sp: Species) -> &'static [Sprite; 4] {
     &atlas()[sp as usize]
 }
 
+/// Tail beat of a heart's fish while they hold their points, as a share of the usual (spec 3.4: tails beat slowly).
+/// Exactly 1/3: the hold's 5 s then lag 20 frames at 1x and 28 at 1.4x, whole 4-frame cycles, so the frame does not
+/// jump when the hold ends and the fish's clock is the state's again. Not a knob.
+const HOLD_BEAT: f64 = 1.0 / 3.0;
+
+/// The clock fish `i` beats its tail by: the state's time, slowed from the hold's start for a heart's fish while
+/// they hold (continuous at that instant).
+pub(super) fn beat_time(state: &State, i: usize) -> f64 {
+    let time = state.time();
+    match &state.heart {
+        Some(h) if h.holding(state.local_step) && h.has(i) => {
+            let t0 = h.hold_start() as f64 * DT;
+            t0 + (time - t0) * HOLD_BEAT
+        }
+        _ => time,
+    }
+}
+
 /// Swim frame at `time` seconds: the mockup's 6 Hz beat from the fish's own offset, 1.4x for fast species.
 fn frame_no(f: &Fish, time: f64) -> usize {
     let rate = if f.species.spec().speed > FAST_MM_S { 1.4 } else { 1.0 };
@@ -544,5 +562,38 @@ mod tests {
         assert_eq!((fb.w, fb.h), (12 * 40 * 8, 9 * 40 * 8));
         assert_eq!(fb.get(0, 0), SHEET_WATER);
         assert!(fb.px.iter().any(|&p| p != SHEET_WATER));
+    }
+
+    #[test]
+    fn heart_fish_beat_slowly_only_while_they_hold() {
+        use crate::sim::{HeartRun, Sim, HEART_GATHER_STEPS, DT};
+        let (m, c) = crate::fixtures::by_name("docked").unwrap();
+        let mut st = Sim::new(crate::world::World::build(&m, &c), 1, 900).state;
+        let hold_start = 900 - 30;
+        st.heart = Some(HeartRun { start_step: hold_start - HEART_GATHER_STEPS, centre: st.fish[0].pos, width: 90.0, spots: vec![(0, st.fish[0].pos)] });
+        let t0 = hold_start as f64 * DT;
+        assert!((beat_time(&st, 0) - (t0 + 30.0 * DT * HOLD_BEAT)).abs() < 1e-9);
+        assert_eq!(beat_time(&st, 1), st.time());
+        st.heart.as_mut().unwrap().start_step = 900 - 10; // still gathering
+        assert_eq!(beat_time(&st, 0), st.time());
+        st.heart = None;
+        assert_eq!(beat_time(&st, 0), st.time());
+    }
+
+    /// When the hold ends the fish's clock is the state's again: the slow clock's lag is whole 4-frame cycles, so the
+    /// frame does not jump (both beat rates: tetras and silvers are 1.4x, slower species 1x).
+    #[test]
+    fn the_slow_beat_ends_on_the_frame_it_would_show() {
+        use crate::sim::{Fish, Species, HEART_HOLD_STEPS, DT};
+        let hold = HEART_HOLD_STEPS as f64 * DT;
+        for sp in [Species::Tetra, Species::Silver, Species::Clown] {
+            for k in 0..10 {
+                let mut f = Fish::new(sp, V2::new(0.0, 0.0), V2::new(1.0, 0.0));
+                f.phase = k as f64 * 0.97 + 0.13;
+                for t0 in [3.517, 271.0333, 1234.5678, 1799.01] {
+                    assert_eq!(frame_no(&f, t0 + hold * HOLD_BEAT), frame_no(&f, t0 + hold), "{sp:?} phase {} t0 {t0}", f.phase);
+                }
+            }
+        }
     }
 }
