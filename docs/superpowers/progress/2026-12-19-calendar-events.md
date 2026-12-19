@@ -4,7 +4,8 @@
 |---|---|---|---|---|
 | 01 | 01-core-advent.md | done | 69cda0b | commit of the cost-recording step; docs commit follows it. installed 2026-12-19 |
 | 02 | 02-new-year.md | done | 5ccb2bf | commit of the cost-recording step; docs commit follows it. installed 2026-12-19 |
-| 03 | | todo | | |
+| 03 | 03-moon-eleven.md | todo | | |
+| 04 | 04-birthday-heart.md | todo | | |
 
 ## Handover (newest first)
 

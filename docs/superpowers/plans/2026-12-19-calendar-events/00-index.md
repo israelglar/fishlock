@@ -19,9 +19,12 @@ heart (phase 03) adds sim state.
 |---|---|---|---|---|
 | 01 | `01-core-advent.md` | 1: clock, schedule, advent, star, Santa hat | 2026-12-22 | yes |
 | 02 | `02-new-year.md` (written when 01 is done) | 2: fireworks | 2026-12-30 | yes |
-| 03 | `03-moon-heart-eleven.md` (written when 02 is done) | 3: moon, spawning, `dates.toml`, heart, 11:11 | — | yes |
+| 03 | `03-moon-eleven.md` (written by the phase 03 orchestrator) | 3: moonlight, coral spawning, 11:11 | — | yes |
+| 04 | `04-birthday-heart.md` (written by the phase 04 orchestrator) | 3: `dates.toml`, `--dates`, `FISHLOCK_DATES`, birthday heart | — | yes |
 
-Phases 02 and 03 are written after the phase before them lands, from the code as it then is.
+Each phase file is written at the start of its own phase, from the spec and the code as it then is (writing-plans skill,
+reviewed by an Opus plan reviewer before any code). Phase 03 needs no sim state; phase 04 adds `State::heart`.
+`~/.config/fishlock/dates.toml` is Israel's: never create or edit it; tests and renders use `--dates` with a temp file.
 
 **Deviation from the spec, on purpose:** `dates.toml` parsing moves from stage 1 to phase 03, where birthdays are first
 used (keeps phase 01 small for its deadline). `LocalClock` stores `local0` (local wall seconds at step 0, which is

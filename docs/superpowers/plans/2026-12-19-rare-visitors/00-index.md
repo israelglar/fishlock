@@ -1,0 +1,64 @@
+# Rare visitors (surprises, batch 3) — plan index
+
+> **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development. One phase per orchestrator run
+> (`scripts/orchestrator-prompt.md`). Phase 00 is a spec phase: it writes the spec and the phase table below.
+
+**Goal:** more things that pass through the tank now and then, like the whale and the turtle Israel was delighted to
+catch. Batch 3 of the surprises Israel picked on 2026-12-19 (batch 1 = calendar events, batch 2 = hidden residents;
+their specs are in `docs/superpowers/specs/`). Visitors today: `src/sim/visitors.rs` (`Scene::visits`, pure function of
+the schedule, whale or turtle every 4–8 min) and `src/render/pixel/{whale,turtle}.rs`.
+
+## What Israel already decided (2026-12-19, in chat; do not ask again)
+
+He picked all of these (numbers from the chat):
+
+| # | Visitor | What he was promised |
+|---|---|---|
+| 6 | Manta ray | A slow glide, wingtips flapping |
+| 7 | Dolphin pod | Dive from the surface, loop, and go back up with bubble trails |
+| 8 | Shark | Far behind the rocks (behind the near mask, like the whale). Fish bunch into a tight bait ball; the pufferfish puffs up |
+| 9 | Swordfish | A dash across in under a second: blink and you miss it |
+| 10 | Boat shadow | A dark shape passing on the surface, light shafts dimmed under it; sometimes it drops an anchor on a chain and pulls it back up later |
+| 11 | Message in a bottle | Sinks slowly from the surface and lies on the floor for the rest of the segment |
+| 12 | Tiny diver | Swims to the chest, opens it, gold glints, swims off. Very rare |
+
+**Rarity ("tiered", his choice):** visitors share the existing slots (first visit 20–90 s into a segment, then one
+every 4–8 min). Whale and turtle stay the common ones; manta, dolphins and the boat are medium; shark and bottle
+medium-rare; diver and swordfish about 1 lock in 20. Every visitor must make sense for the tank's shape (wide enough,
+deep enough, a chest for the diver, a surface on screen for the boat and dolphins), else it is not drawn for that slot.
+
+**Constraints:** everything in `README.md` "Known landmines" and the earlier specs: determinism across savers, unique RNG
+lanes, `State::hash` for any new sim state (prefer pure functions of the schedule, as `visitors.rs` does), visitors are
+already allowed past the 8% damage gate (gates run without visitors) but must stay inside the frame-time gate, fast-forward
+< 0.5 s, anything that must be seen must not hide behind bezels (docked hides ~124 mm between screens). Pixel art must
+match the existing tank (mockup `docs/superpowers/mockups/2026-12-17-rich-tank.html`, and `whale.rs`/`turtle.rs`). No
+mockup exists for these visitors: design them in the existing style, render with `render-png --visitor ...` (extend it
+for the new kinds) and judge them yourself by opening the PNGs.
+
+| Phase | File | What | Installs? |
+|---|---|---|---|
+| 00 | `00-spec.md` | spec + phase table | no |
+
+Phases after 00 are added by phase 00, and each phase file is written at the start of its own phase.
+
+**Progress:** `docs/superpowers/progress/2026-12-19-rare-visitors.md`.
+
+## Ground rules (every task)
+
+- **Displays:** free to run: `cargo build|test`, `render-png`, `state-hash`, `monitors`, `smoke`. **Never** run
+  `fishlock preview`, `fishlock calibrate`, `fishlock-lock`, `xsecurelock`, `xset dpms`, or map a window.
+- **Live lock path:** never touch `~/.config/i3`, `~/.local/bin/fishlock-lock`, `~/.config/fishlock/*` or xss-lock.
+  Install only with `scripts/install.sh`, where a phase says so.
+- **Determinism** (`world`, `layout`, `terrain`, `sim/**`, `calendar/**`): no `HashMap`/`HashSet`, threads, clock reads,
+  env reads or `rand`; RNG only `crate::rng::Rng` with a unique `*_LANE` constant (a test scans for duplicates).
+  `daylight.rs` is the only place that calls `localtime_r` or reads `FISHLOCK_NOW`.
+- **No panics, no unbounded loops** in anything the saver runs.
+- **Calendar events stay as they are:** with `LocalClock::none()` the calendar adds nothing; the calendar tests and
+  hashes from the calendar plan keep passing. This batch changes ordinary scenes on purpose.
+- **TDD:** failing test → run it red → implement → green → commit. `cargo test` green before every commit (about a
+  minute). Never weaken a test to pass.
+- **Snapshots:** re-bless (`UPDATE_SNAPSHOTS=1 cargo test --test snapshot`) only in a task that changes pixels on
+  purpose, after opening the renders yourself, in the same commit. Never bless unseen.
+- **Commits:** Conventional Commits, English, on `master`, no `Co-Authored-By`. Push after each phase
+  (`GH_TOKEN=$(gh auth token -u israelglar) git push`).
+- **Match the code around you:** small files, doc comments that say why, tests in the same file.
