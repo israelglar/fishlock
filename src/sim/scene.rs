@@ -41,6 +41,7 @@ pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option
             eels: Vec::new(),
             crab: None,
             jellies: Vec::new(),
+            heart: None,
             water: Arc::new(Water::new(world, &terrain)),
             scene: Arc::new(Scene::default()),
             terrain,
@@ -61,7 +62,7 @@ pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option
     let scene = Arc::new(scene);
     let jellies = jelly::spawn(world, &terrain, scene_seed);
     let water = Arc::new(Water::new(world, &terrain));
-    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, eels, crab, jellies, water, scene, terrain, scene_seed, rng }
+    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, eels, crab, jellies, heart: None, water, scene, terrain, scene_seed, rng }
 }
 
 #[cfg(test)]

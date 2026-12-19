@@ -16,7 +16,7 @@ mod visitors;
 mod water;
 
 pub use bottom::{Crab, Eel};
-pub use heart::{HEART_GATHER_STEPS, HEART_HOLD_STEPS};
+pub use heart::{HeartRun, HEART_GATHER_STEPS, HEART_HOLD_STEPS};
 pub use jelly::Jelly;
 pub use place::{Piece, PieceKind, Scene};
 pub use plants::{Plant, PlantKind, SWAY};
@@ -103,6 +103,8 @@ pub struct State {
     pub crab: Option<Crab>,
     /// Jellyfish, moved on the 10 Hz plant tick.
     pub jellies: Vec<Jelly>,
+    /// The birthday heart in progress (spec 3.4): None outside its window or when none formed.
+    pub heart: Option<HeartRun>,
     /// What the steering rules look up: visible rects and the open-water table.
     water: Arc<Water>,
     /// Set pieces, reef and bottom animals: fixed for the whole segment, built once in `new_scene`.
@@ -188,6 +190,19 @@ impl State {
             }
             fnv(&mut h, u64::from(j.palette));
             fnv(&mut h, u64::from(j.deep));
+        }
+        if let Some(r) = &self.heart {
+            fnv(&mut h, 0x4845_4152);
+            fnv(&mut h, r.start_step);
+            for v in [r.centre.x, r.centre.y, r.width] {
+                fnv(&mut h, v.to_bits());
+            }
+            fnv(&mut h, r.spots.len() as u64);
+            for &(i, p) in &r.spots {
+                fnv(&mut h, i as u64);
+                fnv(&mut h, p.x.to_bits());
+                fnv(&mut h, p.y.to_bits());
+            }
         }
         self.scene.hash_into(&mut h);
         h
@@ -290,6 +305,7 @@ mod tests {
         let mut base = Sim::new(docked(), 1, 300).state;
         assert!(!base.fish.is_empty() && !base.bubbles.is_empty() && !base.plants.is_empty() && !base.eels.is_empty() && !base.jellies.is_empty());
         base.crab = Some(Crab { x: 100.0, dir: 1.0, walking: false });
+        base.heart = Some(HeartRun { start_step: 10, centre: V2::new(300.0, 100.0), width: 90.0, spots: vec![(0, V2::new(290.0, 95.0))] });
         let h0 = base.hash();
         let mut changes: Vec<(&str, Box<dyn Fn(&mut State)>)> = Vec::new();
         macro_rules! field {
@@ -340,6 +356,15 @@ mod tests {
         field!("jelly.phase", |s| s.jellies[0].phase += 1.0);
         field!("jelly.palette", |s| s.jellies[0].palette += 1);
         field!("jelly.deep", |s| s.jellies[0].deep ^= true);
+        field!("heart.start_step", |s| s.heart.as_mut().unwrap().start_step += 1);
+        field!("heart.centre.x", |s| s.heart.as_mut().unwrap().centre.x += 1.0);
+        field!("heart.centre.y", |s| s.heart.as_mut().unwrap().centre.y += 1.0);
+        field!("heart.width", |s| s.heart.as_mut().unwrap().width += 1.0);
+        field!("heart.spot.fish", |s| s.heart.as_mut().unwrap().spots[0].0 += 1);
+        field!("heart.spot.x", |s| s.heart.as_mut().unwrap().spots[0].1.x += 1.0);
+        field!("heart.spot.y", |s| s.heart.as_mut().unwrap().spots[0].1.y += 1.0);
+        field!("heart.spots", |s| s.heart.as_mut().unwrap().spots.push((1, V2::new(310.0, 95.0))));
+        field!("heart", |s| s.heart = None);
         field!("jelly.xc", |s| s.jellies[0].xc += 1.0);
         field!("jelly.top", |s| s.jellies[0].top += 1.0);
         field!("jelly.bottom", |s| s.jellies[0].bottom += 1.0);

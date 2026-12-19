@@ -41,6 +41,7 @@ pub fn step(s: &mut State) {
     let terrain = s.terrain.clone();
     step_bubbles(&terrain, s);
     s.local_step += 1;
+    super::heart::update(s);
     // On the plant tick, with the plants: position and pulse change on the same frame.
     if s.local_step.is_multiple_of(super::PLANT_DIV) {
         let t = s.plant_time();
