@@ -5,3 +5,4 @@ pub mod clock;
 pub mod schedule;
 
 pub use clock::{civil_from_days, days_from_civil, parse_now, Date, LocalClock, DAY};
+pub use schedule::{schedule, Events};

@@ -367,7 +367,7 @@ mod tests {
         for name in ["docked", "row3"] {
             let w = world_of(name);
             for seed in 0..SEEDS {
-                let n = new_scene_with(&w, seed, 0, Some(67)).fish.len();
+                let n = new_scene_with(&w, seed, 0, Some(67), &crate::calendar::LocalClock::none()).fish.len();
                 assert_eq!(n, 67, "{name} seed {seed}");
             }
         }
@@ -483,12 +483,12 @@ mod tests {
     #[test]
     fn odd_worlds_do_not_panic() {
         let empty = World::build(&[], &crate::config::Config::default());
-        assert!(new_scene_with(&empty, 1, 0, Some(40)).fish.is_empty());
+        assert!(new_scene_with(&empty, 1, 0, Some(40), &crate::calendar::LocalClock::none()).fish.is_empty());
         for (w, h) in [(120.0, 72.0), (100.0, 10.0), (30.0, 30.0)] {
             for seed in 0..10 {
                 let world = sized_world(w, h, 600);
                 let s = new_scene(&world, seed, 0);
-                let forced = new_scene_with(&world, seed, 0, Some(30));
+                let forced = new_scene_with(&world, seed, 0, Some(30), &crate::calendar::LocalClock::none());
                 for st in [&s, &forced] {
                     assert!(st.fish.iter().all(|f| !st.terrain.solid(f.pos.x, f.pos.y) && inside(&f.home, f.pos)), "{w}x{h} seed {seed}");
                 }

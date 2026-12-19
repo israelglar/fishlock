@@ -3,6 +3,7 @@ use super::plants;
 use super::water::Water;
 use super::{bottom, jelly, visitors};
 use super::{population, Scene, State};
+use crate::calendar::{self, LocalClock};
 use crate::rng::{mix, Rng};
 use crate::terrain::Terrain;
 use crate::world::World;
@@ -21,11 +22,11 @@ fn has_shown_water(world: &World, terrain: &Terrain) -> bool {
 }
 
 pub fn new_scene(world: &World, seed: u64, segment: u64) -> State {
-    new_scene_with(world, seed, segment, None)
+    new_scene_with(world, seed, segment, None, &LocalClock::none())
 }
 
 /// `population` forces the total fish count (a test hook); None is the usual count for the water.
-pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option<usize>) -> State {
+pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option<usize>, clock: &LocalClock) -> State {
     let scene_seed = mix(seed, segment);
     let rng = Rng::new(scene_seed);
     let mut terrain = Terrain::new(world, scene_seed);
@@ -51,10 +52,12 @@ pub fn new_scene_with(world: &World, seed: u64, segment: u64, population: Option
     let mut scene = build_scene(world, &mut terrain, scene_seed);
     let terrain = Arc::new(terrain);
     scene.visits = visitors::schedule(world, &terrain, scene_seed);
-    let scene = Arc::new(scene);
     let fish = population::spawn(world, &terrain, &scene, scene_seed, population);
     let plants = plants::place_plants(world, &terrain, &scene, scene_seed);
     let (eels, crab) = bottom::spawn(&terrain, &scene.eels, scene.crab, scene_seed);
+    // After plants: the advent tree is one of them (spec 2).
+    scene.events = calendar::schedule(clock, world, &plants, segment);
+    let scene = Arc::new(scene);
     let jellies = jelly::spawn(world, &terrain, scene_seed);
     let water = Arc::new(Water::new(world, &terrain));
     State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, eels, crab, jellies, water, scene, terrain, scene_seed, rng }

@@ -21,6 +21,7 @@ pub use plants::{Plant, PlantKind, SWAY};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
 pub use scene::new_scene;
 use scene::new_scene_with;
+use crate::calendar::LocalClock;
 pub use species::Species;
 pub use visitors::{forced as forced_visit, visitor_at, VisitorKind};
 
@@ -118,7 +119,7 @@ fn shuffle<T>(v: &mut [T], rng: &mut Rng) {
     }
 }
 
-fn fnv(h: &mut u64, v: u64) {
+pub(crate) fn fnv(h: &mut u64, v: u64) {
     for b in v.to_le_bytes() {
         *h ^= b as u64;
         *h = h.wrapping_mul(0x0100_0000_01b3);
@@ -208,6 +209,7 @@ pub struct Sim {
     seed: u64,
     /// Test hook: total fish, kept across segment changes.
     population: Option<usize>,
+    clock: crate::calendar::LocalClock,
     pub state: State,
 }
 
@@ -217,8 +219,17 @@ impl Sim {
     }
 
     pub fn with_population(world: World, seed: u64, step: u64, population: Option<usize>) -> Sim {
-        let state = new_scene_with(&world, seed, step / SEGMENT_STEPS, population);
-        let mut sim = Sim { world, seed, population, state };
+        Sim::build(world, seed, step, population, LocalClock::none())
+    }
+
+    /// A sim whose scenes carry the calendar events of `clock` (the saver's; tests use `none`).
+    pub fn with_clock(world: World, seed: u64, step: u64, clock: LocalClock) -> Sim {
+        Sim::build(world, seed, step, None, clock)
+    }
+
+    fn build(world: World, seed: u64, step: u64, population: Option<usize>, clock: LocalClock) -> Sim {
+        let state = new_scene_with(&world, seed, step / SEGMENT_STEPS, population, &clock);
+        let mut sim = Sim { world, seed, population, clock, state };
         sim.advance_to(step);
         sim
     }
@@ -251,7 +262,7 @@ impl Sim {
             return false;
         }
         if seg != self.state.segment || local < self.state.local_step {
-            self.state = new_scene_with(&self.world, self.seed, seg, self.population);
+            self.state = new_scene_with(&self.world, self.seed, seg, self.population, &self.clock);
             reset = true;
         }
         while self.state.local_step < local {
