@@ -1,6 +1,7 @@
 pub mod backdrop;
 pub mod canvas;
 pub mod creatures;
+mod events;
 pub mod fish;
 pub mod frame;
 pub mod glow;
@@ -142,17 +143,19 @@ impl PixelRenderer {
             jelly::jellies(&mut cur, &env, &state.jellies);
             plants::broad_leaves(&mut cur, &env, &state.plants);
             plants::kelps(&mut cur, &env, &state.plants);
+            events::advent(&mut cur, &env, state);
             creatures::eels(&mut cur, &env, &state.eels);
             plants::anemones(&mut cur, &env, &state.scene.anemones);
             visit(&mut cur, &env, state, VisitorKind::Turtle);
             let lures = self.fish(&mut cur, state, vp, &env);
             if let Some(crab) = &state.crab {
-                creatures::crab(&mut cur, &env, crab, &state.scene, state.time());
+                creatures::crab(&mut cur, &env, crab, &state.scene, state.time(), state.scene.events.hat);
             }
             plants::tufts(&mut cur, &env, &state.plants);
             creatures::bubbles(&mut cur, &env, &state.bubbles, state.time());
             plankton::draw(&mut cur, &env, &self.specks);
             glow::glows(&mut cur, &env, &state.scene, &lures);
+            events::advent_glows(&mut cur, &env, state);
         }
         let bounds = fb.bounds();
         let mut out = Vec::new();

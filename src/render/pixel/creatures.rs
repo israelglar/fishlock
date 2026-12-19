@@ -68,7 +68,7 @@ fn crab_sink(scene: &Scene) -> i32 {
 }
 
 /// The crab: a 11 x 5 body with eyes, claws and two legs a side that alternate while it walks.
-pub(super) fn crab(c: &mut Canvas, e: &Env, crab: &Crab, scene: &Scene, time: f64) {
+pub(super) fn crab(c: &mut Canvas, e: &Env, crab: &Crab, scene: &Scene, time: f64, hat: bool) {
     if !e.sees(crab.x, 9.0 * PX) {
         return;
     }
@@ -104,7 +104,30 @@ pub(super) fn crab(c: &mut Canvas, e: &Env, crab: &Crab, scene: &Scene, time: f6
         e.pl(c, x + d * 2.0, y - 7.0, [250.0, 250.0, 240.0]);
         e.pl(c, x + d * 2.0, y - 8.0, [15.0, 15.0, 20.0]);
     }
+    if hat {
+        // The tip trails behind the crab, as a cap does on something walking.
+        let t = if crab.dir < 0.0 { 1.0 } else { -1.0 };
+        for (dx, dy, white) in HAT {
+            e.pl_hex(c, x + t * dx, y + dy, if white { HAT_WHITE } else { HAT_RED });
+        }
+    }
 }
+
+const HAT_RED: u32 = 0xd02030;
+const HAT_WHITE: u32 = 0xf4f4f0;
+/// (dx, dy, white?) from the foot anchor: brim between the eyes, cone, drooping tip with a pompom.
+const HAT: [(f64, f64, bool); 10] = [
+    (-1.0, -7.0, true),
+    (0.0, -7.0, true),
+    (1.0, -7.0, true),
+    (-1.0, -8.0, false),
+    (0.0, -8.0, false),
+    (1.0, -8.0, false),
+    (0.0, -9.0, false),
+    (1.0, -9.0, false),
+    (2.0, -10.0, false),
+    (3.0, -10.0, true),
+];
 
 /// Bubbles: 1 cell, 2 x 2 with a highlight, or a 4 x 4 ring with a highlight, in the water colour
 /// of their row mixed with white. They wobble sideways by their phase.
@@ -259,24 +282,56 @@ mod tests {
         let x = vp.screen.visible.x + vp.screen.visible.w / 2.0;
         let still = Crab { x, dir: 1.0, walking: false };
         with_env(&sim.state, &vp, |c, e| {
-            crab(c, e, &still, &sim.state.scene, 0.0);
+            crab(c, e, &still, &sim.state.scene, 0.0, false);
             let g = e.ground_row(e.col_round(x));
             let low = drawn(c).iter().map(|p| p.1).max().unwrap();
             assert!(low >= g && low <= g + 2, "lowest {low}, ground {g}");
             let a = c.clone();
             let mut c2 = Canvas::new(c.w, c.h);
-            crab(&mut c2, e, &still, &sim.state.scene, 0.2);
+            crab(&mut c2, e, &still, &sim.state.scene, 0.2, false);
             assert_eq!(drawn(&a), drawn(&c2), "a standing crab must not move its legs");
             let mut c3 = Canvas::new(c.w, c.h);
-            crab(&mut c3, e, &Crab { walking: true, ..still.clone() }, &sim.state.scene, 0.0);
+            crab(&mut c3, e, &Crab { walking: true, ..still.clone() }, &sim.state.scene, 0.0, false);
             let mut c4 = Canvas::new(c.w, c.h);
-            crab(&mut c4, e, &Crab { walking: true, ..still.clone() }, &sim.state.scene, 0.13);
+            crab(&mut c4, e, &Crab { walking: true, ..still.clone() }, &sim.state.scene, 0.13, false);
             assert_ne!(drawn(&c3).iter().map(|&(x, y)| (x, y, c3.get(x, y))).collect::<Vec<_>>(), drawn(&c4).iter().map(|&(x, y)| (x, y, c4.get(x, y))).collect::<Vec<_>>());
         });
     }
 
     /// `e.sees()` checks only x, so a screen above the one whose floor the crab walks on must not
     /// pull the crab up to its own bottom row: it draws nothing where its ground is below the canvas.
+    #[test]
+    fn the_hat_sits_on_the_crab() {
+        let mut checked = 0;
+        for name in ["docked", "below-one", "stacked"] {
+            let world = world_of(name);
+            for seed in 0..50 {
+                let state = Sim::new(world.clone(), seed, 0).state;
+                let Some(crab_now) = state.crab.clone() else { continue };
+                for i in 0..world.screens.len() {
+                    let vp = vp_of(&world, i);
+                    with_env(&state, &vp, |c, e| {
+                        let ax = e.col_round(crab_now.x);
+                        if !e.sees(crab_now.x, 9.0 * PX) || e.ground_row(ax) >= c.h || e.ground_row(ax) < 0 {
+                            return;
+                        }
+                        let ay = (e.ground_row(ax) + crab_sink(&state.scene)).min(c.h - 1);
+                        let mut bare = Canvas::new(c.w, c.h);
+                        crab(&mut bare, e, &crab_now, &state.scene, 0.0, false);
+                        crab(c, e, &crab_now, &state.scene, 0.0, true);
+                        let diff: Vec<(i32, i32)> = (0..c.h).flat_map(|y| (0..c.w).map(move |x| (x, y))).filter(|&(x, y)| c.get(x, y) != bare.get(x, y)).collect();
+                        assert!(diff.len() >= 8, "{name}[{i}] seed {seed}: hat drew {} cells", diff.len());
+                        for (x, y) in diff {
+                            assert!((ax - 4..=ax + 4).contains(&x) && (ay - 11..=ay - 6).contains(&y), "{name}[{i}] seed {seed}: hat cell ({x},{y}), crab foot ({ax},{ay})");
+                        }
+                        checked += 1;
+                    });
+                }
+            }
+        }
+        assert!(checked >= 5, "crabs checked: {checked}");
+    }
+
     #[test]
     fn the_crab_is_drawn_only_on_the_screen_that_reaches_its_ground() {
         let (mut own, mut above) = (0, 0);
@@ -292,7 +347,7 @@ mod tests {
                             return;
                         }
                         let g = e.ground_row(e.col_round(crab_now.x));
-                        crab(c, e, &crab_now, &state.scene, 0.0);
+                        crab(c, e, &crab_now, &state.scene, 0.0, false);
                         let n = drawn(c).len();
                         if g >= c.h {
                             assert_eq!(n, 0, "{name}[{i}] seed {seed}: ghost crab on a screen whose ground is row {g} of {}", c.h);
@@ -337,7 +392,7 @@ mod tests {
                     for x in [lo + 12.0, (lo + hi) / 2.0, hi - 12.0] {
                         let c = Crab { x, dir: 1.0, walking: false };
                         with_env(&state, &vp, |cv, e| {
-                            super::crab(cv, e, &c, &state.scene, 0.0);
+                            super::crab(cv, e, &c, &state.scene, 0.0, false);
                             let d = drawn(cv);
                             let (low, top) = (d.iter().map(|p| p.1).max().unwrap(), d.iter().map(|p| p.1).min().unwrap());
                             let col = e.col_round(x);
