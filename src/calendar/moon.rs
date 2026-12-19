@@ -17,7 +17,7 @@ const SPAWN_CHANCE: f64 = 0.5;
 pub const EGGS: usize = 120;
 const RELEASE: f64 = 100.0;
 const PUFF: f64 = 12.0;
-const RISE_SPEED: (f64, f64) = (2.0, 4.0);
+const RISE_SPEED: (f64, f64) = (1.5, 3.0);
 const WOBBLE: f64 = 1.2;
 const FADE: f64 = 25.0;
 const END_FADE: f64 = 15.0;
@@ -282,6 +282,7 @@ mod tests {
     #[test]
     fn eggs_are_a_function_of_the_step() {
         let w = Window { start_step: 1000, end_step: 6400 };
+        let mut seen = 0;
         for name in crate::fixtures::scene_worlds() {
             let st = scene_of(name, 3);
             let run = || {
@@ -291,6 +292,8 @@ mod tests {
                     .collect::<Vec<_>>()
             };
             assert_eq!(run(), run());
+            seen += usize::from(!run().is_empty());
         }
+        assert!(seen > 0, "no fixture had eggs at step 3000: the test compared nothing");
     }
 }

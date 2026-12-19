@@ -9,13 +9,14 @@ use super::props::{arch, chest, place, temple, wreck, anchor};
 use crate::rng::mix;
 use crate::sim::{Piece, PieceKind, State};
 use std::collections::BTreeSet;
+use std::sync::{Mutex, OnceLock};
 
 /// The doorway's light: a warm halo pooled on the temple floor (the canvas's dithered glow, like
 /// every other light in the tank): its height above the doorway's floor row, radius in cells, strength.
 const DOOR: u32 = 0xffcf7a;
 const DOOR_GLOW: (i32, i32, f64) = (6, 30, 0.7);
 /// Share of the doorway's strength left in full daylight.
-const DOOR_DAY: f64 = 0.5;
+const DOOR_DAY: f64 = 0.3;
 /// The lit porthole's glass, its halo radius and strength.
 const PORTHOLE: u32 = 0xffd66b;
 const PORTHOLE_HALO: (i32, u32, f64) = (5, 0xffc861, 0.5);
@@ -25,10 +26,12 @@ const CRACK_A: f32 = 0.8;
 const LID_OPEN: i32 = 2;
 const GLINT_EVERY: u64 = 30;
 const GLINT_ON: u64 = 12;
-/// Moss sparkles: this many cells re-picked every `SPARKLE_STEPS` steps.
-const SPARKLE: u32 = 0xeaffc8;
+/// Moss sparkles: this many cells re-picked every `SPARKLE_STEPS` steps, each a bright cell with a
+/// faint plus round it (a lone cell reads as plankton).
+const SPARKLE: u32 = 0xf6ffe0;
+const SPARKLE_ARM: f32 = 0.35;
 const SPARKLES: u64 = 5;
-const SPARKLE_STEPS: u64 = 12;
+const SPARKLE_STEPS: u64 = 24;
 
 /// Is the minute on, and which pieces does this screen see? Computing anything per piece only when it is.
 fn pieces<'a>(e: &'a Env, state: &'a State) -> impl Iterator<Item = &'a Piece> {
@@ -38,9 +41,26 @@ fn pieces<'a>(e: &'a Env, state: &'a State) -> impl Iterator<Item = &'a Piece> {
 
 /// The wreck's lit porthole: the one of `seed % 4`, else the next ones in order that have cells.
 fn porthole(seed: u64) -> Vec<(i32, i32)> {
-    let all = wreck::portholes();
+    // The hull walk is the same for every wreck and costly: once per process.
+    static ALL: OnceLock<[Vec<(i32, i32)>; 4]> = OnceLock::new();
+    let all = ALL.get_or_init(wreck::portholes);
     let first = (seed % 4) as usize;
     (0..4).map(|k| (first + k) % 4).map(|i| all[i].clone()).find(|v| !v.is_empty()).unwrap_or_default()
+}
+
+/// The arch's moss cells, kept for the last seed asked: rebuilding the arch's mask every frame of
+/// the minute is wasted work, and a saver shows at most a couple of arches.
+fn moss_of(seed: u64) -> Vec<(i32, i32)> {
+    static LAST: Mutex<Option<(u64, Vec<(i32, i32)>)>> = Mutex::new(None);
+    let Ok(mut last) = LAST.lock() else { return arch::moss(seed) };
+    match last.as_ref() {
+        Some((s, v)) if *s == seed => v.clone(),
+        _ => {
+            let v = arch::moss(seed);
+            *last = Some((seed, v.clone()));
+            v
+        }
+    }
 }
 
 /// The chest's crack in canvas cells: the closed lid's cells the raised lid leaves open, left to right.
@@ -93,7 +113,7 @@ pub(super) fn details(c: &mut Canvas, e: &Env, state: &State) {
                 }
             }
             PieceKind::Arch => {
-                let moss = arch::moss(p.seed);
+                let moss = moss_of(p.seed);
                 if moss.is_empty() {
                     continue;
                 }
@@ -104,6 +124,9 @@ pub(super) fn details(c: &mut Canvas, e: &Env, state: &State) {
                     // Sand covers some of the foot's moss.
                     if cy < e.ground_row(cx) {
                         c.put(cx, cy, hex(SPARKLE));
+                        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            c.blend(cx + dx, cy + dy, hex(SPARKLE), SPARKLE_ARM);
+                        }
                     }
                 }
             }
