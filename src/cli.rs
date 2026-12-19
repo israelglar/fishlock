@@ -123,7 +123,7 @@ pub fn render_png(args: &[String]) -> Result<()> {
     if clock.is_some() && visitor.is_some() {
         return Err(anyhow!("--now with --visitor: --visitor draws without the calendar"));
     }
-    let hour = hour.or_else(|| clock.as_ref().and_then(|c| c.light_hour(step))).unwrap_or(12.0);
+    let hour = crate::daylight::pick_hour(hour, &clock.clone().unwrap_or_default(), clock.is_some(), step).unwrap_or(12.0);
     let (monitors, cfg) = layout(args)?;
     let world = World::build(&monitors, &cfg);
     let sim = match visitor {
@@ -758,6 +758,7 @@ mod tests {
         let e = render_png(&a(&["--fixture", "tiny", "--secs", "0", "--now", "2026-12-24T22:00", "--visitor", "whale", "--out", out])).unwrap_err();
         assert!(e.to_string().contains("--visitor draws without the calendar"), "{e}");
         assert!(USAGE.contains("--now"));
+        let _ = std::fs::remove_dir_all(out);
     }
 
     #[test]

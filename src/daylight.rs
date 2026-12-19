@@ -53,10 +53,10 @@ pub fn utc_offset(secs: i64) -> Option<i64> {
 
 /// `FISHLOCK_NOW` (`YYYY-MM-DDTHH:MM`, local time), with a warning when it is set but bad.
 pub fn now_override() -> Option<i64> {
-    let v = std::env::var("FISHLOCK_NOW").ok()?;
-    let parsed = parse_now(&v);
+    let raw = std::env::var_os("FISHLOCK_NOW")?;
+    let parsed = raw.to_str().and_then(parse_now);
     if parsed.is_none() {
-        eprintln!("fishlock: ignoring FISHLOCK_NOW={v:?}");
+        eprintln!("fishlock: ignoring FISHLOCK_NOW={raw:?}");
     }
     parsed
 }
@@ -83,15 +83,27 @@ pub fn local_clock(epoch_ns: u64, now_ns: u64) -> (LocalClock, bool) {
 /// The light hour for a frame: FISHLOCK_HOUR wins; with FISHLOCK_NOW the light follows the forced
 /// clock; else the local clock as before.
 pub fn frame_hour(clock: &LocalClock, forced: bool, step: u64, now_ns: u64) -> f64 {
-    if forced && parse_override(std::env::var("FISHLOCK_HOUR").ok().as_deref()).is_none() {
-        return clock.light_hour(step).unwrap_or(12.0);
-    }
-    hour_at(now_ns)
+    let override_h = parse_override(std::env::var("FISHLOCK_HOUR").ok().as_deref());
+    pick_hour(override_h, clock, forced, step).unwrap_or_else(|| if forced { 12.0 } else { hour_at(now_ns) })
+}
+
+/// The hour choice, pure: an explicit override wins; else a forced clock gives its light hour;
+/// else None, meaning "use the wall clock".
+pub fn pick_hour(override_h: Option<f64>, clock: &LocalClock, forced: bool, step: u64) -> Option<f64> {
+    override_h.or_else(|| if forced { clock.light_hour(step) } else { None })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pick_hour_prefers_override_then_forced_clock_then_wall_clock() {
+        let c = LocalClock::at(13 * 3600);
+        assert_eq!(pick_hour(Some(5.0), &c, true, 0), Some(5.0));
+        assert_eq!(pick_hour(None, &c, true, 0), Some(13.0));
+        assert_eq!(pick_hour(None, &c, false, 0), None);
+    }
+
     #[test]
     fn utc_offset_is_a_real_zone_offset() {
         let o = utc_offset(1_800_000_000).expect("localtime_r");
