@@ -1,9 +1,12 @@
 //! Wall-clock hour for the light, shared by every saver.
 //! The hour is local time floored to `LIGHT_STEP_MIN` minutes, so all savers
 //! agree on the light and a step only changes every few minutes. The time is
-//! an argument (the same clock as the step index), never read here.
+//! an argument (the same clock as the step index), never read here. This is also the only place that reads
+//! `FISHLOCK_NOW` and `FISHLOCK_DATES`, and that finds and reads the dates file (birthdays).
 
-use crate::calendar::{parse_now, LocalClock};
+use crate::calendar::{parse_dates, parse_now, LocalClock, MonthDay};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 /// Minutes per light step.
 pub const LIGHT_STEP_MIN: u32 = 3;
@@ -73,11 +76,63 @@ pub fn clock_from(epoch_ns: u64, now_ns: u64, forced: Option<i64>, offset: Optio
     }
 }
 
+/// Largest dates file read, bytes: a birthday list is tiny, anything bigger is a mistake.
+const DATES_MAX: u64 = 64 * 1024;
+
+/// Where the dates file is: `FISHLOCK_DATES`, else `~/.config/fishlock/dates.toml` (as `FISHLOCK_CONFIG` for the layout).
+pub fn dates_path_from(var: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    var.map(PathBuf::from).or_else(|| home.map(|h| PathBuf::from(h).join(".config/fishlock/dates.toml")))
+}
+
+/// Birthdays in the file at `path` and at most one warning. Missing: none, silently (spec 1). Anything but a regular
+/// file (a FIFO would block `open`) is refused before it is opened.
+pub fn read_birthdays(path: &Path) -> (Vec<MonthDay>, Option<String>) {
+    use std::io::Read;
+    let refuse = |w: String| (Vec::new(), Some(w));
+    let cannot = |e: std::io::Error| format!("cannot read the dates file ({}); no birthdays", e.kind());
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Vec::new(), None),
+        Err(e) => return refuse(cannot(e)),
+        Ok(m) if !m.is_file() => return refuse("dates file is not a regular file; no birthdays".into()),
+        Ok(_) => {}
+    }
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => return refuse(cannot(e)),
+    };
+    let mut text = String::new();
+    match file.take(DATES_MAX + 1).read_to_string(&mut text) {
+        Ok(n) if n as u64 > DATES_MAX => refuse(format!("dates file is over {DATES_MAX} bytes; no birthdays")),
+        Ok(_) => parse_dates(&text),
+        Err(e) => refuse(cannot(e)),
+    }
+}
+
+/// `read_birthdays`, with its warning on stderr.
+pub fn load_birthdays(path: &Path) -> Vec<MonthDay> {
+    let (birthdays, warning) = read_birthdays(path);
+    if let Some(w) = warning {
+        eprintln!("fishlock: {w}");
+    }
+    birthdays
+}
+
+/// The birthdays at `path`, only when the zone offset is real: if `localtime_r` failed the clock runs at offset 0 and
+/// there are no birthdays (spec 1).
+fn birthdays_if(offset: Option<i64>, path: Option<PathBuf>) -> Vec<MonthDay> {
+    match (offset, path) {
+        (Some(_), Some(p)) => load_birthdays(&p),
+        _ => Vec::new(),
+    }
+}
+
 /// The calendar clock of this lock, and whether FISHLOCK_NOW forced it (then the light follows it).
 pub fn local_clock(epoch_ns: u64, now_ns: u64) -> (LocalClock, bool) {
     let at = if epoch_ns == 0 { now_ns } else { epoch_ns } / 1_000_000_000;
     let forced = now_override();
-    (clock_from(epoch_ns, now_ns, forced, utc_offset(at as i64)), forced.is_some())
+    let offset = utc_offset(at as i64);
+    let birthdays = birthdays_if(offset, dates_path_from(std::env::var_os("FISHLOCK_DATES"), std::env::var_os("HOME")));
+    (clock_from(epoch_ns, now_ns, forced, offset).with_birthdays(birthdays), forced.is_some())
 }
 
 /// The light hour for a frame: FISHLOCK_HOUR wins; with FISHLOCK_NOW the light follows the forced
@@ -174,5 +229,43 @@ mod tests {
         assert_eq!(minutes % LIGHT_STEP_MIN, 0);
         // seconds inside one 3-minute step do not move the hour
         assert_eq!(h, hour_at((1_800_000_000 + 1) * 1_000_000_000));
+    }
+
+    #[test]
+    fn the_dates_file_is_found_like_the_layout_file() {
+        assert_eq!(dates_path_from(Some("/tmp/d.toml".into()), Some("/home/x".into())), Some(PathBuf::from("/tmp/d.toml")));
+        assert_eq!(dates_path_from(None, Some("/home/x".into())), Some(PathBuf::from("/home/x/.config/fishlock/dates.toml")));
+        assert_eq!(dates_path_from(None, None), None);
+    }
+
+    #[test]
+    fn reading_the_dates_file_is_quiet_when_missing_and_warns_once_when_bad() {
+        use crate::calendar::MonthDay;
+        let dir = std::env::temp_dir().join(format!("fishlock-daylight-dates-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(read_birthdays(&dir.join("missing.toml")), (Vec::new(), None));
+        let good = dir.join("good.toml");
+        std::fs::write(&good, "[[birthday]]\ndate = \"03-14\"\nname = \"Zeferino\"\n").unwrap();
+        assert_eq!(read_birthdays(&good), (vec![MonthDay { m: 3, d: 14 }], None));
+        let latin1 = dir.join("latin1.toml");
+        std::fs::write(&latin1, b"[[birthday]]\ndate = \"03-14\"\nname = \"Z\xe9\"\n").unwrap();
+        let (b, w) = read_birthdays(&latin1);
+        assert!(b.is_empty() && w.is_some());
+        let big = dir.join("big.toml");
+        std::fs::write(&big, "#".repeat(DATES_MAX as usize + 10)).unwrap();
+        assert!(read_birthdays(&big).1.is_some());
+        let not_file = |p: &Path| read_birthdays(p).1.is_some_and(|w| w.contains("not a regular file"));
+        assert!(not_file(&dir), "a directory");
+        // a FIFO is never opened (opening one blocks until a writer comes)
+        let fifo = dir.join("fifo.toml");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: c is a valid NUL-terminated path; mkfifo only creates the node.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert!(not_file(&fifo), "a FIFO");
+        // no real zone offset (localtime_r failed): offset 0 and no birthdays (spec 1)
+        assert_eq!(birthdays_if(Some(3600), Some(good.clone())), vec![MonthDay { m: 3, d: 14 }]);
+        assert!(birthdays_if(None, Some(good)).is_empty());
+        assert!(birthdays_if(Some(0), None).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

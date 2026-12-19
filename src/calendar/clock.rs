@@ -1,6 +1,7 @@
 //! Local wall time without libc: dates from day counts (Howard Hinnant's civil algorithms) and the
 //! lock's local clock. `local0` is the local wall time at step 0 as seconds since 1970-01-01 00:00
 //! *local* (that is, unix seconds plus the UTC offset), so a step's date is plain integer math.
+use super::dates::{is_birthday, MonthDay};
 use crate::daylight::quantise;
 use crate::sim::STEP_HZ;
 
@@ -62,6 +63,8 @@ pub struct LocalClock {
     pub local0: Option<i64>,
     /// Seconds east of UTC in force at step 0 (0 for `at`): what the moon needs to get back to UTC.
     pub utc_offset: i64,
+    /// From the dates file (none without one): the dates the birthday heart comes on.
+    pub birthdays: Vec<MonthDay>,
 }
 
 impl LocalClock {
@@ -69,11 +72,18 @@ impl LocalClock {
         LocalClock::default()
     }
     pub fn at(local0: i64) -> LocalClock {
-        LocalClock { local0: Some(local0), utc_offset: 0 }
+        LocalClock { local0: Some(local0), utc_offset: 0, birthdays: Vec::new() }
     }
     /// From the lock's epoch (unix ns) and the UTC offset in force then (seconds east).
     pub fn from_epoch(epoch_ns: u64, utc_offset: i64) -> LocalClock {
         LocalClock { utc_offset, ..LocalClock::at((epoch_ns / 1_000_000_000) as i64 + utc_offset) }
+    }
+    /// The same clock with these birthdays (the saver's from the dates file, `--dates` for renders).
+    pub fn with_birthdays(self, birthdays: Vec<MonthDay>) -> LocalClock {
+        LocalClock { birthdays, ..self }
+    }
+    pub fn is_birthday(&self, d: Date) -> bool {
+        is_birthday(&self.birthdays, d)
     }
     /// Local seconds at global step `step`, whole seconds.
     pub fn secs_at(&self, step: u64) -> Option<i64> {
@@ -139,5 +149,14 @@ mod tests {
         // from an epoch and an offset: 2026-12-19 12:00 UTC at +1 h is 13:00 local
         let epoch_ns = (days_from_civil(2026, 12, 19) * DAY + 12 * 3600) as u64 * 1_000_000_000;
         assert_eq!(LocalClock::from_epoch(epoch_ns, 3600).light_hour(0), Some(13.0));
+    }
+
+    #[test]
+    fn birthdays_ride_on_the_clock() {
+        use super::super::dates::MonthDay;
+        let c = LocalClock::at(0).with_birthdays(vec![MonthDay { m: 3, d: 14 }]);
+        assert_eq!(c.local0, Some(0));
+        assert!(c.is_birthday(Date { y: 2026, m: 3, d: 14 }) && !c.is_birthday(Date { y: 2026, m: 3, d: 15 }));
+        assert!(LocalClock::none().birthdays.is_empty() && LocalClock::at(0).birthdays.is_empty());
     }
 }
