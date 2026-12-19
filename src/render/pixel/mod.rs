@@ -14,6 +14,7 @@ pub mod light;
 pub mod plankton;
 pub mod plants;
 pub mod props;
+mod residents;
 pub mod ridges;
 mod turtle;
 mod whale;
@@ -146,6 +147,7 @@ impl PixelRenderer {
             visit(&mut cur, &env, state, VisitorKind::Whale);
             creatures::far_fish(&mut cur, &env, &self.shoals);
             elevens::details(&mut cur, &env, state);
+            residents::after_details(&mut cur, &env, state);
             jelly::jellies(&mut cur, &env, &state.jellies);
             plants::broad_leaves(&mut cur, &env, &state.plants);
             plants::kelps(&mut cur, &env, &state.plants);
@@ -165,6 +167,7 @@ impl PixelRenderer {
             glow::glows(&mut cur, &env, &state.scene, &lures);
             events::advent_glows(&mut cur, &env, state);
             elevens::halos(&mut cur, &env, state);
+            residents::after_halos(&mut cur, &env, state);
         }
         let bounds = fb.bounds();
         let mut out = Vec::new();

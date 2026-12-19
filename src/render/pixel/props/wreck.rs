@@ -65,6 +65,12 @@ fn sail(p: &mut Pen, yd: (f64, f64)) {
     }
 }
 
+/// `portholes()`, walked once per process: the hull is the same for every wreck and the walk is costly.
+pub fn glass() -> &'static [Vec<(i32, i32)>; 4] {
+    static ALL: std::sync::OnceLock<[Vec<(i32, i32)>; 4]> = std::sync::OnceLock::new();
+    ALL.get_or_init(portholes)
+}
+
 /// The four porthole glasses, in local cells (the module's `off` applied): the cells where the hull
 /// draws glass and no moss covers it. Walks the whole hull, so call it only for a wreck that is seen.
 pub fn portholes() -> [Vec<(i32, i32)>; 4] {

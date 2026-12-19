@@ -9,7 +9,7 @@ use super::props::{arch, chest, place, temple, wreck, anchor};
 use crate::rng::mix;
 use crate::sim::{Piece, PieceKind, State};
 use std::collections::BTreeSet;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 /// The doorway's light: a warm halo pooled on the temple floor (the canvas's dithered glow, like
 /// every other light in the tank): its height above the doorway's floor row, radius in cells, strength.
@@ -41,9 +41,7 @@ fn pieces<'a>(e: &'a Env, state: &'a State) -> impl Iterator<Item = &'a Piece> {
 
 /// The wreck's lit porthole: the one of `seed % 4`, else the next ones in order that have cells.
 fn porthole(seed: u64) -> Vec<(i32, i32)> {
-    // The hull walk is the same for every wreck and costly: once per process.
-    static ALL: OnceLock<[Vec<(i32, i32)>; 4]> = OnceLock::new();
-    let all = ALL.get_or_init(wreck::portholes);
+    let all = wreck::glass();
     let first = (seed % 4) as usize;
     (0..4).map(|k| (first + k) % 4).map(|i| all[i].clone()).find(|v| !v.is_empty()).unwrap_or_default()
 }
