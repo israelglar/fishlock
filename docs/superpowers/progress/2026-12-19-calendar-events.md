@@ -5,7 +5,7 @@
 | 01 | 01-core-advent.md | done | 69cda0b | commit of the cost-recording step; docs commit follows it. installed 2026-12-19 |
 | 02 | 02-new-year.md | done | 5ccb2bf | commit of the cost-recording step; docs commit follows it. installed 2026-12-19 |
 | 03 | 03-moon-eleven.md | done | 617a35e | last code commit; docs commit follows it. installed 2026-12-19 |
-| 04 | 04-birthday-heart.md | done | d063de4 | commit of the cost-recording step; docs commit follows it. installed: pending |
+| 04 | 04-birthday-heart.md | done | d5fef52 | last code commit; docs commit follows it. installed: pending |
 
 ## Handover (newest first)
 
@@ -19,31 +19,41 @@
   reach about 580 mm), a clear-line rule (to the centre and to each fish's own point), candidates ranked by what `fit`
   keeps, even counts only, least-swimming tie-break, 45 mm floor, untangle, window on one date, tetra on ties,
   `HOLD_BEAT` exactly 1/3, settle turn, `--dates` needs `--now`, 64 KiB cap, non-regular files never opened, no
-  birthdays without a real UTC offset.
+  birthdays without a real UTC offset. Added at the gate: heart 105 mm wide instead of the spec's 90 (see below), the
+  gather aims at the hold's first bob position (no 0.6 mm hop), `fit` re-checks the set left after its last drop, the
+  dates file is opened with `O_NONBLOCK` and checked on the handle (bytes read, size checked, then UTF-8 decoded;
+  non-UTF-8 gets one warning).
 - Cost (`docked`, seeds 1-6 whose segment-0 heart forms, ten seconds from one second before the gather; mean / worst damage %;
   `cargo test --release --test cost -- --ignored --nocapture record_heart`):
 
   | case | screen | with clock mean / worst | no clock mean / worst |
   |---|---|---|---|
-  | heart noon (Mar 14 12:00) | 0 | 3.496 / 9.96 | 3.965 / 10.49 |
-  | heart noon | 1 | 5.869 / 14.51 | 6.157 / 15.32 |
+  | heart noon (Mar 14 12:00) | 0 | 3.501 / 9.96 | 3.965 / 10.49 |
+  | heart noon | 1 | 5.876 / 14.79 | 6.157 / 15.32 |
   | heart noon | 2 | 6.860 / 18.72 | 7.384 / 18.72 |
-  | heart 22:00 | 0 | 3.967 / 11.74 | 4.437 / 12.09 |
-  | heart 22:00 | 1 | 6.021 / 14.91 | 6.311 / 15.63 |
+  | heart 22:00 | 0 | 3.970 / 11.74 | 4.437 / 12.09 |
+  | heart 22:00 | 1 | 6.029 / 15.26 | 6.311 / 15.63 |
   | heart 22:00 | 2 | 7.128 / 20.75 | 7.650 / 20.75 |
 
   The heart is cheaper than the free-swimming tank (the held fish barely move: less damage).
-- Budget (release, `cargo test --release --test budget -- --nocapture`): a segment with a heart fast-forwards in 0.194 s
-  (docked seed 1) and 0.135 s (row3 seed 2); a full segment with 67 fish 0.214 s / 0.162 s; limit 0.5 s.
+- Budget (release, `cargo test --release --test budget -- --nocapture`): a segment with a heart fast-forwards in 0.191 s
+  (docked seed 1) and 0.134 s (row3 seed 2); a full segment with 67 fish 0.211 s / 0.160 s; limit 0.5 s.
 - Event-free check: `render-png --fixture docked --seed 1..3` byte-identical to the installed phase-03 binary
   (`~/.cargo/bin/fishlock`); `row3 --seed 1,2 --now 2026-12-24T22:00` identical too.
-- Look verdict (controller): all four renders read as hearts (dip and tip visible, fish evenly round it) by day and night;
-  26-fish hearts crowd the top lobes (fish overlap) but still read; nothing tuned.
-- **Renders for Israel:** `~/.cache/fishlock-renders/phase04/` — `1-docked-seed1-noon-gather-hold-scatter.png` (26 fish;
+- Look verdict (controller, before the gate): renders read as hearts, but 26 fish on the 90 mm heart overlapped at the top lobes.
+- Gate (Opus review passed, no must-fix; commits 4706421, f80db98, e25b6bd, d5fef52): gather aims at the hold's first bob
+  position (no 0.6 mm hop); `fit` re-checks the set left after its last drop; `MAX_FISH` briefly 22; incremental==full test
+  also covers hold end and scatter; dates file opened `O_NONBLOCK`, checked on the handle, non-UTF-8 warned once. Final
+  (d5fef52): heart `WIDTH` 90 -> 105 mm, `MAX_FISH` back to 30: a 22 cap left the school's other tetras milling through the
+  heart, and 26 fish at 90 mm overlapped at the top lobes; at 105 mm 26 fish have a 13 mm gap, 18 fish 18.6 mm. Formation
+  unchanged (hearts with >= 80% arrived of 50): docked 48/50, row3 49/50, under-seam 48/50, wide-right / wide-left /
+  stacked 50/50, small fixtures 0. Clippy per-file counts unchanged vs 682069c; event-free renders byte-identical to the
+  phase-03 binary; event-free hashes unchanged.
+- **Renders for Israel:** `~/.cache/fishlock-renders/phase04/` (redone at 105 mm after the gate, crops 800 px now, same file names) — `1-docked-seed1-noon-gather-hold-scatter.png` (26 fish;
   each image is three crops: 3 s before the hold, mid-hold, 4.5 s later after the scatter), `2-docked-seed6-night-...`
   (26 fish, by the temple), `3-row3-seed2-noon-18fish.png`, `4-docked-seed4-night-18fish.png`; raw crops and the render
   script in `raw/`. Dates file used: a temp file with `[[birthday]] date = "03-14"`.
-- Next step, the controller's: gate (clippy counts, Opus review), `scripts/install.sh`, push.
+- Next step, the controller's: `scripts/install.sh`, push (gate done).
 
 ### Phase 03 (2026-12-19) → phase 04
 

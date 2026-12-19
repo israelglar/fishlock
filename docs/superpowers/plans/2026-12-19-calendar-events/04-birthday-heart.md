@@ -7,7 +7,7 @@ Read `00-index.md` ground rules first. Phases 01-03 are done: `src/calendar/{clo
 
 Result: on a local date listed in `~/.config/fishlock/dates.toml` (or `$FISHLOCK_DATES`), every 30-minute segment has one
 11-second moment at a random time when the tetras or the silvers (whichever the tank has more of) rush from up to about
-half a metre away to points on a 90 mm heart on one screen, sit there for 5 s with slow tails and a 0.6 mm bob, and scatter.
+half a metre away to points on a 105 mm heart (was 90, changed at the gate) on one screen, sit there for 5 s with slow tails and a 0.6 mm bob, and scatter.
 No name is ever drawn or logged. `render-png` and `state-hash` read a dates file only with `--dates PATH`. This is the
 only calendar event that moves fish, so it is the only one with sim state: `State::heart: Option<HeartRun>`, hashed.
 
@@ -76,7 +76,7 @@ heart planned at a random step with the probe's own copy of the rules below (`te
   the reach covers most of a screen, so many centres tie on count and every heart sat on a screen's top row; the
   distance key puts the heart where its school is (docked/row3 centres measured at 112-224 mm down a 336 mm screen).
 - **Smallest heart 45 mm wide** (the spec has no floor). A screen that cannot fit a 45 mm heart with its 15 mm margin
-  offers no centres. No fixture's screen is that small; the 90 mm heart fits every screen of every fixture.
+  offers no centres. No fixture's screen is that small; the 105 mm heart fits every screen of every fixture.
 - **Window on one date.** The whole window (gather start to hold end) lies on one birthday's local date. A segment
   that crosses midnight draws only from its birthday side (or either side when both days are birthdays). Gather starts
   are drawn uniformly over what is allowed, lane `HEART_LANE`.
@@ -140,7 +140,7 @@ const GATHER_SPEED: f64 = 4.0;   // x cruise, the gather's cap (spec 3.4)
 const REACH_SHARE: f64 = 0.7;    // reach = REACH_SHARE * GATHER_SPEED * cruise * 6 s
 const MIN_FISH: usize = 12;
 const MAX_FISH: usize = 30;
-const WIDTH: f64 = 90.0;         // mm
+const WIDTH: f64 = 105.0;        // mm (was 90, changed at the gate)
 const MARGIN: f64 = 15.0;        // mm inside the screen's visible area
 const MIN_WIDTH: f64 = 45.0;     // mm
 const GRID: (usize, usize) = (7, 5);

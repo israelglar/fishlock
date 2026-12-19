@@ -65,7 +65,7 @@ The tank follows the date. So far (phases 01-04):
 
 - On a local date listed in the dates file (a birthday): a few times a day, at a random time in some half hours, the
   tetras or the silvers (whichever the tank has more of, at least 12) rush from up to about half a metre away to a heart
-  of fish, 90 mm wide, on one screen, hold it for 5 s with slow tails and a slight bob, and scatter. The whole thing lasts
+  of fish, 105 mm wide, on one screen, hold it for 5 s with slow tails and a slight bob, and scatter. The whole thing lasts
   11 s. No name is ever drawn or logged. Setups too small to hold 12 fish of one kind in reach (one laptop) never show one.
 
 The dates file (`~/.config/fishlock/dates.toml`, or `$FISHLOCK_DATES`) is private and not in git:

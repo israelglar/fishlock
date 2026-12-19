@@ -62,9 +62,15 @@ before, 0 after). The window lies on one birthday's local date. Species ties go 
 over 64 KiB are refused with a warning, and a non-regular file (FIFO, directory) is never opened (`metadata` first);
 no birthdays without a real UTC offset. `dates.toml` is parsed as a `toml::Table` and read dynamically so one bad entry is
 skipped. `LocalClock` gets `birthdays: Vec<MonthDay>` (`with_birthdays`). Measured: worst share of a heart's fish within
-3 mm of their point 94% (docked), 96% (under-seam), else 100%; paths mean 360 mm, max 845 mm; planning one heart 1.5-3.6 ms
-mean, worst 7.2 ms; a segment with a heart fast-forwards in 0.194 s (docked) and 0.135 s (row3), release; small fixtures
+3 mm of their point 94% (docked), 96% (under-seam), else 100%; paths mean 360 mm, max 845 mm (before the gate fixes); planning one heart 1.5-3.6 ms
+mean, worst 7.2 ms; a segment with a heart fast-forwards in 0.191 s (docked) and 0.134 s (row3), release; small fixtures
 (mobile, tiny, small, lowres, wide-only, below-one, mirrored) never reach 12 of a species and show no heart.
+Gate changes: the heart is 105 mm wide instead of the spec's 90 (`WIDTH`; `MAX_FISH` stays 30): 26 tetras on 90 mm overlapped at
+the top lobes and capping at 22 left the school's other tetras milling through the heart; at 105 mm 26 fish have a 13 mm gap
+and 18 fish 18.6 mm (formation: docked 48/50, row3 49/50, under-seam 48/50, wide-right / wide-left / stacked 50/50, small
+fixtures 0). The gather aims at the hold's first bob position (no 0.6 mm hop at hold start); `fit` re-checks the set left
+after its last drop; the dates file is opened with `O_NONBLOCK` and checked on the handle (bytes read, size checked, then
+UTF-8 decoded; non-UTF-8 gets one warning).
 
 **Progress:** `docs/superpowers/progress/2026-12-19-calendar-events.md` (created in phase 01, task 5).
 
