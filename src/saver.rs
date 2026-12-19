@@ -109,7 +109,9 @@ pub fn run(window: u32) -> Result<()> {
     renderer.prepare(&world, &vp);
     let mut fb = Framebuffer::new(target.rect.w, target.rect.h);
     let mut presenter = Presenter::new(&conn, &target, alpha)?;
-    let mut sim = Sim::new(world, params.seed, step_index(params.epoch_ns, now_ns()));
+    let start = now_ns();
+    let (clock, forced) = daylight::local_clock(params.epoch_ns, start);
+    let mut sim = Sim::with_clock(world, params.seed, step_index(params.epoch_ns, start), clock.clone());
     let mut power = PowerWatch::new();
 
     while !term.load(Ordering::Relaxed) {
@@ -140,10 +142,11 @@ pub fn run(window: u32) -> Result<()> {
         }
         // One clock read per loop: the step index and the light hour must agree.
         let now = now_ns();
-        if sim.advance_to(step_index(params.epoch_ns, now)) {
+        let step = step_index(params.epoch_ns, now);
+        if sim.advance_to(step) {
             renderer.invalidate();
         }
-        let dirty = renderer.draw(&sim.state, daylight::hour_at(now), &mut fb);
+        let dirty = renderer.draw(&sim.state, daylight::frame_hour(&clock, forced, step, now), &mut fb);
         if !dirty.is_empty() {
             presenter.push(&conn, &fb, &dirty)?;
         }

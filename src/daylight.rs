@@ -3,6 +3,8 @@
 //! agree on the light and a step only changes every few minutes. The time is
 //! an argument (the same clock as the step index), never read here.
 
+use crate::calendar::{parse_now, LocalClock};
+
 /// Minutes per light step.
 pub const LIGHT_STEP_MIN: u32 = 3;
 
@@ -37,9 +39,87 @@ pub fn hour_at(unix_ns: u64) -> f64 {
     local_hm(unix_ns).map_or(12.0, |(h, m)| quantise(h, m))
 }
 
+/// Seconds east of UTC at unix time `secs` under the process's TZ; None if localtime_r fails.
+pub fn utc_offset(secs: i64) -> Option<i64> {
+    let t = libc::time_t::try_from(secs).ok()?;
+    // SAFETY: tm is plain data, zeroed is valid; localtime_r only writes into it.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let r = unsafe { libc::localtime_r(&t, &mut tm) };
+    if r.is_null() {
+        return None;
+    }
+    Some(i64::from(tm.tm_gmtoff))
+}
+
+/// `FISHLOCK_NOW` (`YYYY-MM-DDTHH:MM`, local time), with a warning when it is set but bad.
+pub fn now_override() -> Option<i64> {
+    let v = std::env::var("FISHLOCK_NOW").ok()?;
+    let parsed = parse_now(&v);
+    if parsed.is_none() {
+        eprintln!("fishlock: ignoring FISHLOCK_NOW={v:?}");
+    }
+    parsed
+}
+
+/// Pure part of `local_clock`: `forced` is FISHLOCK_NOW's local seconds, `offset` the TZ offset
+/// measured at the epoch (or at `now_ns` when the epoch is 0, as for `smoke` and `preview`).
+pub fn clock_from(epoch_ns: u64, now_ns: u64, forced: Option<i64>, offset: Option<i64>) -> LocalClock {
+    match forced {
+        // The lock's step 0: identical for every saver of the lock.
+        Some(local) if epoch_ns != 0 => LocalClock::at(local),
+        // No lock epoch (step 0 is 1970): the forced time is this saver's start.
+        Some(local) => LocalClock::at(local - (now_ns / 1_000_000_000) as i64),
+        None => LocalClock::from_epoch(epoch_ns, offset.unwrap_or(0)),
+    }
+}
+
+/// The calendar clock of this lock, and whether FISHLOCK_NOW forced it (then the light follows it).
+pub fn local_clock(epoch_ns: u64, now_ns: u64) -> (LocalClock, bool) {
+    let at = if epoch_ns == 0 { now_ns } else { epoch_ns } / 1_000_000_000;
+    let forced = now_override();
+    (clock_from(epoch_ns, now_ns, forced, utc_offset(at as i64)), forced.is_some())
+}
+
+/// The light hour for a frame: FISHLOCK_HOUR wins; with FISHLOCK_NOW the light follows the forced
+/// clock; else the local clock as before.
+pub fn frame_hour(clock: &LocalClock, forced: bool, step: u64, now_ns: u64) -> f64 {
+    if forced && parse_override(std::env::var("FISHLOCK_HOUR").ok().as_deref()).is_none() {
+        return clock.light_hour(step).unwrap_or(12.0);
+    }
+    hour_at(now_ns)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn utc_offset_is_a_real_zone_offset() {
+        let o = utc_offset(1_800_000_000).expect("localtime_r");
+        assert!(o.abs() <= 14 * 3600, "{o}");
+    }
+
+    #[test]
+    fn clock_from_uses_the_epoch_and_offset() {
+        let e = 1_800_000_000 * 1_000_000_000u64;
+        assert_eq!(clock_from(e, e + 5, None, Some(3600)), LocalClock::from_epoch(e, 3600));
+        assert_eq!(clock_from(e, e + 5, None, None), LocalClock::from_epoch(e, 0));
+    }
+
+    #[test]
+    fn a_forced_time_is_step_zero_whatever_the_start_time() {
+        let local = parse_now("2026-12-24T22:00").unwrap();
+        let e = 1_800_000_000 * 1_000_000_000u64;
+        let late = e + 600 * 1_000_000_000;
+        assert_eq!(clock_from(e, e, Some(local), Some(0)), LocalClock::at(local));
+        assert_eq!(clock_from(e, late, Some(local), Some(0)), clock_from(e, e, Some(local), Some(3600)));
+    }
+
+    #[test]
+    fn without_an_epoch_the_forced_time_is_the_savers_start() {
+        let local = parse_now("2026-12-24T22:00").unwrap();
+        let n = 100 * 1_000_000_000u64;
+        assert_eq!(clock_from(0, n, Some(local), None), LocalClock::at(local - 100));
+    }
 
     #[test]
     fn override_accepts_hours_only() {

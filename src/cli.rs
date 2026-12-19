@@ -1,3 +1,4 @@
+use crate::calendar::{parse_now, LocalClock};
 use crate::config::Config;
 use crate::fixtures;
 use crate::monitors::MonitorInfo;
@@ -12,10 +13,11 @@ use x11rb::connection::Connection as _;
 pub const USAGE: &str = "usage:
   fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
   fishlock monitors             print monitors, EDID keys and a layout.toml profile draft
-  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--renderer pixel|calibrate] [--visitor whale|turtle [--progress P]] [--out DIR]
+  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM] [--renderer pixel|calibrate] [--visitor whale|turtle [--progress P]] [--out DIR]
+      --now sets the local time at step 0: calendar events follow it, and the light unless --hour is given
       --visitor forces a whale or a turtle across the tank, at P (0..1, default 0.5) of its crossing
   fishlock render-png --sheet [--out DIR]   fish contact sheet (every species, frame and facing) as sheet.png
-  fishlock state-hash --fixture NAME --seed N --step S
+  fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM]
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
   fishlock calibrate [--secs N] alignment grid on every monitor (takes over displays)
   fishlock smoke [--secs N]     savers on invisible windows, prints CPU and memory use (invisible; safe to run)
@@ -58,13 +60,20 @@ fn parse_secs(args: &[String], default: f64) -> Result<f64> {
     Ok(secs)
 }
 
-/// `--hour H`: light hour, finite and within 0..=24; noon by default.
-fn parse_hour(args: &[String]) -> Result<f64> {
-    let h = parse_opt::<f64>(args, "--hour")?.unwrap_or(12.0);
+/// `--hour H`: light hour, finite and within 0..=24 if given.
+fn parse_hour(args: &[String]) -> Result<Option<f64>> {
+    let Some(h) = parse_opt::<f64>(args, "--hour")? else { return Ok(None) };
     if !h.is_finite() || !(0.0..=24.0).contains(&h) {
         return Err(anyhow!("--hour {h}: must be a finite number from 0 to 24"));
     }
-    Ok(h)
+    Ok(Some(h))
+}
+
+/// `--now YYYY-MM-DDTHH:MM`: the local time at step 0.
+fn parse_now_arg(args: &[String]) -> Result<Option<LocalClock>> {
+    let Some(v) = opt(args, "--now")? else { return Ok(None) };
+    let t = parse_now(&v).ok_or_else(|| anyhow!("--now {v}: want YYYY-MM-DDTHH:MM, a real local date and minute"))?;
+    Ok(Some(LocalClock::at(t)))
 }
 
 /// `--visitor whale|turtle` with its `--progress P` (finite, 0..=1, default 0.5, only with a visitor).
@@ -106,15 +115,20 @@ pub fn render_png(args: &[String]) -> Result<()> {
     let seed: u64 = parse_opt(args, "--seed")?.unwrap_or(7);
     let secs = parse_secs(args, 30.0)?;
     let hour = parse_hour(args)?;
+    let step = (secs * STEP_HZ as f64) as u64;
     let renderer = opt(args, "--renderer")?.unwrap_or_else(|| "pixel".into());
     let out = PathBuf::from(opt(args, "--out")?.unwrap_or_else(|| "target/render".into()));
     let visitor = parse_visitor(args)?;
+    let clock = parse_now_arg(args)?;
+    if clock.is_some() && visitor.is_some() {
+        return Err(anyhow!("--now with --visitor: --visitor draws without the calendar"));
+    }
+    let hour = hour.or_else(|| clock.as_ref().and_then(|c| c.light_hour(step))).unwrap_or(12.0);
     let (monitors, cfg) = layout(args)?;
     let world = World::build(&monitors, &cfg);
-    let step = (secs * STEP_HZ as f64) as u64;
     let sim = match visitor {
         Some((kind, p)) => Sim::with_forced_visit(world.clone(), seed, step, kind, p),
-        None => Sim::new(world.clone(), seed, step),
+        None => Sim::with_clock(world.clone(), seed, step, clock.unwrap_or_default()),
     };
     std::fs::create_dir_all(&out)?;
     let mut frames = Vec::new();
@@ -141,9 +155,10 @@ pub fn state_hash(args: &[String]) -> Result<()> {
     let (m, c) = fixtures::by_name(&name).ok_or_else(|| anyhow!("unknown fixture {name}"))?;
     let seed: u64 = parse_opt(args, "--seed")?.ok_or_else(|| anyhow!("--seed required"))?;
     let step: u64 = parse_opt(args, "--step")?.ok_or_else(|| anyhow!("--step required"))?;
+    let clock = parse_now_arg(args)?.unwrap_or_default();
     println!(
         "{:016x}",
-        Sim::new(World::build(&m, &c), seed, step).state.hash()
+        Sim::with_clock(World::build(&m, &c), seed, step, clock).state.hash()
     );
     Ok(())
 }
@@ -729,6 +744,20 @@ mod tests {
         }
         assert!(USAGE.contains("--hour H"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn now_is_checked_and_documented() {
+        let out = std::env::temp_dir().join("fishlock-cli-now").display().to_string();
+        let out = out.as_str();
+        assert!(render_png(&a(&["--fixture", "tiny", "--secs", "0", "--now", "2026-12-24T22:00", "--out", out])).is_ok());
+        for bad in ["2026-13-01T00:00", "x"] {
+            let e = render_png(&a(&["--fixture", "tiny", "--secs", "0", "--now", bad, "--out", out])).unwrap_err();
+            assert!(e.to_string().contains("--now"), "{e}");
+        }
+        let e = render_png(&a(&["--fixture", "tiny", "--secs", "0", "--now", "2026-12-24T22:00", "--visitor", "whale", "--out", out])).unwrap_err();
+        assert!(e.to_string().contains("--visitor draws without the calendar"), "{e}");
+        assert!(USAGE.contains("--now"));
     }
 
     #[test]
