@@ -7,6 +7,8 @@ use super::plants::Env;
 use crate::sim::State;
 
 mod ghost;
+mod seahorses;
+mod starfish;
 
 #[cfg(test)]
 use ghost::GHOST_PORTHOLE;
@@ -16,9 +18,33 @@ pub(super) fn after_details(c: &mut Canvas, e: &Env, state: &State) {
     ghost::glass(c, e, state);
 }
 
+/// Right after the kelp, before the advent baubles: the starfish (drawn here, not with the piece overlays, because
+/// boulders stand among the plants and a broad-leaf or kelp would hide it), then the seahorses on their stem.
+pub(super) fn after_kelps(c: &mut Canvas, e: &Env, state: &State) {
+    starfish::draw(c, e, state);
+    seahorses::draw(c, e, state);
+}
+
 /// With the other halos, last: the ghost light's halo.
 pub(super) fn after_halos(c: &mut Canvas, e: &Env, state: &State) {
     ghost::halo(c, e, state);
+}
+
+/// A 3-tone sprite cell: `d`ark, `b`ase, `l`ight of `tones`, `e` the eye, `c` the extra colour; anything else is empty.
+fn tone(ch: u8, tones: [u32; 3], eye: u32, extra: u32) -> Option<u32> {
+    match ch {
+        b'd' => Some(tones[0]),
+        b'b' => Some(tones[1]),
+        b'l' => Some(tones[2]),
+        b'e' => Some(eye),
+        b'c' => Some(extra),
+        _ => None,
+    }
+}
+
+/// Puts one sprite cell lit by its row's depth, as the plants are (off-canvas cells are skipped).
+fn put(c: &mut Canvas, e: &Env, x: i32, y: i32, col: u32) {
+    e.pl(c, f64::from(x), f64::from(y), hex(col));
 }
 
 /// Is an 11:11 window on? The calendar's detail wins on its piece for that minute (spec 3.1).

@@ -106,6 +106,7 @@ fn on_screen(f: &Frame, x0: f64, x1: f64) -> bool {
 
 /// Rows the mockup sinks things below the first ground row (`g()` adds 2).
 const SINK: i32 = 2;
+pub(in crate::render::pixel) use boulder::top_run;
 
 /// Paints the pieces, boulders and corals of `scene` that lie on this screen, after the terrain.
 pub fn paint(canvas: &mut Canvas, f: &Frame, light: &Light, terrain: &Terrain, scene: &Scene) {
@@ -118,7 +119,7 @@ pub fn paint(canvas: &mut Canvas, f: &Frame, light: &Light, terrain: &Terrain, s
     for rock in [false, true] {
         for b in &scene.boulders {
             if b.x.is_finite() && b.rx.is_finite() && on_screen(f, b.x - b.rx, b.x + b.rx) {
-                let (ax, ay) = (f.u(b.x).floor() as i32, f.first_row(b.base_y(terrain)));
+                let (ax, ay) = boulder::anchor(f, terrain, b);
                 let ground = |x: i32| f.first_row(terrain.ground(f.col_x(ax + x))) - ay;
                 let mut pen = Pen::new(canvas, f, light, ax, ay);
                 if rock {

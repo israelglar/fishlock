@@ -299,6 +299,30 @@ fn every_coral_stays_inside_its_bounds() {
 }
 
 #[test]
+fn a_boulders_top_run_is_its_top_rock_cell_in_each_crown_column() {
+    let r = rig("docked", 3);
+    let x = r.spot(0, 80.0, 60.0).unwrap();
+    let t = r.level(x, 80.0);
+    for (i, (rx, ry)) in [(11.0, 8.0), (16.0, 14.0), (22.0, 24.0)].into_iter().enumerate() {
+        let b = Boulder { x, rx: rx * PX, ry: ry * PX, seed: 1000 + i as u64 };
+        let sc = Scene { boulders: vec![b], ..Scene::default() };
+        let Shot { frame: f, .. } = shot(&r, &t, 0, &sc, NO_PROPS);
+        let light = Light::at(12.0);
+        let mut alone = Canvas::new(f.w, f.h);
+        paint(&mut alone, &f, &light, &t, &sc);
+        let run = top_run(&f, &t, &b);
+        // 0.6 rx each side, in this screen's cells.
+        let want = 2 * (0.6 * (b.rx / f.kx).ceil()).floor() as usize + 1;
+        assert_eq!(run.len(), want, "boulder {i}");
+        assert!(run.windows(2).all(|p| p[1].0 == p[0].0 + 1), "boulder {i}: columns not consecutive");
+        for &(cx, cy) in &run {
+            assert_ne!(alone.get(cx, cy), 0, "boulder {i}: crown cell ({cx},{cy}) is not drawn");
+            assert_eq!(alone.get(cx, cy - 1), 0, "boulder {i}: ({cx},{}) above the crown is drawn", cy - 1);
+        }
+    }
+}
+
+#[test]
 fn boulders_fill_their_ellipse_and_stay_inside_it() {
     let r = rig("docked", 3);
     let x = r.spot(0, 80.0, 60.0).unwrap();

@@ -151,6 +151,7 @@ impl PixelRenderer {
             jelly::jellies(&mut cur, &env, &state.jellies);
             plants::broad_leaves(&mut cur, &env, &state.plants);
             plants::kelps(&mut cur, &env, &state.plants);
+            residents::after_kelps(&mut cur, &env, state);
             events::advent(&mut cur, &env, state);
             creatures::eels(&mut cur, &env, &state.eels);
             plants::anemones(&mut cur, &env, &state.scene.anemones);

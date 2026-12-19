@@ -1,12 +1,15 @@
 use super::ghost::level;
+use super::seahorses::rows;
+use super::starfish::spot;
 use super::*;
 use crate::calendar::{LocalClock, Window};
 use crate::render::pixel::events::tests::{canvas, differing};
 use crate::render::pixel::plants::tests::{vp_of, with_env, world_of};
-use crate::render::pixel::props::wreck;
+use crate::render::pixel::plants::{stem, KELP_REACH};
+use crate::render::pixel::props::{anchor, place, top_run, wreck};
 use crate::render::pixel::PixelRenderer;
 use crate::render::{Framebuffer, Renderer};
-use crate::sim::{Picks, ResidentKind, Sim, STEP_HZ};
+use crate::sim::{Picks, ResidentKind, Residents, Sim, STEP_HZ};
 use crate::world::World;
 use std::sync::Arc;
 
@@ -120,4 +123,104 @@ fn incremental_equals_full_through_the_ghost_light() {
     let p = first.state.scene.pieces[ghost.piece];
     let ranges = [(w.start_step - 3, w.start_step + 50), (flicker - 3, flicker + 6), (w.end_step - 50, w.end_step + 3)];
     assert_eq!(incremental_equals_full(&world, NIGHT, &ranges, |e| e.sees(p.x, p.footprint().0 / 2.0 + 10.0)), 3, "the wreck is on one screen");
+}
+
+fn without_residents(state: &State) -> State {
+    let mut s = state.clone();
+    let mut scene = (*s.scene).clone();
+    scene.residents = Residents::default();
+    s.scene = Arc::new(scene);
+    s
+}
+
+#[test]
+fn the_starfish_spot_stays_on_the_crown_and_crosses_it_once() {
+    for n in 1..40usize {
+        let run: Vec<(i32, i32)> = (0..n as i32).map(|x| (x, 0)).collect();
+        for from_left in [false, true] {
+            let ks: Vec<usize> = (0..=100).map(|p| spot(&run, f64::from(p) / 100.0, from_left).unwrap()).collect();
+            let (lo, hi) = if n >= 7 { (3, n - 4) } else { (n / 2, n / 2) };
+            assert!(ks.iter().all(|&k| (lo..=hi).contains(&k)), "n {n}: {ks:?}");
+            assert_eq!((ks[0], ks[100]), if from_left { (lo, hi) } else { (hi, lo) }, "n {n}");
+            assert!(ks.windows(2).all(|p| if from_left { p[1] >= p[0] } else { p[1] <= p[0] }), "n {n}");
+        }
+    }
+    assert_eq!(spot(&[], 0.5, true), None);
+}
+
+#[test]
+fn seahorse_heads_turn_one_at_a_time() {
+    let turns = [Window { start_step: 10, end_step: 20 }, Window { start_step: 40, end_step: 50 }];
+    let turned = |step, k| rows(&turns, step, k)[1] != rows(&[], step, k)[1];
+    assert!(turned(10, 0) && !turned(10, 1));
+    assert!(!turned(45, 0) && turned(45, 1));
+    assert!(!turned(25, 0) && !turned(25, 1) && !turned(20, 0));
+}
+
+#[test]
+fn residents_draw_only_near_themselves_and_on_their_own_screen() {
+    let world = world_of("docked");
+    // 370 s: inside the first ghost window.
+    let on = sim_at(&world, 370 * STEP_HZ).state;
+    let off = without_residents(&on);
+    let r = &on.scene.residents;
+    let (Some(star), Some(sea), Some(ghost)) = (r.starfish, r.seahorses.as_ref(), r.ghost.as_ref()) else { panic!("seed {SEED}: {:?}", r.kinds()) };
+    assert!(super::ghost::level(&ghost.glows, on.local_step) > 0.0);
+    let mut seen = [0usize; 3];
+    for i in 0..world.screens.len() {
+        let diff = differing(&canvas(&world, i, &on, NIGHT), &canvas(&world, i, &off, NIGHT));
+        // Where each resident may draw on this screen, in canvas cells.
+        let boxes = with_env(&on, &vp_of(&world, i), |_, e| {
+            let mut out = Vec::new();
+            if let Some(b) = on.scene.boulders.get(star.boulder).filter(|b| e.sees(b.x, b.rx + 10.0)) {
+                let run = top_run(e.f, e.terrain, b);
+                let (x0, x1) = (run.iter().map(|c| c.0).min().unwrap_or(0), run.iter().map(|c| c.0).max().unwrap_or(0));
+                let top = run.iter().map(|c| c.1).min().unwrap_or(0);
+                let bottom = run.iter().map(|c| c.1).max().unwrap_or(0);
+                out.push((0, x0 - 4, x1 + 4, top - 6, bottom + 1));
+            }
+            if let Some(p) = on.plants.get(sea.plant).filter(|p| e.sees(p.x, KELP_REACH)) {
+                let s = stem(e, p);
+                let mid = s.base - (sea.at * p.height / e.f.ky).round() as i32;
+                let reach = (KELP_REACH / e.f.kx).ceil() as i32 + 6;
+                out.push((1, e.col_round(p.x) - reach, e.col_round(p.x) + reach, mid - 8, mid + 8));
+            }
+            if let Some(p) = on.scene.pieces.get(ghost.piece).filter(|p| e.sees(p.x, p.footprint().0 / 2.0 + 10.0)) {
+                let (ax, ay) = anchor(e.f, e.terrain, p);
+                let cells: Vec<(i32, i32)> = wreck::glass()[GHOST_PORTHOLE].iter().map(|&c| place(ax, ay, p.flip, c)).collect();
+                let (x0, x1) = (cells.iter().map(|c| c.0).min().unwrap_or(0), cells.iter().map(|c| c.0).max().unwrap_or(0));
+                let (y0, y1) = (cells.iter().map(|c| c.1).min().unwrap_or(0), cells.iter().map(|c| c.1).max().unwrap_or(0));
+                out.push((2, x0 - 6, x1 + 6, y0 - 6, y1 + 6));
+            }
+            out
+        });
+        for &(x, y) in &diff {
+            let in_box: Vec<usize> = boxes.iter().filter(|b| (b.1..=b.2).contains(&x) && (b.3..=b.4).contains(&y)).map(|b| b.0).collect();
+            assert!(!in_box.is_empty(), "screen {i}: ({x},{y}) changed away from every resident; boxes {boxes:?}");
+            for k in in_box {
+                seen[k] += 1;
+            }
+        }
+    }
+    assert!(seen.iter().all(|&n| n >= 5), "starfish, seahorses, ghost changed {seen:?} cells");
+}
+
+#[test]
+fn incremental_equals_full_through_a_seahorse_turn_and_a_starfish_pose() {
+    let world = world_of("docked");
+    let first = sim_at(&world, 0).state;
+    let r = &first.scene.residents;
+    let (Some(star), Some(sea)) = (r.starfish, r.seahorses.clone()) else { panic!("seed {SEED}: {:?}", r.kinds()) };
+    // The whole first turn window: a head turns, the pair bobs (every 2.5 s), the head turns back.
+    let w = sea.turns[0];
+    let px = first.plants[sea.plant].x;
+    let turns = [(w.start_step - 3, w.end_step + 3)];
+    let n = incremental_equals_full(&world, 12.0, &turns, |e| e.sees(px, KELP_REACH));
+    assert!(n >= turns.len(), "no screen shows the kelp");
+    // The starfish raises its arm at 90 s and lowers it at 180 s.
+    let pose = super::starfish::POSE_SECS * STEP_HZ;
+    let b = first.scene.boulders[star.boulder];
+    let poses = [(pose - 3, pose + 3), (2 * pose - 3, 2 * pose + 3)];
+    let n = incremental_equals_full(&world, 12.0, &poses, |e| e.sees(b.x, b.rx + 10.0));
+    assert!(n >= poses.len(), "no screen shows the boulder");
 }

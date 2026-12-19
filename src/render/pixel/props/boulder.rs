@@ -5,9 +5,10 @@
 use super::buried::Foot;
 use super::Pen;
 use crate::noise::{bayer, hash2, n1};
-use crate::render::pixel::frame::PX;
+use crate::render::pixel::frame::{Frame, PX};
 use crate::render::pixel::ground::{rock_c, MOSS, ROCK};
 use crate::sim::Boulder;
+use crate::terrain::Terrain;
 
 /// Rows below the base line rock may still show, when the ground falls away under an edge.
 const DEEPEST: i32 = 12;
@@ -21,8 +22,12 @@ struct Outline {
 
 impl Outline {
     fn new(p: &Pen, b: &Boulder) -> Outline {
+        Outline::of(p.f, b)
+    }
+
+    fn of(f: &Frame, b: &Boulder) -> Outline {
         // In this screen's own cell size (1.39-1.48 mm), rounded up: a cell is half a pixel off its centre line, and the placement counts on `holds`.
-        Outline { rx: (b.rx / p.f.kx).ceil().max(1.0) as i32, ry: (b.ry / p.f.ky).ceil().max(1.0) as i32 + 1, s: (b.seed % 997) as i32 }
+        Outline { rx: (b.rx / f.kx).ceil().max(1.0) as i32, ry: (b.ry / f.ky).ceil().max(1.0) as i32 + 1, s: (b.seed % 997) as i32 }
     }
 
     /// The silhouette goes straight down below its base line, as far as the sand lets it show.
@@ -36,6 +41,20 @@ impl Outline {
         let on = |x: &i32| self.inside(*x, 0.0);
         Foot { x0: (-self.rx..=self.rx).find(on).unwrap_or(-self.rx), x1: (-self.rx..=self.rx).rev().find(on).unwrap_or(self.rx), seed: self.s }
     }
+}
+
+/// The canvas cell a boulder's local cells hang from: its centre column, on its base row.
+pub fn anchor(f: &Frame, terrain: &Terrain, b: &Boulder) -> (i32, i32) {
+    (f.u(b.x).floor() as i32, f.first_row(b.base_y(terrain)))
+}
+
+/// The boulder's crown on this canvas: the top rock cell of each column within 0.6 rx of its centre, left to right,
+/// in canvas cells (the steep flanks left out). `draw` puts moss on each of them; a neighbour or a coral may cover some.
+pub fn top_run(f: &Frame, terrain: &Terrain, b: &Boulder) -> Vec<(i32, i32)> {
+    let o = Outline::of(f, b);
+    let (ax, ay) = anchor(f, terrain, b);
+    let reach = (0.6 * f64::from(o.rx)).floor() as i32;
+    (-reach..=reach).filter_map(|x| (-o.ry..0).find(|&y| o.inside(x, f64::from(y))).map(|y| (ax + x, ay + y))).collect()
 }
 
 /// The sand heaped against the boulder. Drawn for every boulder before any rock, so where two
