@@ -47,3 +47,5 @@
 - The fast-forward gate (`tests/budget.rs`, 0.5 s) can fail at 0.6 s on battery with other jobs running; the older binaries are as slow then.
 - To find `pub` items nobody uses, compile the crate as one binary in a scratch copy: rustc then reports them.
 - In `layout.toml` the first matching profile wins and the top-level `[[screen]]` list comes first, so a `[[layout]]` block added for a desk it already covers is ignored.
+- Advent cost, `docked` seeds 1-6 (mean / worst %): Dec 24 22:00 vs no clock: screen 0 4.378/11.03 vs 4.377/11.03, screen 1 6.498/15.46 vs 6.449/15.26, screen 2 7.803/20.99 vs 7.803/20.99; Dec 19 12:00: 3.878/9.03, 6.300/14.92, 7.542/18.39 vs 3.878/9.03, 6.291/14.86, 7.542/18.39. Only the biggest screen (1) pays, at most 0.05 points mean.
+- `render-png --now` sets the local time at step 0; to find the crab, diff two renders a day apart (Dec 23 vs 24 noon): the only changes are the hat (10 cells) and one bauble + star.

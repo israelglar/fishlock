@@ -44,8 +44,20 @@ i3 $mod+Escape / xss-lock
 monitors compute the same tank and show one continuous picture. The sim is deterministic: same
 epoch, seed and layout give the same state on every screen.
 
-Other variables: `FISHLOCK_HOUR` (force the light, 0-24), `FISHLOCK_CONFIG` (layout file path),
+Other variables: `FISHLOCK_HOUR` (force the light, 0-24), `FISHLOCK_NOW` (local time at the lock's step 0,
+`YYYY-MM-DDTHH:MM`; the light follows it unless `FISHLOCK_HOUR` is set), `FISHLOCK_CONFIG` (layout file path),
 `FISHLOCK_BLANK_TIMEOUT` and `FISHLOCK_BIN` (lock script only).
+
+## Calendar events
+
+The tank follows the date. So far (phase 01):
+
+- Dec 1-24: one bauble a day on the tallest kelp of the biggest screen (all 24 from the 24th, kept to the 26th). They glow at night.
+- Dec 24-26: a star tops the kelp, and the crab wears a Santa hat.
+
+More to come: New Year, the full moon, birthdays, 11:11. Design: `docs/superpowers/specs/2026-12-19-calendar-events-design.md`.
+
+To see it: `fishlock render-png --now 2026-12-24T22:00`.
 
 ## Setups and layouts
 
@@ -90,9 +102,9 @@ EDID, or a mirrored screen).
 | Command | Does | Safe while you work? |
 |---|---|---|
 | `fishlock monitors` | Monitors, EDID keys, layout source, profile draft | yes |
-| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--visitor whale\|turtle [--progress P]] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
+| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM] [--visitor whale\|turtle [--progress P]] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
 | `fishlock render-png --sheet [--out DIR]` | Every fish species, frame and facing as `sheet.png` | yes |
-| `fishlock state-hash --fixture NAME --seed N --step S` | Hash of the sim state (determinism, fast-forward time) | yes |
+| `fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM]` | Hash of the sim state (determinism, fast-forward time) | yes |
 | `fishlock smoke [--secs N]` | Savers on invisible windows; prints CPU and memory; fails on a dead or frozen saver | yes |
 | `fishlock preview [--secs N]` | Fullscreen windows on every monitor | **no, takes over the displays** |
 | `fishlock calibrate [--secs N]` | Alignment grid on every monitor | **no, takes over the displays** |
@@ -153,6 +165,8 @@ cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bi
 - Timings drift between runs (0.22 s and 0.33 s, same replay). Compare with `fishlock.prev` before blaming a change.
 - DisplayLink CPU is not measured yet. `smoke` uses invisible windows, so it leaves out DisplayLink and the compositor.
   See `docs/manual-checklist.md`.
+- The UTC offset is measured once per lock, so a DST change during a lock shifts events by an hour until the next lock.
+- `render-png --visitor` refuses `--now` (a forced visit is drawn without the calendar).
 
 ## Documents
 
