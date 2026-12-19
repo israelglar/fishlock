@@ -38,3 +38,30 @@ fn new_year_fireworks_are_the_same_in_two_processes() {
     assert_eq!(a, hash_with("7", "3000", &["--now", "2027-01-01T00:02"]));
     assert_ne!(a, hash("7", "3000"));
 }
+
+#[test]
+fn moon_spawning_and_eleven_are_the_same_in_two_processes() {
+    use fishlock::calendar::{parse_now, LocalClock};
+    use fishlock::sim::Sim;
+    use fishlock::world::World;
+
+    // the full moon night, and 11:11 falling inside segment 0
+    for now in ["2026-11-24T22:00", "2026-06-15T11:10"] {
+        let a = hash_with("7", "3000", &["--now", now]);
+        assert_eq!(a, hash_with("7", "3000", &["--now", now]), "{now}");
+        assert_ne!(a, hash("7", "3000"), "{now}");
+    }
+
+    // coral spawning: a seed whose segment 0 has an episode three evenings after the full moon
+    let now = "2026-11-27T21:00";
+    let (m, c) = fishlock::fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    let clock = LocalClock::at(parse_now(now).unwrap());
+    let seed = (1..50u64)
+        .find(|&s| !Sim::with_clock(world.clone(), s, 3000, clock.clone()).state.scene.events.spawns.is_empty())
+        .expect("some seed in 1..50 spawns");
+    let seed = seed.to_string();
+    let a = hash_with(&seed, "3000", &["--now", now]);
+    assert_eq!(a, hash_with(&seed, "3000", &["--now", now]));
+    assert_ne!(a, hash(&seed, "3000"));
+}

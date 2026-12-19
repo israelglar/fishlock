@@ -9,4 +9,4 @@ pub mod schedule;
 pub use fireworks::{fireworks, Burst, Spark};
 pub use moon::{moonlight, nearest_full};
 pub use clock::{civil_from_days, days_from_civil, parse_now, Date, LocalClock, DAY};
-pub use schedule::{schedule, Advent, Events};
+pub use schedule::{schedule, Advent, Events, Window};

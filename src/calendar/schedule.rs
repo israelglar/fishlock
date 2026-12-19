@@ -1,10 +1,10 @@
 //! Per-segment event schedule: what the calendar asks of this segment's scene. Built once in
 //! `new_scene`, after plants and fish, from the clock and the segment; stored in `Scene::events`.
 //! Empty events add nothing to the scene's hash, so an ordinary day is exactly the old tank.
-use super::clock::{Date, LocalClock};
+use super::clock::{Date, LocalClock, DAY};
 use super::fireworks::{fireworks, Burst};
 use crate::terrain::Terrain;
-use crate::sim::{fnv, Plant, PlantKind, SEGMENT_STEPS};
+use crate::sim::{fnv, Plant, PlantKind, Scene, SEGMENT_STEPS, STEP_HZ};
 use crate::world::World;
 
 /// The advent kelp: `plant` indexes `State::plants`.
@@ -13,6 +13,19 @@ pub struct Advent {
     pub plant: usize,
     pub baubles: u8,
     pub star: bool,
+}
+
+/// Steps local to the segment (0..SEGMENT_STEPS), like `Visit::start_step`. End exclusive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub start_step: u64,
+    pub end_step: u64,
+}
+
+impl Window {
+    pub fn contains(&self, step: u64) -> bool {
+        (self.start_step..self.end_step).contains(&step)
+    }
 }
 
 /// What the calendar adds to one segment's scene; empty on an ordinary day.
@@ -25,6 +38,10 @@ pub struct Events {
     pub bursts: Vec<Burst>,
     /// 0..1 extra moonlight, constant for the segment.
     pub moon: f64,
+    /// Coral spawning episodes.
+    pub spawns: Vec<Window>,
+    /// The 11:11 and 23:11 minutes inside this segment.
+    pub elevens: Vec<Window>,
 }
 
 impl Events {
@@ -59,6 +76,17 @@ impl Events {
             fnv(h, 0x4d4f_4f4e);
             fnv(h, self.moon.to_bits());
         }
+        for (tag, ws) in [(0x5350_4157u64, &self.spawns), (0x1111, &self.elevens)] {
+            if ws.is_empty() {
+                continue;
+            }
+            fnv(h, tag);
+            fnv(h, ws.len() as u64);
+            for w in ws {
+                fnv(h, w.start_step);
+                fnv(h, w.end_step);
+            }
+        }
     }
 }
 
@@ -89,10 +117,30 @@ fn tree(world: &World, plants: &[Plant]) -> Option<usize> {
 }
 
 /// The calendar events of `segment`, dated at the segment's start; empty without a clock.
-pub fn schedule(clock: &LocalClock, world: &World, terrain: &Terrain, plants: &[Plant], vents: &[f64], scene_seed: u64, segment: u64) -> Events {
+pub fn schedule(clock: &LocalClock, world: &World, terrain: &Terrain, plants: &[Plant], scene: &Scene, scene_seed: u64, segment: u64) -> Events {
     let Some(date) = clock.date_at(segment.saturating_mul(SEGMENT_STEPS)) else { return Events::default() };
     let advent = advent_for(date).and_then(|(baubles, star)| Some(Advent { plant: tree(world, plants)?, baubles, star }));
-    Events { advent, hat: date.m == 12 && (24..=26).contains(&date.d), bursts: fireworks(clock, world, terrain, vents, scene_seed, segment), moon: super::moon::moonlight(clock, segment) }
+    Events { advent, hat: date.m == 12 && (24..=26).contains(&date.d), bursts: fireworks(clock, world, terrain, &scene.vents, scene_seed, segment),
+        moon: super::moon::moonlight(clock, segment),
+        spawns: super::moon::spawns(clock, !scene.corals.is_empty(), scene_seed, segment),
+        elevens: elevens(clock, segment),
+    }
+}
+
+/// The local minutes 11:11 and 23:11 inside `segment`, clipped to it (spec 3.5).
+pub fn elevens(clock: &LocalClock, segment: u64) -> Vec<Window> {
+    let Some(l0) = clock.secs_at(segment.saturating_mul(SEGMENT_STEPS)) else { return Vec::new() };
+    let len = (SEGMENT_STEPS / STEP_HZ) as i64;
+    let mut out = Vec::new();
+    for day in l0.div_euclid(DAY)..=(l0 + len).div_euclid(DAY) {
+        for m in [11 * 3600 + 11 * 60, 23 * 3600 + 11 * 60] {
+            let (a, b) = ((day * DAY + m).max(l0), (day * DAY + m + 60).min(l0 + len));
+            if a < b {
+                out.push(Window { start_step: (a - l0) as u64 * STEP_HZ, end_step: (b - l0) as u64 * STEP_HZ });
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -117,7 +165,7 @@ mod tests {
         let st = new_scene(&w, 1, 0);
         let plants = &st.plants;
         assert!(plants.iter().any(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp)), "docked seed 1 has no kelp: pick another seed");
-        let count = |m, d| schedule(&noon(m, d), &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).advent.map(|a| (a.baubles, a.star));
+        let count = |m, d| schedule(&noon(m, d), &w, &st.terrain, plants, &st.scene, st.scene_seed, 0).advent.map(|a| (a.baubles, a.star));
         assert_eq!(count(11, 30), None);
         assert_eq!(count(12, 1), Some((1, false)));
         assert_eq!(count(12, 19), Some((19, false)));
@@ -134,7 +182,7 @@ mod tests {
         let st = new_scene(&w, 1, 0);
         let plants = &st.plants;
         for (d, want) in [(23, false), (24, true), (25, true), (26, true), (27, false)] {
-            assert_eq!(schedule(&noon(12, d), &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).hat, want, "Dec {d}");
+            assert_eq!(schedule(&noon(12, d), &w, &st.terrain, plants, &st.scene, st.scene_seed, 0).hat, want, "Dec {d}");
         }
     }
 
@@ -145,8 +193,8 @@ mod tests {
         let plants = &st.plants;
         // 23:50 on Nov 30: segment 0 is November, segment 1 starts on Dec 1 at 00:20
         let c = LocalClock::at(days_from_civil(2026, 11, 30) * DAY + 23 * 3600 + 50 * 60);
-        assert!(schedule(&c, &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).advent.is_none());
-        assert_eq!(schedule(&c, &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 1).advent.map(|a| a.baubles), Some(1));
+        assert!(schedule(&c, &w, &st.terrain, plants, &st.scene, st.scene_seed, 0).advent.is_none());
+        assert_eq!(schedule(&c, &w, &st.terrain, plants, &st.scene, st.scene_seed, 1).advent.map(|a| a.baubles), Some(1));
     }
 
     #[test]
@@ -163,7 +211,7 @@ mod tests {
             for seed in 0..50u64 {
                 let st = new_scene(&w, seed, 0);
         let plants = &st.plants;
-                let Some(a) = schedule(&noon(12, 19), &w, &st.terrain, plants, &st.scene.vents, st.scene_seed, 0).advent else {
+                let Some(a) = schedule(&noon(12, 19), &w, &st.terrain, plants, &st.scene, st.scene_seed, 0).advent else {
                     assert!(!plants.iter().any(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp)), "{name} {seed}");
                     continue;
                 };
@@ -206,8 +254,25 @@ mod tests {
         let plain = Sim::new(w.clone(), 7, 3000).state.hash();
         assert_eq!(Sim::with_clock(w.clone(), 7, 3000, LocalClock::none()).state.hash(), plain);
         assert_eq!(Sim::with_clock(w.clone(), 7, 3000, noon(6, 15)).state.hash(), plain);
+        let full = Sim::with_clock(w.clone(), 7, 3000, noon(11, 24));
+        assert_eq!(full.state.scene.events.moon, 1.0);
+        assert_ne!(full.state.hash(), plain);
         assert_ne!(Sim::with_clock(w.clone(), 7, 3000, noon(12, 19)).state.hash(), plain);
         assert_ne!(Sim::with_clock(w.clone(), 7, 3000, noon(12, 19)).state.hash(),
                    Sim::with_clock(w, 7, 3000, noon(12, 20)).state.hash());
+    }
+
+    #[test]
+    fn eleven_eleven_is_one_minute_twice_a_day() {
+        let at = |h: i64, m: i64, sec: i64| LocalClock::at(days_from_civil(2026, 6, 15) * DAY + h * 3600 + m * 60 + sec);
+        let w = |a, b| vec![Window { start_step: a, end_step: b }];
+        assert_eq!(elevens(&at(11, 0, 0), 0), w(19800, 21600));
+        assert_eq!(elevens(&at(23, 0, 0), 0), w(19800, 21600));
+        assert_eq!(elevens(&at(11, 10, 30), 0), w(900, 2700));
+        assert_eq!(elevens(&at(11, 11, 30), 0), w(0, 900));
+        assert!(elevens(&at(12, 0, 0), 0).is_empty());
+        assert!(elevens(&at(0, 0, 0), 0).is_empty());
+        assert_eq!(elevens(&at(10, 41, 0), 1), w(0, 1800));
+        assert!(elevens(&LocalClock::none(), 0).is_empty());
     }
 }
