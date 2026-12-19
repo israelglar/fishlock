@@ -1,7 +1,7 @@
 # fishlock — calendar events (surprises, batch 1)
 
 Date: 2026-12-19
-Status: design approved by the user in chat; spec review pending
+Status: design approved by the user in chat; spec review approved (2 rounds); awaiting the user's read
 Extends `2026-11-06-fishlock-design.md` and `2026-12-17-rich-tank-design.md`. Anything not changed here still holds.
 
 ## Goal
@@ -28,7 +28,7 @@ of them. Batches 2 and 3 apply it; batch 1 is driven by the date.
 | Where events come from | A pure calendar module builds each segment's event schedule when its scene is built, like `Scene::visits` |
 | Clock input | The saver passes the local UTC offset, measured once at start, into the sim. The sim never reads a clock |
 | Drawing | Everything except the heart is drawn as a pure function of the schedule and the step: no new sim state |
-| Heart | The only event that moves fish, so it goes through steering and `State::hash` |
+| Heart | The only event that moves fish. The schedule fixes only its time; placement and fish are chosen in the sim when it starts, kept in `State` and hashed |
 | Birthdays | Local file `~/.config/fishlock/dates.toml`, never in git. No names on screen |
 | Advent | One bauble per day from Dec 1, 24 by Dec 24, kept to Dec 26; Santa hat Dec 24–26 |
 | New Year | Bursts all of Jan 1, a big show 00:00–00:05 |
@@ -49,7 +49,8 @@ pub struct LocalClock {
 ```
 
 - Built outside the sim (in `daylight.rs`, which already calls `localtime_r`) and handed to
-  `Sim::new`. All savers of one lock read the same epoch, TZ and file, so they agree.
+  `Sim::new`. When the epoch is 0 (`smoke`, `preview` without `fishlock-lock`), the offset is
+  measured at the current time instead, since 1970's offset can differ by an hour. All savers of one lock read the same epoch, TZ and file, so they agree.
 - `LocalClock::none()` means "no events". Tests, `state-hash` and `render-png` use it unless told
   otherwise, so existing hashes and snapshots stay as they are.
 - Local wall time of step `s` = `epoch_ns / 1e9 + utc_offset + s / 30`, converted to a civil date
@@ -63,7 +64,8 @@ pub struct LocalClock {
 - `FISHLOCK_NOW=2026-12-24T21:00` sets the local wall time of step 0. Events follow it; the light
   follows it too unless `FISHLOCK_HOUR` is set. Bad values are ignored with a warning.
 - `render-png --now 2026-12-24T21:00` does the same offscreen (and uses `dates.toml` only with
-  `--dates PATH`, so renders do not depend on the user's private file).
+  `--dates PATH`, so renders do not depend on the user's private file). With `--now` the light
+  follows that time unless `--hour` is given; without `--now`, `--hour` keeps its default of 12.
 - `state-hash --now ...` likewise.
 - `FISHLOCK_DATES` sets the path of the dates file (like `FISHLOCK_CONFIG`).
 
@@ -80,10 +82,13 @@ entries are skipped, the rest are used. Feb 29 birthdays fall on Feb 28 in other
 
 ## 2. Schedule (`src/calendar/schedule.rs`)
 
-`schedule(clock, world, terrain, scene, scene_seed, segment) -> Events`, called from `new_scene`
-after the scene is placed and before fish spawn. Pure function. Its RNG lane is new and unique
-(the lane test covers it). Stored in `Scene::events` and added to `Scene::hash_into`, so two
-dates give two hashes.
+`schedule(clock, world, terrain, scene, plants, scene_seed, segment) -> Events`, called from
+`new_scene` **after** `place_plants`, `population::spawn` and `bottom::spawn` (advent needs the kelp in
+`state.plants`), and before `Scene` is wrapped in its `Arc`: the scene is built mutable, plants and
+fish spawn from it, `scene.events` is set, then it is wrapped. Pure function. Its RNG lane is new
+and unique (the lane test covers it). Stored in `Scene::events` and added to `Scene::hash_into`,
+so two dates give two hashes. **Empty events write nothing to the hash** (no length, no tag), so an
+event-free date gives exactly today's hashes and snapshots.
 
 ```rust
 pub struct Events {
@@ -92,9 +97,10 @@ pub struct Events {
     pub moon: f64,                     // 0..1 extra moonlight, constant for the segment
     pub spawns: Vec<Window>,           // coral spawning episodes
     pub bursts: Vec<Burst>,            // firework bursts: step, vent x, palette seed
-    pub heart: Option<Heart>,          // window, school id, outline points in mm
+    pub heart: Option<Window>,         // gather start .. hold end; the rest is decided in the sim
     pub elevens: Vec<Window>,          // 11:11 and 23:11 minutes inside this segment
 }
+/// Steps local to the segment (0..SEGMENT_STEPS), like `Visit::start_step`. End exclusive.
 pub struct Window { pub start_step: u64, pub end_step: u64 }
 ```
 
@@ -128,7 +134,8 @@ date at the segment's start.
 - **Coral spawning:** on the 3rd, 4th and 5th local dates after the local date of the full moon
   instant, between 20:00 and 24:00 local. Each segment overlapping that window has a 50% chance of
   one episode of 3 minutes, starting at a random step inside the window (and inside the segment,
-  ending by its end). Pink and white egg dots (1 art pixel) leave the corals, rise slowly with a
+  ending by its end). If less than 3 minutes of the window fall inside the segment, that segment
+  gets no episode. Pink and white egg dots (1 art pixel) leave the corals, rise slowly with a
   slight wobble and fade near the surface. Positions are a pure function of (episode, egg index,
   step). At most 120 eggs on screen across the tank.
 
@@ -145,19 +152,37 @@ date at the segment's start.
 
 ### 3.4 Birthday heart
 
-- On a local date in `dates.toml`, each segment gets one heart window at a random time (never in
-  the first 20 s or the last 30 s). Several lock segments in a day give "a few times that day".
-- The school: the largest school (tetra or silver) with at least 8 fish. None: no heart.
-- The heart: a heart curve with points spaced evenly along it, one per fish. Its width is 120 mm,
-  shrunk to fit the chosen screen with a 15 mm margin. Centre on the largest visible screen that
-  the school's home covers; every outline point must be open water (`Water` table, not `solid`).
-  No such placement after a bounded search: no heart.
-- Phases: **gather** 3 s (each fish steers to its point; points assigned by angle round the school
-  centre so paths do not cross), **hold** 5 s (pinned to the point with a small wobble, facing kept),
-  **scatter** (normal schooling resumes). A fish that cannot reach its point in time just joins late.
-- Sim: during gather and hold the heart force replaces schooling and separation for those fish only;
-  home limits still apply. State hash covers it through the scene (schedule) and the fish state it
-  changes. Fast-forward cost must stay inside the 0.5 s gate.
+- On a local date in `dates.toml`, each segment gets one heart window at a random time (gather
+  start never in the first 20 s; hold end at least 30 s before the segment ends). Several lock
+  segments in a day give "a few times that day".
+- The schedule fixes only the window. Everything else is decided **in the sim at gather start**,
+  from the fish positions at that step, and stored in a new `State::heart: Option<HeartRun>`
+  (centre, width, and the list of (fish index, outline point) pairs). It gets a line in
+  `State::hash` (None writes nothing, as `crab` does) and in `every_field_of_the_state_is_in_the_hash`,
+  and is cleared when the hold ends. The renderer reads it too: during the hold the participants'
+  tails beat slowly and their facing stays put.
+- **Who:** the schooling species (tetra or silver) with more fish in the tank. Participants are the
+  fish of that species within reach of their point, at most 30, nearest first. Reach is per fish,
+  with a margin for slowing down and going round rock: 0.7 × 4 × its cruise × 6 s (about 230 mm for
+  a tetra). Fewer than 12: no heart this window (`State::heart` stays None).
+- **Where:** a heart curve, 90 mm wide (shrunk to fit with a 15 mm margin), fully inside one
+  screen's visible area and inside every participant's home; every outline point open water
+  (`Water` table, not `solid`). Candidates: a 7 × 5 grid of centres on each screen. Pick the one with
+  the most fish of that species within reach; ties go to the larger screen. No valid centre: no heart.
+- **Points:** spaced evenly along the curve, one per participant, assigned once at gather start by
+  angle round the participants' centre (so paths do not cross) and never reassigned.
+- **Motion:** participants leave the normal rules for the run: no schooling, separation or
+  wander, no speed floor, no climb cap.
+  - **Gather, 6 s:** each fish steers to its point, at up to 4 × its cruise speed (about
+    54 mm/s for a tetra, so the reach is about 300 mm). It slows on arrival.
+  - **Hold, 5 s:** each fish sits on its point with a wobble of at most 1 mm and keeps its facing.
+  - **Scatter:** the run ends and normal movement resumes, each fish starting at cruise speed away
+    from the centre.
+  - Terrain, `solid` and home limits still apply. A fish that is late just arrives late.
+- Reach (0.7) and the 12-fish minimum are the knobs to tune if the "hearts form" target misses.
+- At 90 mm wide the outline is about 300 mm long: 12–30 tetras (about 21 mm long) put a fish every
+  10–25 mm, enough to read as a heart. Checked on renders in stage 3 before tuning anything else.
+- Fast-forward with a heart must stay inside the 0.5 s gate.
 
 ### 3.5 11:11
 
@@ -169,6 +194,12 @@ date at the segment's start.
 ## 4. Rendering
 
 - `Renderer::draw` keeps its signature; the events reach the renderer through `state.scene.events`.
+- Moonlight: `Light::at(hour, moon)`. The renderer's light cache (today keyed on the hour's bits in
+  `render/pixel/mod.rs`) is keyed on (hour, moon), so a segment change that flips the moon rebuilds
+  the light and backdrop.
+- 11:11 details: set pieces live in the static backdrop, so each detail is overdrawn on the dynamic
+  canvas from the piece's art-space geometry in `render/pixel/props/{temple,wreck,chest,arch}.rs`
+  (exposed for this). The chest overlay is written so batch 2's chest lid can reuse it.
 - New file `src/render/pixel/events.rs` draws baubles, star, hat, eggs, fireworks and 11:11
   details. Draw order: baubles and star with the plants, hat with the crab, eggs after plankton,
   fireworks and 11:11 glints last (self-lit, over everything but the glows).
@@ -191,8 +222,10 @@ date at the segment's start.
   50 seeds).
 - **Fireworks:** Jan 1 schedules gaps of 3–6 min; 00:00–00:05 bursts at every vent; every particle
   stays inside the tank.
-- **Heart:** all fixtures × 50 seeds on a birthday: when a heart is scheduled every outline point is
-  open water on one screen; after gather, at least 80% of the school is within 3 mm of its point.
+- **Heart:** all fixtures × 50 seeds on a birthday: whenever `State::heart` is set, every outline
+  point is open water on one screen and inside every participant's home; at the end of gather at
+  least 80% of participants are within 3 mm of their point; through the hold they stay within 1 mm;
+  `State::heart` is None after the hold. Hearts form in at least 80% of seeds on `docked` and `row3`.
 - **Determinism:** `state-hash --now` equal across processes; two different dates give different
   hashes; an event-free date gives today's hash.
 - **Render:** incremental equals full redraw on an event day; snapshots unchanged (no events).
