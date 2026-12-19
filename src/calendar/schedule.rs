@@ -117,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn the_date_is_the_segment_start_s() {
+    fn the_date_is_the_segment_start() {
         let w = world_of("docked");
         let plants = new_scene(&w, 1, 0).plants;
         // 23:50 on Nov 30: segment 0 is November, segment 1 starts on Dec 1 at 00:20
@@ -128,7 +128,6 @@ mod tests {
 
     #[test]
     fn the_tree_is_the_tallest_kelp_on_the_biggest_screen() {
-        // `max_by` keeps the last of equal maxima (docked's two externals): test and code agree on that.
         for name in fixtures::scene_worlds() {
             let w = world_of(name);
             let big = w.screens.iter().filter(|s| !s.mirror)

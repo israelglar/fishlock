@@ -2,7 +2,7 @@
 
 | phase | file | status | commit | notes |
 |---|---|---|---|---|
-| 01 | 01-advent.md | done | 69cda0b | commit of the cost-recording step; docs commit follows it. Not installed |
+| 01 | 01-core-advent.md | done | 69cda0b | commit of the cost-recording step; docs commit follows it. Not installed |
 | 02 | | todo | | |
 | 03 | | todo | | |
 
