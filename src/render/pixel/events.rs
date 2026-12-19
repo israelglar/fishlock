@@ -113,7 +113,7 @@ pub(super) fn advent_glows(c: &mut Canvas, e: &Env, state: &State) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::render::pixel) mod tests {
     use super::*;
     use crate::calendar::{days_from_civil, Events, LocalClock, DAY};
     use crate::render::pixel::plants::tests::{vp_of, with_env, world_of};
@@ -127,7 +127,7 @@ mod tests {
     }
 
     /// What `draw` leaves on the canvas of screen `i` of `world` (before upscaling).
-    fn canvas(world: &World, i: usize, state: &State, hour: f64) -> Canvas {
+    pub(in crate::render::pixel) fn canvas(world: &World, i: usize, state: &State, hour: f64) -> Canvas {
         let vp = vp_of(world, i);
         let mut r = PixelRenderer::default();
         r.prepare(world, &vp);
@@ -135,7 +135,7 @@ mod tests {
         r.prev.clone().expect("canvas")
     }
 
-    fn differing(a: &Canvas, b: &Canvas) -> Vec<(i32, i32)> {
+    pub(in crate::render::pixel) fn differing(a: &Canvas, b: &Canvas) -> Vec<(i32, i32)> {
         (0..a.h).flat_map(|y| (0..a.w).map(move |x| (x, y))).filter(|&(x, y)| a.get(x, y) != b.get(x, y)).collect()
     }
 

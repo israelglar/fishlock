@@ -2,6 +2,7 @@ pub mod backdrop;
 pub mod canvas;
 pub mod creatures;
 mod events;
+mod fireworks;
 pub mod fish;
 pub mod frame;
 pub mod glow;
@@ -154,6 +155,7 @@ impl PixelRenderer {
             plants::tufts(&mut cur, &env, &state.plants);
             creatures::bubbles(&mut cur, &env, &state.bubbles, state.time());
             plankton::draw(&mut cur, &env, &self.specks);
+            fireworks::fireworks(&mut cur, &env, state);
             glow::glows(&mut cur, &env, &state.scene, &lures);
             events::advent_glows(&mut cur, &env, state);
         }
