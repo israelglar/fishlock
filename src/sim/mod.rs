@@ -2,6 +2,7 @@
 mod bottom;
 mod depth;
 mod floor_plan;
+mod heart;
 mod jelly;
 mod place;
 mod plants;
@@ -15,6 +16,7 @@ mod visitors;
 mod water;
 
 pub use bottom::{Crab, Eel};
+pub use heart::{HEART_GATHER_STEPS, HEART_HOLD_STEPS};
 pub use jelly::Jelly;
 pub use place::{Piece, PieceKind, Scene};
 pub use plants::{Plant, PlantKind, SWAY};
