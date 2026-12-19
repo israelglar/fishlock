@@ -1,6 +1,7 @@
 pub mod backdrop;
 pub mod canvas;
 pub mod creatures;
+mod elevens;
 mod events;
 mod fireworks;
 mod spawning;
@@ -144,6 +145,7 @@ impl PixelRenderer {
             let env = plants::Env { f: &frame, light, terrain: &state.terrain, t: state.plant_time() };
             visit(&mut cur, &env, state, VisitorKind::Whale);
             creatures::far_fish(&mut cur, &env, &self.shoals);
+            elevens::details(&mut cur, &env, state);
             jelly::jellies(&mut cur, &env, &state.jellies);
             plants::broad_leaves(&mut cur, &env, &state.plants);
             plants::kelps(&mut cur, &env, &state.plants);
@@ -162,6 +164,7 @@ impl PixelRenderer {
             fireworks::fireworks(&mut cur, &env, state);
             glow::glows(&mut cur, &env, &state.scene, &lures);
             events::advent_glows(&mut cur, &env, state);
+            elevens::halos(&mut cur, &env, state);
         }
         let bounds = fb.bounds();
         let mut out = Vec::new();
