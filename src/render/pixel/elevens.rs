@@ -10,13 +10,12 @@ use crate::rng::mix;
 use crate::sim::{Piece, PieceKind, State};
 use std::collections::BTreeSet;
 
-/// Doorway colour and its strength at the lintel and at the floor.
+/// The doorway's light: a warm halo pooled on the temple floor (the canvas's dithered glow, like
+/// every other light in the tank): its height above the doorway's floor row, radius in cells, strength.
 const DOOR: u32 = 0xffcf7a;
-const DOOR_A: (f32, f32) = (0.26, 0.58);
-/// Local rows of the doorway: the lintel's underside and the floor.
+const DOOR_GLOW: (i32, i32, f64) = (6, 30, 0.7);
 /// Share of the doorway's strength left in full daylight.
-const DOOR_DAY: f32 = 0.5;
-const DOOR_ROWS: (i32, i32) = (-69, -2);
+const DOOR_DAY: f64 = 0.5;
 /// The lit porthole's glass, its halo radius and strength.
 const PORTHOLE: u32 = 0xffd66b;
 const PORTHOLE_HALO: (i32, u32, f64) = (5, 0xffc861, 0.5);
@@ -66,13 +65,16 @@ pub(super) fn details(c: &mut Canvas, e: &Env, state: &State) {
         let (ax, ay) = anchor(e.f, e.terrain, p);
         match p.kind {
             PieceKind::Temple => {
-                // By day the same warm tint turns the water muddy: weaker, full from dusk on.
-                let day = DOOR_DAY + (1.0 - DOOR_DAY) * e.light.night.clamp(0.0, 1.0);
-                for (x, y) in temple::doorway() {
-                    let k = (y - DOOR_ROWS.0) as f32 / (DOOR_ROWS.1 - DOOR_ROWS.0) as f32;
-                    let (cx, cy) = place(ax, ay, p.flip, (x, y));
-                    c.blend(cx, cy, hex(DOOR), (DOOR_A.0 + (DOOR_A.1 - DOOR_A.0) * k.clamp(0.0, 1.0)) * day);
-                }
+                // By day the same warm light turns the water muddy: weaker, full from dusk on.
+                let day = DOOR_DAY + (1.0 - DOOR_DAY) * f64::from(e.light.night.clamp(0.0, 1.0));
+                let cells = temple::doorway();
+                let (Some(x0), Some(x1), Some(floor)) =
+                    (cells.iter().map(|c| c.0).min(), cells.iter().map(|c| c.0).max(), cells.iter().map(|c| c.1).max())
+                else {
+                    continue;
+                };
+                let (cx, cy) = place(ax, ay, p.flip, ((x0 + x1) / 2, floor - DOOR_GLOW.0));
+                c.glow(cx, cy, DOOR_GLOW.1, hex(DOOR), DOOR_GLOW.2 * day);
             }
             PieceKind::Wreck => {
                 for cell in porthole(p.seed) {
@@ -203,7 +205,9 @@ mod tests {
                             let (ax, ay) = anchor(e.f, e.terrain, p);
                             let (w, h) = p.footprint();
                             let half = (w / 2.0 / e.f.kx).ceil() as i32;
-                            (p.kind, ax - half - 8, ax + half + 8, ay - (h / e.f.ky).ceil() as i32 - 8, ay + 2)
+                            // The doorway's halo spills out onto the sand in front of the temple.
+                            let below = if p.kind == PieceKind::Temple { DOOR_GLOW.1 } else { 2 };
+                            (p.kind, ax - half - 8, ax + half + 8, ay - (h / e.f.ky).ceil() as i32 - 8, ay + below)
                         })
                         .collect()
                 });
