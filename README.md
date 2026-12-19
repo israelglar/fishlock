@@ -92,16 +92,22 @@ block above with `date = "03-14"`. Find S with the schedule (the heart lasts 11 
 Small creatures and details that are easy to miss. Every scene picks two or three of ten kinds from the ones it can
 hold (flounder, octopus, starfish, seahorses, chest lid, hermit crab, cleaner station, baby fish, ghost light, bubble
 ring). The pick depends only on the tank and the scene seed, never on the date. Each one acts only in short windows, so
-you catch it now and then. So far three draw:
+you catch it now and then. So far five draw:
 
 - Starfish: crosses the crown of one boulder over the 30 minutes, a little at a time.
 - Seahorses: a pair with their tails round a kelp stem, almost still, one turning now and then.
 - Ghost light: at night (21-04) a pale green glow in one wreck porthole for 15-30 s, with one flicker. Not during 11:11.
+- Chest lid: every 5-12 minutes the lid lifts a dark crack for under 2 s and burps one big bubble. Not during 11:11
+  (the 11:11 lid uses the same overlay, `elevens::chest_lid`).
+- Bubble ring: every 3-8 minutes a vent blows a flat ring that rises, widens and sways, and pops under the surface or
+  at the top of its screen.
 
-The other seven are picked and planned but not drawn yet (phases 02-04), so a tank shows 0-3 residents for now.
+The other five (flounder, octopus, hermit crab, cleaner station, baby fish) are picked and planned but not drawn yet
+(phases 03-04), so a tank shows 0-3 residents for now.
 `fishlock residents --fixture docked --seed 1` prints what a scene picked and when each one acts. Force kinds with
-`--resident starfish --resident seahorses --resident ghost` on `render-png` and `state-hash`; `--no-residents` gives the
-tank of before the residents. Example: `fishlock render-png --fixture docked --seed 1 --secs 370 --hour 23 --resident ghost`.
+`--resident lid --resident ring` (any kind name) on `render-png` and `state-hash`; `--no-residents` gives the
+tank of before the residents. Examples: `fishlock render-png --fixture docked --seed 1 --secs 370 --hour 23 --resident ghost`; the lid open with its
+bubble just out, `--secs 384.6 --resident lid --resident ring`; a ring, `--secs 495.5` with the same flags.
 
 Design: `docs/superpowers/specs/2026-12-19-hidden-residents-design.md`.
 

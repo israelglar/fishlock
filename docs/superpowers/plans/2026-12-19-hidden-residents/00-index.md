@@ -81,6 +81,21 @@ Phase 01 (core, starfish, seahorses, ghost light) departs from or adds to the sp
 
 Phase 01 installs (table above: `yes`).
 
+## Phase 02 deviations from the spec
+
+Details in `02-lid-ring.md` "Decisions".
+
+- Ring: a 3-row oval outline (faint far arc, one cell each side, near arc), widths 6, 8, 10 cells stepping at a third
+  and two thirds of its rise, not "6 wide, 2 tall" (with 2 rows there is no hole). Its rise is the shorter of "to the pop
+  height" and 12 s at 25 mm/s, so on the laptop it pops after about 6-7 s.
+- Pop height (ring and lid bubble): `max(surface + POP_DEPTH, the screen's visible top + the sprite)`, so the sprite
+  pops whole. Both draw only on the screen whose canvas holds the anchor's ground row (the screen above never shows them).
+- Lid bubble: the vent bubbles' 4 x 4 size-3 sprite (`creatures::bubble_cells`, split out of `bubbles`), starting with
+  its bottom row on the crack's middle cell, so for about 0.2 s it lies over the raised lid (it squeezes out); kept after
+  looking.
+- Neither the lid bubble nor the ring checks cliff walls (sim bubbles pop inside one); not measured, judged rare.
+- The ring is drawn during 11:11 (it is not a piece detail); the lid and its bubble are not.
+
 ## Ground rules (every task)
 
 - **Displays:** free to run: `cargo build|test`, `render-png`, `state-hash`, `monitors`, `smoke`. **Never** run
