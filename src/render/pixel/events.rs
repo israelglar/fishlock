@@ -16,9 +16,11 @@ const HIGH: f64 = 0.95;
 const BAUBLES: [(u32, u32, u32); 3] = [(0xff7a7a, 0xc8283a, 0x7a1020), (0xfff0a0, 0xe8b030, 0x8a6010), (0xffffff, 0xc8d0dc, 0x707a8a)];
 const STAR: u32 = 0xffe066;
 const STAR_CORE: u32 = 0xfffbe0;
+/// A five-point pixel star round its centre cell: tip, shoulders, arms, body, two legs.
+const STAR_CELLS: [(i32, i32); 14] = [(0, -2), (-1, -1), (0, -1), (1, -1), (-2, 0), (-1, 0), (0, 0), (1, 0), (2, 0), (-1, 1), (0, 1), (1, 1), (-1, 2), (1, 2)];
 /// Night glow: halo radius (cells) and strength, full from `NIGHT_FULL` night amount.
 const BAUBLE_HALO: (i32, f64) = (4, 0.45);
-const STAR_HALO: (i32, f64) = (7, 0.6);
+const STAR_HALO: (i32, f64) = (9, 0.7);
 const NIGHT_FROM: f64 = 0.3;
 const NIGHT_FULL: f64 = 0.5;
 
@@ -62,7 +64,7 @@ pub(super) fn cells(e: &Env, p: &Plant, s: &Stem, a: crate::calendar::Advent) ->
     }
     if a.star {
         let (x, y) = star_cell(e, p, s);
-        for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+        for (dx, dy) in STAR_CELLS {
             out.push((x + dx, y + dy, if dx == 0 && dy == 0 { STAR_CORE } else { STAR }));
         }
     }
@@ -85,8 +87,9 @@ pub(super) fn advent(c: &mut Canvas, e: &Env, state: &State) {
 }
 
 fn star_cell(e: &Env, p: &Plant, s: &Stem) -> (i32, i32) {
-    let top = s.base - s.rows - 2;
-    (stem_left(e, p, s, top + 2) + s.w / 2, top)
+    // Centre 3 rows above the tip, so the legs stand just over it.
+    let top = s.base - s.rows - 3;
+    (stem_left(e, p, s, top + 3) + s.w / 2, top)
 }
 
 /// At night: the halos only, drawn with the other glows, over everything like the coral's.
