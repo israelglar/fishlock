@@ -5,9 +5,45 @@
 | 01 | 01-core-advent.md | done | 69cda0b | commit of the cost-recording step; docs commit follows it. installed 2026-12-19 |
 | 02 | 02-new-year.md | done | 5ccb2bf | commit of the cost-recording step; docs commit follows it. installed 2026-12-19 |
 | 03 | 03-moon-eleven.md | done | 617a35e | last code commit; docs commit follows it. installed 2026-12-19 |
-| 04 | 04-birthday-heart.md | in-progress | | |
+| 04 | 04-birthday-heart.md | done | d063de4 | commit of the cost-recording step; docs commit follows it. installed: pending |
 
 ## Handover (newest first)
+
+### Phase 04 (2026-12-19) → controller
+
+- What exists: `src/calendar/dates.rs` (`dates.toml` parsing, 64 KiB cap, `toml::Table`), `LocalClock::birthdays` /
+  `with_birthdays`, the heart's window in the schedule (`Events::heart`), `src/sim/heart.rs` (planning, `fit`, untangle,
+  gather / hold / scatter) and `State::heart: Option<HeartRun>` (hashed), the renderer's slow tails in the hold,
+  `--dates PATH` on `render-png` and `state-hash` (needs `--now`), `FISHLOCK_DATES`, `daylight::load_birthdays`.
+- Deviations (all in `00-index.md` "Phase 04 deviations"): spec multipliers instead of its millimetres (cap 4 x cruise,
+  reach about 580 mm), a clear-line rule (to the centre and to each fish's own point), candidates ranked by what `fit`
+  keeps, even counts only, least-swimming tie-break, 45 mm floor, untangle, window on one date, tetra on ties,
+  `HOLD_BEAT` exactly 1/3, settle turn, `--dates` needs `--now`, 64 KiB cap, non-regular files never opened, no
+  birthdays without a real UTC offset.
+- Cost (`docked`, seeds 1-6 whose segment-0 heart forms, ten seconds from one second before the gather; mean / worst damage %;
+  `cargo test --release --test cost -- --ignored --nocapture record_heart`):
+
+  | case | screen | with clock mean / worst | no clock mean / worst |
+  |---|---|---|---|
+  | heart noon (Mar 14 12:00) | 0 | 3.496 / 9.96 | 3.965 / 10.49 |
+  | heart noon | 1 | 5.869 / 14.51 | 6.157 / 15.32 |
+  | heart noon | 2 | 6.860 / 18.72 | 7.384 / 18.72 |
+  | heart 22:00 | 0 | 3.967 / 11.74 | 4.437 / 12.09 |
+  | heart 22:00 | 1 | 6.021 / 14.91 | 6.311 / 15.63 |
+  | heart 22:00 | 2 | 7.128 / 20.75 | 7.650 / 20.75 |
+
+  The heart is cheaper than the free-swimming tank (the held fish barely move: less damage).
+- Budget (release, `cargo test --release --test budget -- --nocapture`): a segment with a heart fast-forwards in 0.194 s
+  (docked seed 1) and 0.135 s (row3 seed 2); a full segment with 67 fish 0.214 s / 0.162 s; limit 0.5 s.
+- Event-free check: `render-png --fixture docked --seed 1..3` byte-identical to the installed phase-03 binary
+  (`~/.cargo/bin/fishlock`); `row3 --seed 1,2 --now 2026-12-24T22:00` identical too.
+- Look verdict (controller): all four renders read as hearts (dip and tip visible, fish evenly round it) by day and night;
+  26-fish hearts crowd the top lobes (fish overlap) but still read; nothing tuned.
+- **Renders for Israel:** `~/.cache/fishlock-renders/phase04/` — `1-docked-seed1-noon-gather-hold-scatter.png` (26 fish;
+  each image is three crops: 3 s before the hold, mid-hold, 4.5 s later after the scatter), `2-docked-seed6-night-...`
+  (26 fish, by the temple), `3-row3-seed2-noon-18fish.png`, `4-docked-seed4-night-18fish.png`; raw crops and the render
+  script in `raw/`. Dates file used: a temp file with `[[birthday]] date = "03-14"`.
+- Next step, the controller's: gate (clippy counts, Opus review), `scripts/install.sh`, push.
 
 ### Phase 03 (2026-12-19) → phase 04
 

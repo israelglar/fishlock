@@ -46,11 +46,12 @@ epoch, seed and layout give the same state on every screen.
 
 Other variables: `FISHLOCK_HOUR` (force the light, 0-24), `FISHLOCK_NOW` (local time at the lock's step 0,
 `YYYY-MM-DDTHH:MM`; the light follows it unless `FISHLOCK_HOUR` is set), `FISHLOCK_CONFIG` (layout file path),
+`FISHLOCK_DATES` (path of the dates file, like `FISHLOCK_CONFIG`; default `~/.config/fishlock/dates.toml`),
 `FISHLOCK_BLANK_TIMEOUT` and `FISHLOCK_BIN` (lock script only).
 
 ## Calendar events
 
-The tank follows the date. So far (phases 01-03):
+The tank follows the date. So far (phases 01-04):
 
 - Dec 1-24: one bauble a day on the tallest kelp of the biggest screen (all 24 from the 24th, kept to the 26th). They glow at night.
 - Dec 24-26: a star tops the kelp, and the crab wears a Santa hat.
@@ -62,12 +63,29 @@ The tank follows the date. So far (phases 01-03):
 - Every day at 11:11 and 23:11, for one minute: the temple doorway glows, one wreck porthole lights up, the chest lid opens
   a crack with a gold glint, and the arch moss sparkles (pieces that are in the scene; clearest at night).
 
-More to come: birthdays (phase 04). Design: `docs/superpowers/specs/2026-12-19-calendar-events-design.md`.
+- On a local date listed in the dates file (a birthday): a few times a day, at a random time in some half hours, the
+  tetras or the silvers (whichever the tank has more of, at least 12) rush from up to about half a metre away to a heart
+  of fish, 90 mm wide, on one screen, hold it for 5 s with slow tails and a slight bob, and scatter. The whole thing lasts
+  11 s. No name is ever drawn or logged. Setups too small to hold 12 fish of one kind in reach (one laptop) never show one.
+
+The dates file (`~/.config/fishlock/dates.toml`, or `$FISHLOCK_DATES`) is private and not in git:
+
+```toml
+[[birthday]]
+date = "03-14"        # MM-DD, required
+name = "..."          # optional, for your own reference; never drawn, never logged
+```
+
+A missing file is silent; a bad entry gets one warning line and is skipped. Feb 29 falls on Feb 28 in other years.
+
+Design: `docs/superpowers/specs/2026-12-19-calendar-events-design.md`.
 
 To see it: `fishlock render-png --now 2026-12-24T22:00`, the fireworks with `fishlock render-png --now 2027-01-01T00:02 --secs 2.5`,
 moonlight with `--now 2026-11-24T23:00`, spawning with `--fixture docked --seed 1 --now 2026-11-27T21:00 --secs 530`, 11:11 with
 `--now 2026-06-15T23:11 --secs 20`. `--now` renders take the given time as UTC for the moon (the saver uses the real
 offset), so moon dates can be a few hours off in renders.
+The heart: `fishlock render-png --fixture docked --seed 1 --now 2026-03-14T12:00 --dates FILE --secs S`, where FILE holds the
+block above with `date = "03-14"`. Find S with the schedule (the heart lasts 11 s, and not every segment has one).
 
 ## Setups and layouts
 
@@ -112,9 +130,9 @@ EDID, or a mirrored screen).
 | Command | Does | Safe while you work? |
 |---|---|---|
 | `fishlock monitors` | Monitors, EDID keys, layout source, profile draft | yes |
-| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM] [--visitor whale\|turtle [--progress P]] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
+| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--visitor whale\|turtle [--progress P]] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
 | `fishlock render-png --sheet [--out DIR]` | Every fish species, frame and facing as `sheet.png` | yes |
-| `fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM]` | Hash of the sim state (determinism, fast-forward time) | yes |
+| `fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM [--dates PATH]]` | Hash of the sim state (determinism, fast-forward time) | yes |
 | `fishlock smoke [--secs N]` | Savers on invisible windows; prints CPU and memory; fails on a dead or frozen saver | yes |
 | `fishlock preview [--secs N]` | Fullscreen windows on every monitor | **no, takes over the displays** |
 | `fishlock calibrate [--secs N]` | Alignment grid on every monitor | **no, takes over the displays** |
@@ -176,6 +194,8 @@ cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bi
 - DisplayLink CPU is not measured yet. `smoke` uses invisible windows, so it leaves out DisplayLink and the compositor.
   See `docs/manual-checklist.md`.
 - The UTC offset is measured once per lock, so a DST change during a lock shifts events by an hour until the next lock.
+- `render-png` and `state-hash` ignore the user's `dates.toml` unless `--dates` is given; a missing heart in a render is not a bug.
+- The heart needs 12 tetras or 12 silvers in reach: small setups (one laptop) never show one.
 - `render-png --visitor` refuses `--now` (a forced visit is drawn without the calendar).
 
 ## Documents
