@@ -499,6 +499,8 @@ fn the_hermit_walks_continuously_and_swaps_at_the_spare_shell() {
             assert_eq!(p[0].to, p[1].from, "{name}: legs jump");
         }
         assert_eq!(h.legs[0].start_step, 0);
+        // The legs cover the whole segment: past the last one it would stand still.
+        assert!(h.legs.last().is_some_and(|l| l.end_step >= SEGMENT_STEPS), "{name}: legs end before the segment");
         let mut prev = leg_at(&h.legs, 0).unwrap();
         for step in 0..SEGMENT_STEPS {
             let p = leg_at(&h.legs, step).unwrap();
