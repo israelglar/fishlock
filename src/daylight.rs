@@ -84,27 +84,33 @@ pub fn dates_path_from(var: Option<OsString>, home: Option<OsString>) -> Option<
     var.map(PathBuf::from).or_else(|| home.map(|h| PathBuf::from(h).join(".config/fishlock/dates.toml")))
 }
 
-/// Birthdays in the file at `path` and at most one warning. Missing: none, silently (spec 1). Anything but a regular
-/// file (a FIFO would block `open`) is refused before it is opened.
+/// Birthdays in the file at `path` and at most one warning. Missing: none, silently (spec 1). The file is opened with
+/// `O_NONBLOCK` (a FIFO would block a plain `open`) and refused unless the open handle is a regular file.
 pub fn read_birthdays(path: &Path) -> (Vec<MonthDay>, Option<String>) {
     use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
     let refuse = |w: String| (Vec::new(), Some(w));
     let cannot = |e: std::io::Error| format!("cannot read the dates file ({}); no birthdays", e.kind());
-    match std::fs::metadata(path) {
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path) {
+        Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Vec::new(), None),
         Err(e) => return refuse(cannot(e)),
-        Ok(m) if !m.is_file() => return refuse("dates file is not a regular file; no birthdays".into()),
-        Ok(_) => {}
-    }
-    let file = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(e) => return refuse(cannot(e)),
     };
-    let mut text = String::new();
-    match file.take(DATES_MAX + 1).read_to_string(&mut text) {
-        Ok(n) if n as u64 > DATES_MAX => refuse(format!("dates file is over {DATES_MAX} bytes; no birthdays")),
-        Ok(_) => parse_dates(&text),
-        Err(e) => refuse(cannot(e)),
+    match file.metadata() {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return refuse("dates file is not a regular file; no birthdays".into()),
+        Err(e) => return refuse(cannot(e)),
+    }
+    let mut bytes = Vec::new();
+    if let Err(e) = file.take(DATES_MAX + 1).read_to_end(&mut bytes) {
+        return refuse(cannot(e));
+    }
+    if bytes.len() as u64 > DATES_MAX {
+        return refuse(format!("dates file is over {DATES_MAX} bytes; no birthdays"));
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => parse_dates(&text),
+        Err(_) => refuse("dates file is not valid UTF-8; no birthdays".into()),
     }
 }
 
@@ -254,6 +260,11 @@ mod tests {
         let big = dir.join("big.toml");
         std::fs::write(&big, "#".repeat(DATES_MAX as usize + 10)).unwrap();
         assert!(read_birthdays(&big).1.is_some());
+        // a cut inside a multibyte char (the 64 KiB + 1 read ends mid "é") is the size warning, not an encoding one
+        let cut = dir.join("cut.toml");
+        std::fs::write(&cut, format!("{}{}", "#".repeat(DATES_MAX as usize), "é".repeat(8))).unwrap();
+        let (b, w) = read_birthdays(&cut);
+        assert!(b.is_empty() && w.is_some_and(|w| w.contains("over")), "size warning for a cut multibyte file");
         let not_file = |p: &Path| read_birthdays(p).1.is_some_and(|w| w.contains("not a regular file"));
         assert!(not_file(&dir), "a directory");
         // a FIFO is never opened (opening one blocks until a writer comes)
