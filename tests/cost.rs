@@ -218,3 +218,56 @@ fn record_new_year_cost() {
         }
     }
 }
+
+/// Records (does not gate) what moonlight, coral spawning and the 11:11 details cost, as
+/// `record_new_year_cost` does, each case against the same start steps with no clock.
+/// `cargo test --release --test cost -- --ignored --nocapture record_moon`
+#[test]
+#[ignore = "records numbers, gates nothing"]
+fn record_moon_cost() {
+    use fishlock::sim::SEGMENT_STEPS;
+    let (m, c) = fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    let at = |y: i32, mo: u32, d: u32, h: i64, mi: i64| LocalClock::at(days_from_civil(y, mo, d) * DAY + h * 3600 + mi * 60);
+    let full = at(2026, 11, 24, 22, 0);
+    let spawn = at(2026, 11, 27, 21, 0);
+    let eleven = at(2026, 6, 15, 11, 10);
+    assert_eq!(Sim::with_clock(world.clone(), 1, STARTS[0], full.clone()).state.scene.events.moon, 1.0, "moon must be on");
+    let mut contributed = Vec::new();
+    println!("case       screen | clock mean%  worst% | none mean%  worst%");
+    for (name, hour, clock) in [("full moon", 22.0, full), ("spawning", 21.0, spawn), ("11:11", 11.15, eleven)] {
+        // (seed, start) pairs for this case
+        let mut cases: Vec<(u64, u64)> = Vec::new();
+        for seed in 1..=6u64 {
+            match name {
+                "full moon" => cases.push((seed, STARTS[seed as usize - 1])),
+                "11:11" => cases.push((seed, 1800)),
+                _ => {
+                    for k in 0..6u64 {
+                        let sim = Sim::with_clock(world.clone(), seed, k * SEGMENT_STEPS, clock.clone());
+                        if let Some(w) = sim.state.scene.events.spawns.first() {
+                            cases.push((seed, k * SEGMENT_STEPS + w.start_step + 1800));
+                            contributed.push((seed, k));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if name == "spawning" {
+            println!("spawning contributors (seed, segment): {contributed:?}");
+            assert!(cases.len() >= 3, "too few seeds spawn: {contributed:?}");
+        }
+        for i in 0..world.screens.len() {
+            let (mut a, mut b, mut n) = ((0.0, 0.0f64), (0.0, 0.0f64), 0.0);
+            for &(seed, start) in &cases {
+                let r = run_with(&world, i, seed, start, hour, Crossing::None, clock.clone());
+                a = (a.0 + r.mean, a.1.max(r.worst));
+                let r = run(&world, i, seed, start, hour, Crossing::None);
+                b = (b.0 + r.mean, b.1.max(r.worst));
+                n += 1.0;
+            }
+            println!("{name:10} {i:4} | {:10.3} {:7.2} | {:9.3} {:7.2}", a.0 / n * 100.0, a.1 * 100.0, b.0 / n * 100.0, b.1 * 100.0);
+        }
+    }
+}
