@@ -87,6 +87,24 @@ offset), so moon dates can be a few hours off in renders.
 The heart: `fishlock render-png --fixture docked --seed 1 --now 2026-03-14T12:00 --dates FILE --secs S`, where FILE holds the
 block above with `date = "03-14"`. Find S with the schedule (the heart lasts 11 s, and not every segment has one).
 
+## Hidden residents
+
+Small creatures and details that are easy to miss. Every scene picks two or three of ten kinds from the ones it can
+hold (flounder, octopus, starfish, seahorses, chest lid, hermit crab, cleaner station, baby fish, ghost light, bubble
+ring). The pick depends only on the tank and the scene seed, never on the date. Each one acts only in short windows, so
+you catch it now and then. So far three draw:
+
+- Starfish: crosses the crown of one boulder over the 30 minutes, a little at a time.
+- Seahorses: a pair with their tails round a kelp stem, almost still, one turning now and then.
+- Ghost light: at night (21-04) a pale green glow in one wreck porthole for 15-30 s, with one flicker. Not during 11:11.
+
+The other seven are picked and planned but not drawn yet (phases 02-04), so a tank shows 0-3 residents for now.
+`fishlock residents --fixture docked --seed 1` prints what a scene picked and when each one acts. Force kinds with
+`--resident starfish --resident seahorses --resident ghost` on `render-png` and `state-hash`; `--no-residents` gives the
+tank of before the residents. Example: `fishlock render-png --fixture docked --seed 1 --secs 370 --hour 23 --resident ghost`.
+
+Design: `docs/superpowers/specs/2026-12-19-hidden-residents-design.md`.
+
 ## Setups and layouts
 
 By default fishlock places the screens by itself:
@@ -130,9 +148,10 @@ EDID, or a mirrored screen).
 | Command | Does | Safe while you work? |
 |---|---|---|
 | `fishlock monitors` | Monitors, EDID keys, layout source, profile draft | yes |
-| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--visitor whale\|turtle [--progress P]] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
+| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--visitor whale\|turtle [--progress P]] [--resident NAME]... [--no-residents] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
 | `fishlock render-png --sheet [--out DIR]` | Every fish species, frame and facing as `sheet.png` | yes |
-| `fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM [--dates PATH]]` | Hash of the sim state (determinism, fast-forward time) | yes |
+| `fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents]` | Hash of the sim state (determinism, fast-forward time) | yes |
+| `fishlock residents [--fixture NAME] [--seed N] [--resident NAME]...` | The residents a scene picked, where they are and their windows | yes |
 | `fishlock smoke [--secs N]` | Savers on invisible windows; prints CPU and memory; fails on a dead or frozen saver | yes |
 | `fishlock preview [--secs N]` | Fullscreen windows on every monitor | **no, takes over the displays** |
 | `fishlock calibrate [--secs N]` | Alignment grid on every monitor | **no, takes over the displays** |
@@ -197,6 +216,9 @@ cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bi
 - `render-png` and `state-hash` ignore the user's `dates.toml` unless `--dates` is given; a missing heart in a render is not a bug.
 - The heart needs 12 tetras or 12 silvers in reach: small setups (one laptop) never show one.
 - `render-png --visitor` refuses `--now` (a forced visit is drawn without the calendar).
+- A render shows a resident only if the scene can hold it: `fishlock residents` says which ones it picked; a forced kind it cannot hold is named on stderr.
+- `--no-residents` is the tank of before the residents (tests pin its hashes). Every other render now has 2-3 residents, so old renders of the same seed differ.
+- The ghost light needs `--hour` at night (21-04) and is suppressed during 11:11.
 
 ## Documents
 

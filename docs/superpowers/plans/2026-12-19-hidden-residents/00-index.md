@@ -48,6 +48,39 @@ at the start of its own phase.
 
 **Progress:** `docs/superpowers/progress/2026-12-19-hidden-residents.md`.
 
+## Phase 01 deviations from the spec
+
+Phase 01 (core, starfish, seahorses, ghost light) departs from or adds to the spec in these places. The numbers are in
+`01-core-still.md` ("Decisions" and "Numbers").
+
+- Window span is 1750 s (the segment is 1800 s minus the first 20 and the last 30), not 1770.
+- Flounder: spot 32 mm, ground variation up to 8 mm, 20 mm of water, vents 6 mm off, kelp roots 8 mm from the spot's middle
+  (no rule for broad-leaf and tufts), spots 45-250 mm apart, up to 64 first spots tried. The spec's numbers fitted 1.5%
+  of docked scenes, these fit 14.5%.
+- Starfish: only "no other boulder overlaps it", no coral rule (corals grow on boulders, so none is free). Drawn right
+  after the kelp, before the seahorses and the baubles, not with the piece overlays (plants hid it). Sprite 7 x 5, the
+  backdrop's own squashed starfish shape, not 7 x 7. The arms drop at most one row where the crown falls away.
+- Seahorses: the stem point at 40-60% needs 9 mm of screen above and below and the root `SWAY + 9 mm` from the screen's
+  sides. Each is rigid, hung from the stem at its tail row. Sprite 7 x 14 cells (spec 5 x 11): a 3-cell tube snout, crest,
+  ridged back, belly toward the stem and a 1-cell tail coiled round it, drawn row by row along the stem's bend. The 5 x 11
+  pair read as pods or ducklings.
+- Ghost light: 8 level changes per window (1/3, 2/3, 1 over 1.5 s, the same down, one 3-step flicker), spec said about 7.
+  Halo is (7 cells, 0.7), not (5, 0.45): with the canvas's quadratic falloff the spec's halo only tinted the porthole rim
+  and the light read as a lit square. The porthole cache moved from `elevens` to `wreck::glass()`.
+- Octopus crawl: tries both ends of the den's piece, keeps the shortest route to a rock 40-180 mm beyond it; fits the first
+  gap between peeks that is 10 s longer than itself, starting 5 s in; over 150 s means no crawl.
+- Hermit: walking zone 16 mm off the spare shell, at most 300 legs, `swap_after` always drawn.
+- Cleaner: hosts longest first (then index), first host that fits any free boulder wins. The stop rule is "stop point inside
+  the host's home" (the code checks the point, not the box; `step::confine` keeps the fish centre in its home, so that
+  suffices).
+- Ring: floor vents first, else the chest's vent; the vent's column needs 10 mm of the same stretch each side.
+- Test sizes: picker over every fixture x 200 seeds; date independence 15 seeds (spec 50) x 13 fixtures x 3 clocks.
+- Cost gate covers the drawn kinds only (starfish, seahorses, ghost); phases 02-04 add theirs to `resident_cases`.
+- Deferred to phase 03: `FloorPlan::slots` can return the same x twice, which slightly weights flounder spot draws. Dedup
+  there (`spots.dedup_by` after a stable sort) when the flounder becomes visible, and re-bless snapshots after looking.
+
+Phase 01 installs (table above: `yes`).
+
 ## Ground rules (every task)
 
 - **Displays:** free to run: `cargo build|test`, `render-png`, `state-hash`, `monitors`, `smoke`. **Never** run
