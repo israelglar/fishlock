@@ -13,11 +13,12 @@ use x11rb::connection::Connection as _;
 pub const USAGE: &str = "usage:
   fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
   fishlock monitors             print monitors, EDID keys and a layout.toml profile draft
-  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM] [--renderer pixel|calibrate] [--visitor whale|turtle [--progress P]] [--out DIR]
+  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--renderer pixel|calibrate] [--visitor whale|turtle [--progress P]] [--out DIR]
       --now sets the local time at step 0: calendar events follow it, and the light unless --hour is given
+      --dates reads birthdays from PATH (dates.toml format); without it no dates file is read
       --visitor forces a whale or a turtle across the tank, at P (0..1, default 0.5) of its crossing
   fishlock render-png --sheet [--out DIR]   fish contact sheet (every species, frame and facing) as sheet.png
-  fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM]
+  fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM [--dates PATH]]
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
   fishlock calibrate [--secs N] alignment grid on every monitor (takes over displays)
   fishlock smoke [--secs N]     savers on invisible windows, prints CPU and memory use (invisible; safe to run)
@@ -76,6 +77,19 @@ fn parse_now_arg(args: &[String]) -> Result<Option<LocalClock>> {
     Ok(Some(LocalClock::at(t)))
 }
 
+/// `--now` with the birthdays of `--dates PATH` (a dates.toml), read by the saver's own reader (its cap and warnings).
+/// Nothing reads a dates file without `--dates`, so renders never depend on the user's own file (spec 1).
+fn parse_clock(args: &[String]) -> Result<Option<LocalClock>> {
+    let clock = parse_now_arg(args)?;
+    let Some(path) = opt(args, "--dates")? else { return Ok(clock) };
+    let Some(clock) = clock else { return Err(anyhow!("--dates needs --now: without a date there are no events")) };
+    let file = std::path::Path::new(&path);
+    if !file.is_file() {
+        return Err(anyhow!("--dates {path}: not a readable regular file"));
+    }
+    Ok(Some(clock.with_birthdays(crate::daylight::load_birthdays(file))))
+}
+
 /// `--visitor whale|turtle` with its `--progress P` (finite, 0..=1, default 0.5, only with a visitor).
 fn parse_visitor(args: &[String]) -> Result<Option<(VisitorKind, f64)>> {
     let progress = parse_opt::<f64>(args, "--progress")?;
@@ -119,7 +133,7 @@ pub fn render_png(args: &[String]) -> Result<()> {
     let renderer = opt(args, "--renderer")?.unwrap_or_else(|| "pixel".into());
     let out = PathBuf::from(opt(args, "--out")?.unwrap_or_else(|| "target/render".into()));
     let visitor = parse_visitor(args)?;
-    let clock = parse_now_arg(args)?;
+    let clock = parse_clock(args)?;
     if clock.is_some() && visitor.is_some() {
         return Err(anyhow!("--now with --visitor: --visitor draws without the calendar"));
     }
@@ -155,7 +169,7 @@ pub fn state_hash(args: &[String]) -> Result<()> {
     let (m, c) = fixtures::by_name(&name).ok_or_else(|| anyhow!("unknown fixture {name}"))?;
     let seed: u64 = parse_opt(args, "--seed")?.ok_or_else(|| anyhow!("--seed required"))?;
     let step: u64 = parse_opt(args, "--step")?.ok_or_else(|| anyhow!("--step required"))?;
-    let clock = parse_now_arg(args)?.unwrap_or_default();
+    let clock = parse_clock(args)?.unwrap_or_default();
     println!(
         "{:016x}",
         Sim::with_clock(World::build(&m, &c), seed, step, clock).state.hash()
@@ -759,6 +773,30 @@ mod tests {
         assert!(e.to_string().contains("--visitor draws without the calendar"), "{e}");
         assert!(USAGE.contains("--now"));
         let _ = std::fs::remove_dir_all(out);
+    }
+
+    #[test]
+    fn dates_is_checked_and_documented() {
+        use crate::calendar::MonthDay;
+        let dir = std::env::temp_dir().join(format!("fishlock-cli-dates-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("dates.toml");
+        std::fs::write(&file, "[[birthday]]\ndate = \"03-14\"\nname = \"Zeferino\"\n").unwrap();
+        let (f, out) = (file.to_str().unwrap(), dir.join("out").display().to_string());
+        let clock = parse_clock(&a(&["--now", "2026-03-14T12:00", "--dates", f])).unwrap().unwrap();
+        assert_eq!(clock.birthdays, vec![MonthDay { m: 3, d: 14 }]);
+        assert_eq!(clock.local0, crate::calendar::parse_now("2026-03-14T12:00"));
+        assert!(parse_clock(&a(&["--now", "2026-03-14T12:00"])).unwrap().unwrap().birthdays.is_empty());
+        assert_eq!(parse_clock(&a(&[])).unwrap(), None);
+        let e = parse_clock(&a(&["--dates", f])).unwrap_err();
+        assert!(e.to_string().contains("--dates needs --now"), "{e}");
+        let missing = dir.join("nope.toml");
+        let e = parse_clock(&a(&["--now", "2026-03-14T12:00", "--dates", missing.to_str().unwrap()])).unwrap_err();
+        assert!(format!("{e:#}").contains("--dates"), "{e:#}");
+        assert!(parse_clock(&a(&["--now", "2026-03-14T12:00", "--dates", dir.to_str().unwrap()])).is_err(), "a directory");
+        assert!(render_png(&a(&["--fixture", "tiny", "--secs", "0", "--now", "2026-03-14T12:00", "--dates", f, "--out", out.as_str()])).is_ok());
+        assert!(USAGE.contains("--dates PATH"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
