@@ -1,18 +1,170 @@
-//! Per-segment event schedule.
-use super::clock::LocalClock;
-use crate::sim::Plant;
+//! Per-segment event schedule: what the calendar asks of this segment's scene. Built once in
+//! `new_scene`, after plants and fish, from the clock and the segment; stored in `Scene::events`.
+//! Empty events add nothing to the scene's hash, so an ordinary day is exactly the old tank.
+use super::clock::{Date, LocalClock};
+use crate::sim::{fnv, Plant, PlantKind, SEGMENT_STEPS};
 use crate::world::World;
 
+/// The advent kelp: `plant` indexes `State::plants`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Advent {
+    pub plant: usize,
+    pub baubles: u8,
+    pub star: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Events {}
+pub struct Events {
+    pub advent: Option<Advent>,
+    /// The crab wears the Santa hat.
+    pub hat: bool,
+}
 
 impl Events {
     pub fn is_empty(&self) -> bool {
-        true
+        *self == Events::default()
     }
-    pub fn hash_into(&self, _h: &mut u64) {}
+    pub fn hash_into(&self, h: &mut u64) {
+        if self.is_empty() {
+            return;
+        }
+        match self.advent {
+            Some(a) => {
+                fnv(h, 1);
+                fnv(h, a.plant as u64);
+                fnv(h, u64::from(a.baubles));
+                fnv(h, u64::from(a.star));
+            }
+            None => fnv(h, 0),
+        }
+        fnv(h, u64::from(self.hat));
+    }
 }
 
-pub fn schedule(_clock: &LocalClock, _world: &World, _plants: &[Plant], _segment: u64) -> Events {
-    Events::default()
+/// Baubles and star for a date: Dec 1-24 one per day, 24 on Dec 25-26, the star Dec 24-26.
+fn advent_for(d: Date) -> Option<(u8, bool)> {
+    match (d.m, d.d) {
+        (12, 1..=24) => Some((d.d as u8, d.d == 24)),
+        (12, 25..=26) => Some((24, true)),
+        _ => None,
+    }
+}
+
+/// Tallest kelp rooted on the largest visible screen, else the tallest anywhere.
+fn tree(world: &World, plants: &[Plant]) -> Option<usize> {
+    let big = world.screens.iter().filter(|s| !s.mirror).max_by(|a, b| (a.visible.w * a.visible.h).total_cmp(&(b.visible.w * b.visible.h)));
+    let on_big = |p: &Plant| big.is_some_and(|s| s.visible.contains_x(p.x) && p.base_y >= s.visible.y && p.base_y <= s.visible.bottom());
+    let mut best: Option<(usize, bool, f64)> = None;
+    for (i, p) in plants.iter().enumerate() {
+        if !matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp) {
+            continue;
+        }
+        let key = (on_big(p), p.height);
+        if best.is_none_or(|(_, b, h)| key.0 && !b || key.0 == b && key.1 > h) {
+            best = Some((i, key.0, key.1));
+        }
+    }
+    best.map(|b| b.0)
+}
+
+pub fn schedule(clock: &LocalClock, world: &World, plants: &[Plant], segment: u64) -> Events {
+    let Some(date) = clock.date_at(segment.saturating_mul(SEGMENT_STEPS)) else { return Events::default() };
+    let advent = advent_for(date).and_then(|(baubles, star)| Some(Advent { plant: tree(world, plants)?, baubles, star }));
+    Events { advent, hat: date.m == 12 && (24..=26).contains(&date.d) }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calendar::{days_from_civil, DAY};
+    use crate::fixtures;
+    use crate::sim::{new_scene, PlantKind, Sim, SEGMENT_STEPS};
+    use crate::world::World;
+
+    fn world_of(name: &str) -> World {
+        let (m, c) = fixtures::by_name(name).unwrap();
+        World::build(&m, &c)
+    }
+    fn noon(m: u32, d: u32) -> LocalClock {
+        LocalClock::at(days_from_civil(2026, m, d) * DAY + 12 * 3600)
+    }
+
+    #[test]
+    fn advent_counts_follow_the_date() {
+        let w = world_of("docked");
+        let plants = new_scene(&w, 1, 0).plants;
+        assert!(plants.iter().any(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp)), "docked seed 1 has no kelp: pick another seed");
+        let count = |m, d| schedule(&noon(m, d), &w, &plants, 0).advent.map(|a| (a.baubles, a.star));
+        assert_eq!(count(11, 30), None);
+        assert_eq!(count(12, 1), Some((1, false)));
+        assert_eq!(count(12, 19), Some((19, false)));
+        assert_eq!(count(12, 23), Some((23, false)));
+        assert_eq!(count(12, 24), Some((24, true)));
+        assert_eq!(count(12, 26), Some((24, true)));
+        assert_eq!(count(12, 27), None);
+        assert_eq!(count(6, 15), None);
+    }
+
+    #[test]
+    fn the_hat_is_for_christmas_only() {
+        let w = world_of("docked");
+        let plants = new_scene(&w, 1, 0).plants;
+        for (d, want) in [(23, false), (24, true), (25, true), (26, true), (27, false)] {
+            assert_eq!(schedule(&noon(12, d), &w, &plants, 0).hat, want, "Dec {d}");
+        }
+    }
+
+    #[test]
+    fn the_date_is_the_segment_start_s() {
+        let w = world_of("docked");
+        let plants = new_scene(&w, 1, 0).plants;
+        // 23:50 on Nov 30: segment 0 is November, segment 1 starts on Dec 1 at 00:20
+        let c = LocalClock::at(days_from_civil(2026, 11, 30) * DAY + 23 * 3600 + 50 * 60);
+        assert!(schedule(&c, &w, &plants, 0).advent.is_none());
+        assert_eq!(schedule(&c, &w, &plants, 1).advent.map(|a| a.baubles), Some(1));
+    }
+
+    #[test]
+    fn the_tree_is_the_tallest_kelp_on_the_biggest_screen() {
+        // `max_by` keeps the last of equal maxima (docked's two externals): test and code agree on that.
+        for name in fixtures::scene_worlds() {
+            let w = world_of(name);
+            let big = w.screens.iter().filter(|s| !s.mirror)
+                .max_by(|a, b| (a.visible.w * a.visible.h).total_cmp(&(b.visible.w * b.visible.h))).unwrap();
+            let mut with_tree = 0;
+            for seed in 0..50u64 {
+                let plants = new_scene(&w, seed, 0).plants;
+                let Some(a) = schedule(&noon(12, 19), &w, &plants, 0).advent else {
+                    assert!(!plants.iter().any(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp)), "{name} {seed}");
+                    continue;
+                };
+                with_tree += 1;
+                let p = &plants[a.plant];
+                assert!(matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp));
+                let on = |q: &crate::sim::Plant| big.visible.contains_x(q.x) && q.base_y >= big.visible.y && q.base_y <= big.visible.bottom();
+                let rivals = plants.iter().filter(|q| matches!(q.kind, PlantKind::Kelp | PlantKind::GiantKelp));
+                if rivals.clone().any(on) {
+                    assert!(on(p), "{name} seed {seed}: tree not on the biggest screen");
+                    assert!(rivals.filter(|q| on(q)).all(|q| q.height <= p.height), "{name} seed {seed}: not the tallest");
+                } else {
+                    assert!(rivals.clone().all(|q| q.height <= p.height), "{name} seed {seed}: fallback is not the tallest kelp");
+                }
+            }
+            if ["docked", "row3", "wide-right", "wide-left", "wide-only"].contains(&name) {
+                assert!(with_tree >= 45, "{name}: a tree in only {with_tree} of 50 seeds");
+            }
+        }
+    }
+
+    #[test]
+    fn no_events_leave_the_hash_as_it_was() {
+        let w = world_of("docked");
+        assert!(Sim::new(w.clone(), 7, 3000).state.plants.iter().any(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp)), "docked seed 7 has no kelp: pick another seed");
+        let plain = Sim::new(w.clone(), 7, 3000).state.hash();
+        assert_eq!(Sim::with_clock(w.clone(), 7, 3000, LocalClock::none()).state.hash(), plain);
+        assert_eq!(Sim::with_clock(w.clone(), 7, 3000, noon(6, 15)).state.hash(), plain);
+        assert_ne!(Sim::with_clock(w.clone(), 7, 3000, noon(12, 19)).state.hash(), plain);
+        assert_ne!(Sim::with_clock(w.clone(), 7, 3000, noon(12, 19)).state.hash(),
+                   Sim::with_clock(w, 7, 3000, noon(12, 20)).state.hash());
+        let _ = SEGMENT_STEPS;
+    }
 }
