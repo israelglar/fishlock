@@ -66,9 +66,9 @@ pub fn now_override() -> Option<i64> {
 pub fn clock_from(epoch_ns: u64, now_ns: u64, forced: Option<i64>, offset: Option<i64>) -> LocalClock {
     match forced {
         // The lock's step 0: identical for every saver of the lock.
-        Some(local) if epoch_ns != 0 => LocalClock::at(local),
+        Some(local) if epoch_ns != 0 => LocalClock { utc_offset: offset.unwrap_or(0), ..LocalClock::at(local) },
         // No lock epoch (step 0 is 1970): the forced time is this saver's start.
-        Some(local) => LocalClock::at(local - (now_ns / 1_000_000_000) as i64),
+        Some(local) => LocalClock { utc_offset: offset.unwrap_or(0), ..LocalClock::at(local - (now_ns / 1_000_000_000) as i64) },
         None => LocalClock::from_epoch(epoch_ns, offset.unwrap_or(0)),
     }
 }
@@ -123,7 +123,17 @@ mod tests {
         let e = 1_800_000_000 * 1_000_000_000u64;
         let late = e + 600 * 1_000_000_000;
         assert_eq!(clock_from(e, e, Some(local), Some(0)), LocalClock::at(local));
-        assert_eq!(clock_from(e, late, Some(local), Some(0)), clock_from(e, e, Some(local), Some(3600)));
+        // the start time does not matter; the offset is kept (see the next test)
+        assert_eq!(clock_from(e, late, Some(local), Some(0)).local0, clock_from(e, e, Some(local), Some(3600)).local0);
+    }
+
+    #[test]
+    fn a_forced_clock_keeps_the_measured_offset() {
+        let local = parse_now("2026-12-24T22:00").unwrap();
+        let e = 1_800_000_000 * 1_000_000_000u64;
+        let c = clock_from(e, e, Some(local), Some(3600));
+        assert_eq!(c.utc_offset, 3600);
+        assert_eq!(c.local0, clock_from(e, e, Some(local), Some(0)).local0);
     }
 
     #[test]

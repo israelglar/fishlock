@@ -3,8 +3,10 @@
 //! a function of that, the seed and the step, so every saver of a lock agrees.
 pub mod clock;
 pub mod fireworks;
+pub mod moon;
 pub mod schedule;
 
 pub use fireworks::{fireworks, Burst, Spark};
+pub use moon::{moonlight, nearest_full};
 pub use clock::{civil_from_days, days_from_civil, parse_now, Date, LocalClock, DAY};
 pub use schedule::{schedule, Advent, Events};

@@ -23,6 +23,8 @@ pub struct Events {
     pub hat: bool,
     /// New Year fireworks, sorted by start step.
     pub bursts: Vec<Burst>,
+    /// 0..1 extra moonlight, constant for the segment.
+    pub moon: f64,
 }
 
 impl Events {
@@ -52,6 +54,10 @@ impl Events {
                 }
                 fnv(h, b.seed);
             }
+        }
+        if self.moon != 0.0 {
+            fnv(h, 0x4d4f_4f4e);
+            fnv(h, self.moon.to_bits());
         }
     }
 }
@@ -86,7 +92,7 @@ fn tree(world: &World, plants: &[Plant]) -> Option<usize> {
 pub fn schedule(clock: &LocalClock, world: &World, terrain: &Terrain, plants: &[Plant], vents: &[f64], scene_seed: u64, segment: u64) -> Events {
     let Some(date) = clock.date_at(segment.saturating_mul(SEGMENT_STEPS)) else { return Events::default() };
     let advent = advent_for(date).and_then(|(baubles, star)| Some(Advent { plant: tree(world, plants)?, baubles, star }));
-    Events { advent, hat: date.m == 12 && (24..=26).contains(&date.d), bursts: fireworks(clock, world, terrain, vents, scene_seed, segment) }
+    Events { advent, hat: date.m == 12 && (24..=26).contains(&date.d), bursts: fireworks(clock, world, terrain, vents, scene_seed, segment), moon: super::moon::moonlight(clock, segment) }
 }
 
 #[cfg(test)]

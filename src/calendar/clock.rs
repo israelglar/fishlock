@@ -60,6 +60,8 @@ pub fn parse_now(v: &str) -> Option<i64> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocalClock {
     pub local0: Option<i64>,
+    /// Seconds east of UTC in force at step 0 (0 for `at`): what the moon needs to get back to UTC.
+    pub utc_offset: i64,
 }
 
 impl LocalClock {
@@ -67,15 +69,19 @@ impl LocalClock {
         LocalClock::default()
     }
     pub fn at(local0: i64) -> LocalClock {
-        LocalClock { local0: Some(local0) }
+        LocalClock { local0: Some(local0), utc_offset: 0 }
     }
     /// From the lock's epoch (unix ns) and the UTC offset in force then (seconds east).
     pub fn from_epoch(epoch_ns: u64, utc_offset: i64) -> LocalClock {
-        LocalClock::at((epoch_ns / 1_000_000_000) as i64 + utc_offset)
+        LocalClock { utc_offset, ..LocalClock::at((epoch_ns / 1_000_000_000) as i64 + utc_offset) }
     }
     /// Local seconds at global step `step`, whole seconds.
     pub fn secs_at(&self, step: u64) -> Option<i64> {
         self.local0.map(|s| s.saturating_add((step / STEP_HZ) as i64))
+    }
+    /// Unix seconds at global step `step`, whole seconds.
+    pub fn utc_at(&self, step: u64) -> Option<i64> {
+        self.secs_at(step).map(|s| s.saturating_sub(self.utc_offset))
     }
     pub fn date_at(&self, step: u64) -> Option<Date> {
         self.secs_at(step).map(|s| civil_from_days(s.div_euclid(DAY)))
