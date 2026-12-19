@@ -50,14 +50,15 @@ Other variables: `FISHLOCK_HOUR` (force the light, 0-24), `FISHLOCK_NOW` (local 
 
 ## Calendar events
 
-The tank follows the date. So far (phase 01):
+The tank follows the date. So far (phases 01-02):
 
 - Dec 1-24: one bauble a day on the tallest kelp of the biggest screen (all 24 from the 24th, kept to the 26th). They glow at night.
 - Dec 24-26: a star tops the kelp, and the crab wears a Santa hat.
+- Jan 1: a firework every 3-6 minutes from a random vent (a rocket rises, bursts into sparks that spread, sink and fade). From 00:00 to 00:05 every vent fires about every 1.5 s.
 
 More to come: New Year, the full moon, birthdays, 11:11. Design: `docs/superpowers/specs/2026-12-19-calendar-events-design.md`.
 
-To see it: `fishlock render-png --now 2026-12-24T22:00`.
+To see it: `fishlock render-png --now 2026-12-24T22:00`, or the fireworks with `fishlock render-png --now 2027-01-01T00:02 --secs 2.5`.
 
 ## Setups and layouts
 
