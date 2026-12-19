@@ -86,7 +86,12 @@ fn the_ghost_draws_at_night_and_nothing_by_day_or_during_eleven_eleven() {
 
 /// Incremental frames equal a full redraw where `range`s start and end, on every screen `sees` says shows the resident.
 fn incremental_equals_full(world: &World, hour: f64, ranges: &[(u64, u64)], sees: impl Fn(&Env) -> bool) -> usize {
-    let first = sim_at(world, 0);
+    incremental_equals_full_with(world, hour, ranges, sees, &|s| sim_at(world, s))
+}
+
+/// The same check for any sim factory `start(step)`.
+pub(super) fn incremental_equals_full_with(world: &World, hour: f64, ranges: &[(u64, u64)], sees: impl Fn(&Env) -> bool, start: &dyn Fn(u64) -> Sim) -> usize {
+    let first = start(0);
     let mut checked = 0;
     for i in 0..world.screens.len() {
         let vp = vp_of(world, i);
@@ -97,7 +102,7 @@ fn incremental_equals_full(world: &World, hour: f64, ranges: &[(u64, u64)], sees
         inc.prepare(world, &vp);
         let mut fb = Framebuffer::new(vp.w, vp.h);
         for &(a, b) in ranges {
-            let mut sim = sim_at(world, a);
+            let mut sim = start(a);
             for step in a..b {
                 sim.advance_to(step);
                 inc.draw(&sim.state, hour, &mut fb);

@@ -28,6 +28,7 @@ use scene::new_scene_picked;
 #[cfg(test)]
 use scene::new_scene_with;
 pub use species::Species;
+pub(crate) use step::{POP_DEPTH, RISE_BASE, RISE_PER_SIZE};
 pub use visitors::{forced as forced_visit, visitor_at, VisitorKind};
 
 use crate::calendar::LocalClock;

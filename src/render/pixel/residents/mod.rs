@@ -1,12 +1,13 @@
 //! The hidden residents on the canvas (spec 2026-12-19-hidden-residents). Every position comes from the
 //! scene's plan and the step, so an incremental frame equals a full redraw. Hooks slot into `compose`'s order
 //! (spec 3.1); later tasks and phases add the others.
-use super::canvas::Canvas;
+use super::canvas::{round_half_up, Canvas};
 use super::light::hex;
 use super::plants::Env;
 use crate::sim::State;
 
 mod ghost;
+mod lid;
 mod seahorses;
 mod starfish;
 
@@ -15,7 +16,20 @@ use ghost::GHOST_PORTHOLE;
 
 /// Right after `elevens::details`: the ghost's glass (fish and plants pass in front of it).
 pub(super) fn after_details(c: &mut Canvas, e: &Env, state: &State) {
+    lid::draw(c, e, state);
     ghost::glass(c, e, state);
+}
+
+/// Right after `creatures::bubbles`: the lid's bubble (task 3 adds the ring here).
+pub(super) fn after_bubbles(c: &mut Canvas, e: &Env, state: &State) {
+    lid::bubble(c, e, state);
+}
+
+/// The bubble ring's sideways sway, which the lid's bubble shares: a cell either way at `SWAY_HZ`, `t` seconds after
+/// it set off.
+const SWAY_HZ: f64 = 0.7;
+fn sway(t: f64) -> i32 {
+    round_half_up((std::f64::consts::TAU * SWAY_HZ * t).sin()) as i32
 }
 
 /// Right after the kelp, before the advent baubles: the starfish (drawn here, not with the piece overlays, because
@@ -54,3 +68,5 @@ fn elevens_on(state: &State) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod lid_ring_tests;

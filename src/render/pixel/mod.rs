@@ -162,6 +162,7 @@ impl PixelRenderer {
             }
             plants::tufts(&mut cur, &env, &state.plants);
             creatures::bubbles(&mut cur, &env, &state.bubbles, state.time());
+            residents::after_bubbles(&mut cur, &env, state);
             plankton::draw(&mut cur, &env, &self.specks);
             spawning::eggs(&mut cur, &env, state);
             fireworks::fireworks(&mut cur, &env, state);
