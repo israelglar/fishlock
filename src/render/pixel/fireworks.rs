@@ -7,6 +7,9 @@ use crate::calendar::fireworks::{Burst, RISE};
 use crate::rng::mix;
 use crate::sim::{State, DT};
 
+/// A spark's tail: its position this many seconds earlier, at this share of its alpha.
+const TAIL_SECS: f64 = 0.2;
+const TAIL_ALPHA: f32 = 0.4;
 const HEAD: u32 = 0xfffbe0;
 const TRAIL: u32 = 0xffd84a;
 const TRAIL_ALPHA: [f32; 3] = [0.6, 0.35, 0.15];
@@ -46,11 +49,19 @@ fn draw(c: &mut Canvas, e: &Env, b: &Burst, step: u64) {
         let (cx, cy) = cell(b.x, b.top);
         c.glow(cx, cy, FLASH.1, hex(0xffffff), FLASH.2);
     }
+    // Each spark drags a dim tail: where it was TAIL_SECS ago, so the burst reads as streaks.
+    let tail = b.sparks((t - TAIL_SECS).max(RISE));
     for (i, sp) in b.sparks(t).iter().enumerate() {
         if s > TWINKLE_AFTER && mix(b.seed ^ i as u64, step / 3) % 3 == 0 {
             continue;
         }
         let (cx, cy) = cell(sp.x, sp.y);
+        if let Some(old) = tail.get(i) {
+            let (tx, ty) = cell(old.x, old.y);
+            if (tx, ty) != (cx, cy) {
+                c.blend(tx, ty, hex(sp.colour), sp.alpha * TAIL_ALPHA);
+            }
+        }
         c.blend(cx, cy, hex(sp.colour), sp.alpha);
     }
 }

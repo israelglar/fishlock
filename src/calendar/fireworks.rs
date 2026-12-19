@@ -56,7 +56,7 @@ impl Burst {
         ((RISE + SPREAD) * STEP_HZ as f64).round() as u64
     }
     pub fn spark_count(&self) -> usize {
-        20 + (self.seed % 11) as usize
+        24 + (self.seed % 13) as usize
     }
     /// The rocket's head at `t` seconds after start (t < RISE): eases out as it climbs.
     pub fn head(&self, t: f64) -> Option<(f64, f64)> {
@@ -79,7 +79,7 @@ impl Burst {
                 let h = mix(self.seed, i as u64);
                 let unit = |k: u32| ((h >> k) & 0xFFFF) as f64 / 65535.0;
                 let ang = TAU * (i as f64 + 0.3 * (unit(0) - 0.5)) / n as f64;
-                let r = self.radius * (0.7 + 0.3 * unit(16)) * (1.0 - (-2.5 * s).exp());
+                let r = self.radius * (0.35 + 0.65 * unit(16)) * (1.0 - (-2.5 * s).exp());
                 Spark { x: self.x + ang.cos() * r, y: self.top + ang.sin() * r + SINK * s * s, colour: if i % 2 == 0 { a } else { b }, alpha }
             })
             .collect()
