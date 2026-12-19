@@ -1,0 +1,7 @@
+//! Calendar events: special things on special days (spec 2026-12-19-calendar-events-design.md).
+//! Pure: the saver measures the local time once (`daylight::local_clock`) and everything here is
+//! a function of that, the seed and the step, so every saver of a lock agrees.
+pub mod clock;
+pub mod schedule;
+
+pub use clock::{civil_from_days, days_from_civil, parse_now, Date, LocalClock, DAY};

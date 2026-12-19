@@ -1,6 +1,7 @@
 //! fishlock: animated multi-monitor fish-tank saver for xsecurelock.
 pub mod config;
 pub mod daylight;
+pub mod calendar;
 pub mod edid;
 pub mod fixtures;
 pub mod geom;
