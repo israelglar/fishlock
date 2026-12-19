@@ -88,6 +88,8 @@ pub struct Scene {
     pub vents: Vec<f64>,
     /// The whales and turtles of this segment, ascending by start.
     pub visits: Vec<Visit>,
+    /// The hidden residents of this segment (empty with `Mode::Off`).
+    pub residents: super::residents::Residents,
     /// Calendar events of this segment; empty on ordinary days.
     pub events: crate::calendar::Events,
 }
@@ -580,6 +582,7 @@ impl Scene {
             fnv(h, u64::from(v.left_to_right));
             f(h, v.bob);
         }
+        self.residents.hash_into(h);
         self.events.hash_into(h);
     }
 }
