@@ -8,6 +8,7 @@ use crate::sim::State;
 
 mod ghost;
 mod lid;
+mod ring;
 mod seahorses;
 mod starfish;
 
@@ -20,9 +21,10 @@ pub(super) fn after_details(c: &mut Canvas, e: &Env, state: &State) {
     ghost::glass(c, e, state);
 }
 
-/// Right after `creatures::bubbles`: the lid's bubble (task 3 adds the ring here).
+/// Right after `creatures::bubbles`: the lid's bubble, then the bubble ring.
 pub(super) fn after_bubbles(c: &mut Canvas, e: &Env, state: &State) {
     lid::bubble(c, e, state);
+    ring::draw(c, e, state);
 }
 
 /// The bubble ring's sideways sway, which the lid's bubble shares: a cell either way at `SWAY_HZ`, `t` seconds after

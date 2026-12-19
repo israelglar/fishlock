@@ -1,5 +1,6 @@
 //! Render tests for the chest lid and the bubble ring (phase 02).
 use super::lid::{bubble_secs, open};
+use super::ring::{at, cells, width};
 use super::tests::incremental_equals_full_with;
 use crate::calendar::{LocalClock, Window};
 use crate::render::pixel::events::tests::{canvas, differing};
@@ -115,4 +116,77 @@ fn incremental_equals_full_through_a_burp() {
     let ranges = [(b.start_step - 3, b.start_step + 60), (b.end_step - 30, b.end_step + 3)];
     let n = incremental_equals_full_with(&world, 12.0, &ranges, |e| e.sees(p.x, p.footprint().0 / 2.0 + 10.0), &start);
     assert!(n >= ranges.len(), "no screen shows the chest");
+}
+
+#[test]
+fn the_ring_widens_from_6_to_10_cells_and_pops_at_the_top_or_the_end() {
+    assert_eq!([0.0, 0.33, 0.34, 0.67, 1.0, 2.0].map(width), [6, 6, 8, 10, 10, 10]);
+    // 25 mm/s from 500 mm with the pop at 400 mm: 4 s to the top.
+    assert_eq!(at(500.0, 400.0, 0.0, 12.0), Some((500.0, 6)));
+    assert!(at(500.0, 400.0, 3.9, 12.0).is_some_and(|(y, w)| (y - 402.5).abs() < 1e-9 && w == 10));
+    assert_eq!(at(500.0, 400.0, 4.1, 12.0), None);
+    // A tall screen: the window's end comes first (12 s, 300 mm), and the widening is spread over that rise.
+    assert!(at(1000.0, 100.0, 6.0, 12.0).is_some_and(|(_, w)| w == 8));
+    assert_eq!(at(1000.0, 100.0, 12.0, 12.0), None);
+}
+
+#[test]
+fn the_ring_is_a_flat_oval_outline() {
+    for w in [6, 8, 10] {
+        let c = cells(w);
+        assert_eq!(c.len() as i32, 2 * (w - 2) + 2, "width {w}");
+        assert_eq!((c.iter().map(|p| p.0).min(), c.iter().map(|p| p.0).max()), (Some(0), Some(w - 1)));
+        assert_eq!((c.iter().map(|p| p.1).min(), c.iter().map(|p| p.1).max()), (Some(0), Some(2)));
+        assert!(!c.iter().any(|p| p.1 == 1 && p.0 > 0 && p.0 < w - 1), "width {w}: the middle is open");
+        assert!(c.iter().all(|p| (p.1 == 0) == (p.2 < 0.5)), "width {w}: the far arc is the faint one");
+    }
+}
+
+/// Seeds 1-8 forced: through the first ring it changes cells only in its vent's column, rising, and only on the
+/// screen whose canvas holds the vent's ground row; before and after the window nothing changes.
+#[test]
+fn the_ring_rises_over_its_vent_on_its_own_screen_only() {
+    let world = world_of("docked");
+    let mut seen = 0;
+    for seed in 1..=8u64 {
+        let first = forced(&world, seed, 0).state;
+        let Some(ring) = first.scene.residents.ring.clone() else { continue };
+        let v = first.scene.vents[ring.vent];
+        let w = ring.rings[0];
+        let mut bottoms = Vec::new();
+        for step in [w.start_step - 1, w.start_step, w.start_step + 30, w.start_step + 60, w.start_step + 90, w.end_step] {
+            let on = forced(&world, seed, step).state;
+            let off = edited(&on, |s| s.residents.ring = None);
+            for i in 0..world.screens.len() {
+                let vp = vp_of(&world, i);
+                let (cx, g, h) = with_env(&on, &vp, |c, e| (e.col_round(v), e.ground_row(e.col_round(v)), c.h));
+                let diff = differing(&canvas(&world, i, &on, 12.0), &canvas(&world, i, &off, 12.0));
+                if !(0..h).contains(&g) || !w.contains(step) {
+                    assert!(diff.is_empty(), "seed {seed} screen {i} step {step}: {} cells changed", diff.len());
+                    continue;
+                }
+                for &(x, y) in &diff {
+                    assert!((x - cx).abs() <= 6 && y <= g, "seed {seed} screen {i}: ({x},{y}) away from the vent at ({cx},{g})");
+                }
+                if let Some(b) = diff.iter().map(|p| p.1).max() {
+                    bottoms.push(b);
+                }
+            }
+        }
+        assert!(bottoms.windows(2).all(|p| p[1] < p[0]), "seed {seed}: the ring does not rise: {bottoms:?}");
+        seen += usize::from(bottoms.len() >= 3);
+    }
+    assert!(seen >= 4, "a rising ring in {seen} of 8 seeds");
+}
+
+#[test]
+fn incremental_equals_full_through_a_ring() {
+    let world = world_of("docked");
+    let start = |s| forced(&world, SEED, s);
+    let first = start(0).state;
+    let ring = first.scene.residents.ring.clone().expect("a ring");
+    let (r, v) = (ring.rings[0], first.scene.vents[ring.vent]);
+    let ranges = [(r.start_step - 3, r.start_step + 40), (r.end_step - 30, r.end_step + 3)];
+    let n = incremental_equals_full_with(&world, 12.0, &ranges, |e| e.sees(v, 20.0), &start);
+    assert!(n >= ranges.len(), "no screen shows the vent");
 }
