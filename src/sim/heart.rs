@@ -1,8 +1,9 @@
 //! The birthday heart (spec 3.4): at the start of a scheduled window the sim picks a schooling species, a centre and up
 //! to 30 fish and gives each fish a point on a heart curve; the fish gather there, hold, then scatter. The run lives in
 //! `State::heart` (hashed) until its hold ends. Pure: decided from the fish positions, no RNG.
+use super::step::{confine, turn_to};
 use super::water::Water;
-use super::{Fish, Species, State, STEP_HZ};
+use super::{Fish, Species, State, DT, STEP_HZ};
 use crate::geom::{RectMm, V2};
 use crate::terrain::Terrain;
 use std::f64::consts::TAU;
@@ -21,6 +22,10 @@ const GRID: (usize, usize) = (7, 5);
 const CLEAR: f64 = 6.0; // mm of open water under an outline point (Water::open_near)
 const LINE_STEP: f64 = 4.0; // mm between clear-line samples
 const LINE_GAP: f64 = 2.0; // mm kept under the line (step.rs's M)
+const SETTLE: f64 = 0.5; // s: arrive this long before the hold
+const WOBBLE: f64 = 0.6; // mm, vertical bob in the hold (spec: at most 1)
+const WOBBLE_PERIOD: f64 = 1.6; // s
+const TURN_MIN: f64 = 2.0; // mm/s: slower than this sideways, a gathering fish does not turn
 const SAMPLES: usize = 720; // heart curve samples
 const FIT_ROUNDS: usize = 3; // drop-and-refit rounds when a fish cannot reach its own point
 
@@ -249,7 +254,9 @@ pub(super) fn plan(water: &Water, terrain: &Terrain, fish: &[Fish], start_step: 
 /// schedule's window opens at this step. So a State has its run exactly at the window's local steps.
 pub(super) fn update(s: &mut State) {
     if s.heart.as_ref().is_some_and(|h| s.local_step >= h.end_step()) {
-        s.heart = None;
+        if let Some(h) = s.heart.take() {
+            scatter(&h, &mut s.fish);
+        }
     }
     if s.heart.is_none() {
         if let Some(w) = s.scene.events.heart {
@@ -257,6 +264,49 @@ pub(super) fn update(s: &mut State) {
                 s.heart = plan(&s.water, &s.terrain, &s.fish, w.start_step);
             }
         }
+    }
+}
+
+/// Moves the run's fish for the step at `local_step` (spec 3.4): in the gather an ease-out to the point, on time for a
+/// fish that can keep up and slowing as it arrives, `SETTLE` before the hold, capped at `GATHER_SPEED` x cruise; in
+/// the hold the point plus a small bob, facing kept. Rock and home still apply (`confine`). In the last `SETTLE` a fish
+/// too slow to turn by its swim finishes any half turn, so none holds the heart squashed.
+pub(super) fn drive(h: &HeartRun, t: &Terrain, w: &Water, fish: &mut [Fish], local_step: u64) {
+    let since = local_step.saturating_sub(h.start_step);
+    let gathering = since < HEART_GATHER_STEPS;
+    let settling = gathering && (HEART_GATHER_STEPS - since) as f64 * DT <= SETTLE;
+    for (k, &(i, p)) in h.spots.iter().enumerate() {
+        let Some(f) = fish.get_mut(i) else { continue };
+        let prev = f.pos;
+        let want = if gathering {
+            let left = (HEART_GATHER_STEPS - since) as f64 * DT - SETTLE;
+            (p - f.pos) * if left <= 2.0 * DT { 1.0 / DT } else { 2.0 / left }
+        } else {
+            let t = (since - HEART_GATHER_STEPS) as f64 * DT;
+            let bob = V2::new(0.0, WOBBLE * (TAU * t / WOBBLE_PERIOD + k as f64 * 0.9).sin());
+            (p + bob - f.pos) * (1.0 / DT)
+        };
+        let cap = GATHER_SPEED * f.cruise;
+        let len = want.len();
+        f.vel = if len > cap { want * (cap / len) } else { want };
+        f.pos = f.pos + f.vel * DT;
+        confine(t, w, f, prev);
+        if gathering && f.vel.x.abs() > TURN_MIN {
+            turn_to(f, f.vel.x.signum());
+        } else if settling {
+            turn_to(f, if f.facing < 0.0 { -1.0 } else { 1.0 });
+        }
+    }
+}
+
+/// The run is over: each fish leaves at its cruise speed straight away from the centre (spec 3.4).
+fn scatter(h: &HeartRun, fish: &mut [Fish]) {
+    for &(i, _) in &h.spots {
+        let Some(f) = fish.get_mut(i) else { continue };
+        let d = f.pos - h.centre;
+        let len = d.len();
+        let dir = if len > 1e-9 { d * (1.0 / len) } else { V2::new(if f.facing < 0.0 { -1.0 } else { 1.0 }, 0.0) };
+        f.vel = dir * f.cruise;
     }
 }
 
@@ -321,10 +371,42 @@ mod tests {
                 let Some(h) = sim.state.heart.clone() else { continue };
                 formed += 1;
                 check_plan(name, seed, &world, &sim.state, &h);
-                sim.advance_to(end - 1);
-                assert_eq!(sim.state.heart.as_ref(), Some(&h), "{name} {seed}: the run changed or ended early");
-                sim.advance_to(end);
-                assert!(sim.state.heart.is_none(), "{name} {seed}: run outlived its hold");
+                let (mut arrived, mut facing) = (Vec::new(), Vec::new());
+                for step in start + 1..=end {
+                    sim.advance_to(step);
+                    let st = &sim.state;
+                    for &(i, _) in &h.spots {
+                        let f = &st.fish[i];
+                        let r = f.home;
+                        let home = f.pos.x >= r.x && f.pos.x <= r.right() && f.pos.y >= r.y && f.pos.y <= r.bottom();
+                        assert!(!st.terrain.solid(f.pos.x, f.pos.y) && home, "{name} {seed} step {step}: fish {i} in rock or out of its home at {:?}", f.pos);
+                    }
+                    let gap = |i: usize, p: V2| (st.fish[i].pos - p).len();
+                    if step == start + HEART_GATHER_STEPS {
+                        arrived = h.spots.iter().filter(|&&(i, p)| gap(i, p) <= 3.0).map(|s| s.0).collect();
+                        assert!(arrived.len() * 5 >= h.spots.len() * 4, "{name} {seed}: {} of {} arrived", arrived.len(), h.spots.len());
+                        facing = h.spots.iter().map(|&(i, _)| st.fish[i].facing).collect();
+                        for &i in &arrived {
+                            assert_eq!(st.fish[i].facing.abs(), 1.0, "{name} {seed}: fish {i} holds mid-turn");
+                        }
+                    }
+                    if step > start + HEART_GATHER_STEPS && step < end {
+                        assert_eq!(st.heart.as_ref(), Some(&h), "{name} {seed} step {step}: the run changed");
+                        for (k, &(i, p)) in h.spots.iter().enumerate() {
+                            if arrived.contains(&i) {
+                                assert!(gap(i, p) <= 1.0, "{name} {seed} step {step}: fish {i} {:.2} mm off its point", gap(i, p));
+                            }
+                            assert_eq!(st.fish[i].facing, facing[k], "{name} {seed} step {step}: fish {i} turned in the hold");
+                        }
+                    }
+                }
+                let st = &sim.state;
+                assert!(st.heart.is_none(), "{name} {seed}: run outlived its hold");
+                for &(i, _) in &h.spots {
+                    let f = &st.fish[i];
+                    let away = (f.pos.x - h.centre.x) * f.vel.x + (f.pos.y - h.centre.y) * f.vel.y;
+                    assert!(away > 0.0 && (f.vel.len() - f.cruise).abs() < 1e-6, "{name} {seed}: fish {i} does not scatter: {:?}", f.vel);
+                }
             }
             println!("{name}: hearts in {formed} of 50 seeds");
             if ["docked", "row3"].contains(&name) {

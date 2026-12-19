@@ -2,6 +2,7 @@ use super::{bottom, jelly};
 use super::species::{MAX_SPEED, MIN_SPEED};
 use super::steer::{hold_forces, HIDDEN_AFTER, HIDDEN_BOOST};
 use super::water::Water;
+use super::heart::HeartRun;
 use super::{Bubble, Fish, State, DT};
 use crate::geom::V2;
 use crate::rng::Rng;
@@ -28,13 +29,16 @@ const VY_DAMP: f64 = 0.5;
 const TURN_PER_STEP: f64 = 5.0 * DT;
 
 pub fn step(s: &mut State) {
-    let State { terrain, water, fish, eels, crab, rng, scene, local_step, scene_seed, .. } = s;
+    let State { terrain, water, fish, eels, crab, rng, scene, local_step, scene_seed, heart: run, .. } = s;
     if *local_step % FORCE_DIV == 0 {
         note_hidden(water, fish);
         hold_forces(terrain, water, fish, *scene_seed, *local_step);
         bottom::step_eels(eels, fish, FORCE_DIV as f64 * DT);
     }
-    move_fish(terrain, water, fish, rng);
+    move_fish(terrain, water, fish, rng, run.as_ref());
+    if let Some(h) = run.as_ref() {
+        super::heart::drive(h, terrain, water, fish, *local_step);
+    }
     if let (Some(c), Some(range)) = (crab.as_mut(), scene.crab) {
         bottom::step_crab(c, range, *local_step as f64 * DT);
     }
@@ -56,7 +60,7 @@ fn clear(t: &Terrain, p: V2) -> bool {
 
 /// Hard invariant: fish stay strictly inside the water and their home. `prev` was valid.
 /// Order: tank and home first, then the terrain; whatever still breaks either goes back to `prev`.
-fn confine(t: &Terrain, w: &Water, f: &mut Fish, prev: V2) {
+pub(super) fn confine(t: &Terrain, w: &Water, f: &mut Fish, prev: V2) {
     if !(f.pos.x.is_finite() && f.pos.y.is_finite() && f.vel.x.is_finite() && f.vel.y.is_finite()) {
         f.pos = prev;
         f.vel = V2::ZERO;
@@ -115,10 +119,15 @@ fn note_hidden(w: &Water, fish: &mut [Fish]) {
 }
 
 /// Held force plus a little wander, then speed limits, the move, the hard limits and the turn.
-fn move_fish(t: &Terrain, w: &Water, fish: &mut [Fish], rng: &mut Rng) {
-    for f in fish {
+fn move_fish(t: &Terrain, w: &Water, fish: &mut [Fish], rng: &mut Rng, run: Option<&HeartRun>) {
+    for (i, f) in fish.iter_mut().enumerate() {
         // One draw feeds both axes: its two halves are two uniform numbers.
         let r = rng.next_u64();
+        // A fish in the birthday heart is moved by heart::drive (spec 3.4); it still draws its number, so the
+        // others' wander is unchanged.
+        if run.is_some_and(|h| h.has(i)) {
+            continue;
+        }
         let unit = |bits: u64| bits as f64 / (1u64 << 32) as f64 * 2.0 - 1.0;
         let wander = V2::new(unit(r >> 32), unit(r & 0xFFFF_FFFF)) * WANDER;
         // Out of sight for long, a fish hurries back: nobody sees it swim fast.
@@ -138,9 +147,13 @@ fn move_fish(t: &Terrain, w: &Water, fish: &mut [Fish], rng: &mut Rng) {
         f.vel.x = vx.copysign(dir);
         f.pos = f.pos + f.vel * DT;
         confine(t, w, f, prev);
-        let want = if f.vel.x < 0.0 { -1.0 } else { 1.0 };
-        f.facing = (f.facing + (want - f.facing).clamp(-TURN_PER_STEP, TURN_PER_STEP)).clamp(-1.0, 1.0);
+        turn_to(f, if f.vel.x < 0.0 { -1.0 } else { 1.0 });
     }
+}
+
+/// Turns `f` toward `want` (-1 left, 1 right), by at most `TURN_PER_STEP`.
+pub(super) fn turn_to(f: &mut Fish, want: f64) {
+    f.facing = (f.facing + (want - f.facing).clamp(-TURN_PER_STEP, TURN_PER_STEP)).clamp(-1.0, 1.0);
 }
 
 /// Vents blow this many bubbles a second; the chest's is steadier and faster than the floor's.
@@ -261,7 +274,7 @@ mod tests {
         f.facing = facing;
         let mut rng = Rng::new(1);
         for n in 1..=60 {
-            move_fish(&t, &water, std::slice::from_mut(&mut f), &mut rng);
+            move_fish(&t, &water, std::slice::from_mut(&mut f), &mut rng, None);
             if f.facing == -facing {
                 return n;
             }
