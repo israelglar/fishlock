@@ -4,11 +4,42 @@
 |---|---|---|---|---|
 | 00 | 00-spec.md | done | | spec review approved after 2 rounds; no code |
 | 01 | 01-core-still.md | done | a4297e0 | installed 2026-12-19; plan bb5a430, code 315b511..a4297e0; gate review approved |
-| 02 | 02-lid-ring.md | in-progress | | |
+| 02 | 02-lid-ring.md | done | 38ba8f6 | installed 2026-12-19; plan 5c18019, code a32de25..38ba8f6; gate review approved |
 | 03 | 03-floor-walkers.md | todo | | |
 | 04 | 04-fish.md | todo | | |
 
 ## Handover (newest first)
+
+### Phase 02 (2026-12-19) → phase 03
+
+- What exists now: the chest lid (`src/render/pixel/residents/lid.rs`) and the bubble ring (`ring.rs`) draw; the 11:11
+  lid and the burp share `elevens::chest_lid(c, e, p, open, (colour, alpha))` and `elevens::crack(ax, ay, flip, open)`;
+  the vent bubbles' sprite is `creatures::bubble_cells` / `bubble_colour`; `sim::{RISE_BASE, RISE_PER_SIZE, POP_DEPTH}`
+  are `pub(crate)`; `residents::sway` (±1 cell, 0.7 Hz) and a new hook `after_bubbles` (right after
+  `creatures::bubbles`). Render tests in `residents/lid_ring_tests.rs`; `incremental_equals_full_with` takes any sim
+  factory (phase 03 can reuse it). Cost gate list `DRAWN` in `tests/cost.rs`: phases 03-04 add their kinds there.
+- Commits: plan 5c18019 (+ wall note); a32de25 refactor (11:11 and bubble renders byte-identical: 72 PNGs by the plan's
+  script, 240 by the gate reviewer, docked/row3/mobile); 6c3d5c9 lid; ecec878 ring; 07984c4 cost gate; 1a2f4b8 docs;
+  38ba8f6 review nits (`lid::bubble_y` tested, late ring sample).
+- Still invisible until phases 03-04: flounder, octopus, hermit crab, cleaner, baby. An installed tank shows 0-3
+  residents, often fewer than 2.
+- Numbers: lib tests 498 (+1 ignored); `pixel.txt` unchanged (seed 7 picks no lid or ring). Cost gate (release) passes:
+  worst external mean 7.20% (lid 23:00 seed 3 screen 1, limit 8), laptop 8.46% (limit 14), p99 at most 0.85 ms. Recorder:
+  lid and ring add at most +0.08 points mean, only on the screen that shows them (FACTS). Smoke 7.8% / 3.8% CPU, RSS flat.
+  Clippy per-file counts unchanged (44).
+- Deviations (in `00-index.md` "Phase 02 deviations"): 3-row ring outline; pop height = max(surface + POP_DEPTH, screen
+  top + sprite); lid bubble starts on the crack and lies over the lid ~0.2 s (kept after looking); no cliff-wall check;
+  ring drawn during 11:11.
+- Gate review (Opus): approved, no blocking or should-fix. Nits fixed: `bubble_y` unit test, ring sample at +9 s. Not
+  done (judged not worth it): caching the crack's middle cell (one 154-cell `BTreeSet` per frame during a 12 s rise);
+  `lid::chest` tests the anchor row (ground + 2) where the ring tests the ground row (only matters within 2 rows of the
+  canvas bottom); `chest_lid`'s last parameter is named `light`, the spec says `crack`.
+- Phase 03 note (from phase 01): dedup `FloorPlan::slots` x for flounder spots. The octopus's chest peek should reuse
+  `elevens::chest_lid` with its own open/crack colour, like the lid.
+- Renders for Israel: `~/.cache/fishlock-renders/residents-02/`: `crop-lid-strip.png` (docked seed 1, the lid before,
+  +0.1, +0.5, +1.0, +1.6, +3 s), `crop-ring-tight.png` (ring at ~0.5, 3, 6 s; noon on top, 23:00 below),
+  `look/` (row3 and mobile seed 5), full renders `lid-T/`, `ring-H-T/`. Try it: `fishlock render-png --fixture docked
+  --seed 1 --resident lid --resident ring --secs 384.6` (lid open, bubble out) or `--secs 495.5` (ring).
 
 ### Phase 01 (2026-12-19) → phase 02
 
