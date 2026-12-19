@@ -2,7 +2,7 @@ use fishlock::calendar::{days_from_civil, LocalClock, DAY};
 use fishlock::fixtures;
 use fishlock::render::pixel::PixelRenderer;
 use fishlock::render::{Framebuffer, Renderer, Viewport};
-use fishlock::sim::{forced_visit, Sim, VisitorKind};
+use fishlock::sim::{forced_visit, Mode, Picks, ResidentKind, Sim, VisitorKind};
 use std::sync::Arc;
 use fishlock::world::World;
 use std::time::Instant;
@@ -45,10 +45,16 @@ fn run(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossing: Cros
 
 /// `run` with a calendar clock (events draw only when it has a date).
 fn run_with(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossing: Crossing, clock: LocalClock) -> Run {
+    run_picked(world, i, seed, start, hour, crossing, clock, Picks::default())
+}
+
+/// `run_with` with the scenes' residents picked by `picks`.
+#[allow(clippy::too_many_arguments)]
+fn run_picked(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossing: Crossing, clock: LocalClock, picks: Picks) -> Run {
     let s = &world.screens[i];
     let vp = Viewport::new(s, s.px.w, s.px.h);
     let area = (s.px.w * s.px.h) as f64;
-    let mut sim = Sim::with_clock(world.clone(), seed, start, clock);
+    let mut sim = Sim::with_residents(world.clone(), seed, start, clock, picks);
     let mut scene = (*sim.state.scene).clone();
     scene.visits.clear();
     if let Crossing::Visitor(kind) = crossing {
@@ -303,6 +309,105 @@ fn record_heart_cost() {
                 n += 1.0;
             }
             println!("{name:10} {i:4} | {:10.3} {:7.2} | {:9.3} {:7.2}", a.0 / n * 100.0, a.1 * 100.0, b.0 / n * 100.0, b.1 * 100.0);
+        }
+    }
+}
+
+/// The drawn residents' cases: (kind, hour, seed, start step). Seeds are the first three of 1..=10 whose segment 0 holds
+/// the kind when it is forced. Spec 5: the 10 s run starts one second before the kind's first behaviour window: the
+/// ghost's first glow at 23:00, the seahorses' first turn at noon and at 23:00; the starfish (no window) at step 3000
+/// at noon and at 23:00. Later phases add their kinds here.
+fn resident_cases(world: &World) -> Vec<(ResidentKind, f64, u64, u64)> {
+    let mut out = Vec::new();
+    for kind in [ResidentKind::Starfish, ResidentKind::Seahorses, ResidentKind::Ghost] {
+        let forced = Picks { force: vec![kind], ..Picks::default() };
+        let seeds: Vec<(u64, Sim)> = (1..=10u64)
+            .map(|seed| (seed, Sim::with_residents(world.clone(), seed, 0, LocalClock::none(), forced.clone())))
+            .filter(|(_, sim)| sim.state.scene.residents.has(kind))
+            .take(3)
+            .collect();
+        assert_eq!(seeds.len(), 3, "{kind:?}: fewer than three of seeds 1-10 hold it");
+        for (seed, sim) in seeds {
+            let r = &sim.state.scene.residents;
+            match kind {
+                ResidentKind::Ghost => out.push((kind, 23.0, seed, r.ghost.as_ref().unwrap().glows[0].start_step - 30)),
+                _ => {
+                    let start = if kind == ResidentKind::Seahorses { r.seahorses.as_ref().unwrap().turns[0].start_step - 30 } else { 3_000 };
+                    out.push((kind, 12.0, seed, start));
+                    out.push((kind, 23.0, seed, start));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The residents drawn so far, each forced into its scene, stay inside the same gates as the quiet tank.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing test: run with --release")]
+fn drawn_residents_stay_inside_the_cost_gates() {
+    let (m, c) = fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    println!("kind       hour seed screen |  mean%  worst%  rects | median ms   p99 ms");
+    let mut failures = Vec::new();
+    for (kind, hour, seed, start) in resident_cases(&world) {
+        let picks = Picks { force: vec![kind], ..Picks::default() };
+        for (i, s) in world.screens.iter().enumerate() {
+            let external = s.px.w == 2560 && s.px.h == 1440;
+            let limit = if external { EXTERNAL_MAX } else { LAPTOP_MAX };
+            let mut best: Option<Run> = None;
+            for _ in 0..REPEATS {
+                let r = run_picked(&world, i, seed, start, hour, Crossing::None, LocalClock::none(), picks.clone());
+                let p99 = |r: &Run| r.ms[r.ms.len() * 99 / 100];
+                if best.as_ref().is_none_or(|b| p99(&r) < p99(b)) {
+                    best = Some(r);
+                }
+            }
+            let r = best.unwrap();
+            let (med, p99) = (r.ms[r.ms.len() / 2], r.ms[r.ms.len() * 99 / 100]);
+            println!("{:10} {hour:4} {seed:4} {i:6} | {:6.2} {:7.1} {:6} | {med:9.2} {p99:8.2}", kind.name(), r.mean * 100.0, r.worst * 100.0, r.rects);
+            if r.mean > limit {
+                failures.push(format!("{kind:?} hour {hour} seed {seed} screen {i}: mean damage {:.2}% over {:.0}%", r.mean * 100.0, limit * 100.0));
+            }
+            if r.worst >= FULL_FRAME {
+                failures.push(format!("{kind:?} hour {hour} seed {seed} screen {i}: a frame changed {:.0}% (full-frame fallback)", r.worst * 100.0));
+            }
+            if p99 > DRAW_P99_MS {
+                failures.push(format!("{kind:?} hour {hour} seed {seed} screen {i}: draw p99 {p99:.2} ms over {DRAW_P99_MS}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Records (does not gate) what each drawn resident costs: the cases of `drawn_residents_stay_inside_the_cost_gates`,
+/// the kind forced against the same steps with `Mode::Off`.
+/// `cargo test --release --test cost -- --ignored --nocapture record_resident`
+#[test]
+#[ignore = "records numbers, gates nothing"]
+fn record_resident_cost() {
+    let (m, c) = fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    let off = Picks { mode: Mode::Off, force: Vec::new() };
+    println!("case            screen | forced mean%  worst% | off mean%  worst%");
+    let cases = resident_cases(&world);
+    for kind in [ResidentKind::Starfish, ResidentKind::Seahorses, ResidentKind::Ghost] {
+        for hour in [12.0, 23.0] {
+            let mine: Vec<(u64, u64)> = cases.iter().filter(|c| c.0 == kind && c.1 == hour).map(|c| (c.2, c.3)).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            let forced = Picks { force: vec![kind], ..Picks::default() };
+            for i in 0..world.screens.len() {
+                let (mut a, mut b, n) = ((0.0, 0.0f64), (0.0, 0.0f64), mine.len() as f64);
+                for &(seed, start) in &mine {
+                    let r = run_picked(&world, i, seed, start, hour, Crossing::None, LocalClock::none(), forced.clone());
+                    a = (a.0 + r.mean, a.1.max(r.worst));
+                    let r = run_picked(&world, i, seed, start, hour, Crossing::None, LocalClock::none(), off.clone());
+                    b = (b.0 + r.mean, b.1.max(r.worst));
+                }
+                println!("{:10} {hour:4} {i:4} | {:11.3} {:7.2} | {:8.3} {:7.2}", kind.name(), a.0 / n * 100.0, a.1 * 100.0, b.0 / n * 100.0, b.1 * 100.0);
+            }
         }
     }
 }
