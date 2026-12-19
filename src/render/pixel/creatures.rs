@@ -298,8 +298,6 @@ mod tests {
         });
     }
 
-    /// `e.sees()` checks only x, so a screen above the one whose floor the crab walks on must not
-    /// pull the crab up to its own bottom row: it draws nothing where its ground is below the canvas.
     #[test]
     fn the_hat_sits_on_the_crab() {
         let mut checked = 0;
@@ -332,6 +330,8 @@ mod tests {
         assert!(checked >= 5, "crabs checked: {checked}");
     }
 
+    /// `e.sees()` checks only x, so a screen above the one whose floor the crab walks on must not
+    /// pull the crab up to its own bottom row: it draws nothing where its ground is below the canvas.
     #[test]
     fn the_crab_is_drawn_only_on_the_screen_that_reaches_its_ground() {
         let (mut own, mut above) = (0, 0);

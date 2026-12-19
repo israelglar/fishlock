@@ -2,7 +2,7 @@
 //! at night) and the crab's Santa hat. Positions come from the plant's stem at the 10 Hz plant
 //! clock, so baubles sway with their kelp and change on the same ticks as the kelp itself.
 use super::canvas::Canvas;
-use super::light::hex;
+use super::light::{hex, mix};
 use super::plants::{stem, stem_left, Env, Stem, KELP_REACH};
 use crate::noise::smoothstep;
 use crate::sim::{Plant, State};
@@ -28,7 +28,7 @@ pub(super) fn bauble_spots(e: &Env, p: &Plant, s: &Stem, n: u8) -> Vec<(i32, i32
         .map(|i| {
             let slot = (i * 7) % SLOTS;
             let fr = LOW + (HIGH - LOW) * (slot as f64 + 0.5) / SLOTS as f64;
-            let cy = s.base - (fr * p.height / e.f.ky).round() as i32;
+            let cy = s.base - (fr * p.height / e.f.ky).round().clamp(0.0, 4000.0) as i32;
             let left = stem_left(e, p, s, cy);
             let x = if slot.is_multiple_of(2) { left + s.w + 1 } else { left - 2 };
             (x, cy, i % 3)
@@ -36,28 +36,50 @@ pub(super) fn bauble_spots(e: &Env, p: &Plant, s: &Stem, n: u8) -> Vec<(i32, i32
         .collect()
 }
 
+/// Below this many stem rows the baubles would overlap each other: the tree is not dressed.
+const MIN_ROWS: i32 = 34;
+
 fn tree<'a>(e: &Env, state: &'a State) -> Option<(&'a Plant, crate::calendar::Advent)> {
     let a = state.scene.events.advent?;
     let p = state.plants.get(a.plant)?;
     e.sees(p.x, KELP_REACH).then_some((p, a))
 }
 
-/// Baubles and star, drawn right after the kelp so fish and crab pass in front.
+/// How lit the baubles and star are: 0 by day, 1 deep in the night.
+fn lit_amount(e: &Env) -> f64 {
+    smoothstep(((f64::from(e.light.night) - NIGHT_FROM) / (NIGHT_FULL - NIGHT_FROM)).clamp(0.0, 1.0))
+}
+
+/// Every cell of the baubles and star: (x, y, colour). By night the same cells are drawn brighter.
+pub(super) fn cells(e: &Env, p: &Plant, s: &Stem, a: crate::calendar::Advent) -> Vec<(i32, i32, u32)> {
+    let mut out = Vec::new();
+    if s.rows < MIN_ROWS {
+        return out;
+    }
+    for (x, y, k) in bauble_spots(e, p, s, a.baubles) {
+        let (light, base, dark) = BAUBLES[k];
+        out.extend([(x, y, light), (x + 1, y, base), (x, y + 1, base), (x + 1, y + 1, dark)]);
+    }
+    if a.star {
+        let (x, y) = star_cell(e, p, s);
+        for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+            out.push((x + dx, y + dy, if dx == 0 && dy == 0 { STAR_CORE } else { STAR }));
+        }
+    }
+    out
+}
+
+/// Baubles and star, drawn right after the kelp so fish and crab pass in front. Each cell is the
+/// depth-lit colour by day and moves to its own unlit colour with the night, so they glow without
+/// ever being drawn over a fish.
 pub(super) fn advent(c: &mut Canvas, e: &Env, state: &State) {
     let Some((p, a)) = tree(e, state) else { return };
     let s = stem(e, p);
-    for (x, y, k) in bauble_spots(e, p, &s, a.baubles) {
-        let (light, base, dark) = BAUBLES[k];
-        let (xf, yf) = (f64::from(x), f64::from(y));
-        e.pl_hex(c, xf, yf, light);
-        e.pl_hex(c, xf + 1.0, yf, base);
-        e.pl_hex(c, xf, yf + 1.0, base);
-        e.pl_hex(c, xf + 1.0, yf + 1.0, dark);
-    }
-    if a.star {
-        let (x, y) = star_cell(e, p, &s);
-        for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
-            e.pl_hex(c, f64::from(x + dx), f64::from(y + dy), if dx == 0 && dy == 0 { STAR_CORE } else { STAR });
+    let k = lit_amount(e);
+    for (x, y, col) in cells(e, p, &s, a) {
+        if x >= 0 && y >= 0 && x < c.w && y < c.h {
+            let lit = e.light.lit(hex(col), e.f.t(e.f.row_y(y)), 0.0);
+            c.put(x, y, mix(lit, hex(col), k));
         }
     }
 }
@@ -67,29 +89,23 @@ fn star_cell(e: &Env, p: &Plant, s: &Stem) -> (i32, i32) {
     (stem_left(e, p, s, top + 2) + s.w / 2, top)
 }
 
-/// At night: halos and unlit (bright) baubles and star, drawn with the other glows, last.
+/// At night: the halos only, drawn with the other glows, over everything like the coral's.
 pub(super) fn advent_glows(c: &mut Canvas, e: &Env, state: &State) {
-    let k = smoothstep(((f64::from(e.light.night) - NIGHT_FROM) / (NIGHT_FULL - NIGHT_FROM)).clamp(0.0, 1.0));
+    let k = lit_amount(e);
     if k <= 0.0 {
         return;
     }
     let Some((p, a)) = tree(e, state) else { return };
     let s = stem(e, p);
-    // The cells brighten with the halo (blend by k), so nothing pops on at dusk.
-    let a32 = k as f32;
+    if s.rows < MIN_ROWS {
+        return;
+    }
     for (x, y, i) in bauble_spots(e, p, &s, a.baubles) {
-        let (light, base, _) = BAUBLES[i];
-        c.glow(x, y, BAUBLE_HALO.0, hex(base), BAUBLE_HALO.1 * k);
-        c.blend(x, y, hex(light), a32);
-        c.blend(x + 1, y, hex(base), a32);
-        c.blend(x, y + 1, hex(base), a32);
+        c.glow(x, y, BAUBLE_HALO.0, hex(BAUBLES[i].1), BAUBLE_HALO.1 * k);
     }
     if a.star {
         let (x, y) = star_cell(e, p, &s);
         c.glow(x, y, STAR_HALO.0, hex(STAR), STAR_HALO.1 * k);
-        for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
-            c.blend(x + dx, y + dy, hex(if dx == 0 && dy == 0 { STAR_CORE } else { STAR }), a32);
-        }
     }
 }
 
@@ -144,7 +160,7 @@ mod tests {
                     for (n, &(x, y, _)) in spots.iter().enumerate() {
                         assert!(spots[..n].iter().all(|&(x2, y2, _)| (x2, y2) != (x, y)), "seed {seed}: bauble {n} repeats a spot");
                         let left = stem_left(e, p, &s, y);
-                        assert!(x >= left - 3 && x <= left + s.w + 3, "seed {seed}: bauble {n} at x {x}, stem at {left}");
+                        assert!(x == left + s.w + 1 || x == left - 2, "seed {seed}: bauble {n} at x {x}, stem at {left}");
                     }
                     checked += 1;
                 });
@@ -179,15 +195,16 @@ mod tests {
         let mut on_tree_screen = 0;
         for i in 0..world.screens.len() {
             let vp = vp_of(&world, i);
-            let (root, crab_col, reach) = with_env(&sim.state, &vp, |_, e| {
-                (e.col_round(tree_x), sim.state.crab.as_ref().map(|c| e.col_round(c.x)), (KELP_REACH / e.f.kx).ceil() as i32 + 8)
+            let (root, crab_at, reach) = with_env(&sim.state, &vp, |_, e| {
+                let crab = sim.state.crab.as_ref().map(|c| e.col_round(c.x));
+                (e.col_round(tree_x), crab.map(|cx| (cx, e.ground_row(cx))), (KELP_REACH / e.f.kx).ceil() as i32 + 8)
             });
             for hour in [12.0, 22.0] {
                 let diff = differing(&canvas(&world, i, &sim.state, hour), &canvas(&world, i, &bare, hour));
                 for &(x, y) in &diff {
                     let near_tree = (x - root).abs() <= reach;
-                    let near_crab = crab_col.is_some_and(|cx| (x - cx).abs() <= 12);
-                    assert!(near_tree || near_crab, "screen {i} hour {hour}: cell ({x},{y}) differs, tree col {root}, crab {crab_col:?}");
+                    let near_crab = crab_at.is_some_and(|(cx, g)| (x - cx).abs() <= 12 && (y - g).abs() <= 12);
+                    assert!(near_tree || near_crab, "screen {i} hour {hour}: cell ({x},{y}) differs, tree col {root}, crab {crab_at:?}");
                 }
                 if with_env(&sim.state, &vp, |_, e| e.sees(tree_x, KELP_REACH)) {
                     assert!(diff.len() >= 24 * 4, "screen {i} hour {hour}: only {} cells differ", diff.len());
@@ -222,5 +239,85 @@ mod tests {
             fresh.draw(&sim.state, 22.0, &mut fb2);
             assert!(fb == fb2, "screen {i}: incremental != full");
         }
+    }
+
+    /// The scene of `state` with the calendar events taken out.
+    fn without_events(state: &State) -> State {
+        let mut bare = state.clone();
+        let mut scene = (*bare.scene).clone();
+        scene.events = Events::default();
+        bare.scene = std::sync::Arc::new(scene);
+        bare
+    }
+
+    /// The screen of `docked` that shows the tree of Christmas Eve, seed `seed`.
+    fn tree_screen(world: &World, state: &State) -> Option<usize> {
+        let x = state.plants[state.scene.events.advent?.plant].x;
+        (0..world.screens.len()).find(|&i| with_env(state, &vp_of(world, i), |_, e| e.sees(x, KELP_REACH)))
+    }
+
+    #[test]
+    fn the_night_glow_adds_halos_and_by_day_only_the_tree_cells_and_the_hat_differ() {
+        let world = world_of("docked");
+        let state = christmas_eve(&world, 3).state;
+        let bare = without_events(&state);
+        let i = tree_screen(&world, &state).expect("tree on a screen");
+        let vp = vp_of(&world, i);
+        let day = differing(&canvas(&world, i, &state, 12.0), &canvas(&world, i, &bare, 12.0));
+        let night = differing(&canvas(&world, i, &state, 22.0), &canvas(&world, i, &bare, 22.0));
+        assert!(night.len() > day.len() + 50, "day {} night {}", day.len(), night.len());
+        let a = state.scene.events.advent.expect("advent");
+        let (mine, crab_at) = with_env(&state, &vp, |_, e| {
+            let p = &state.plants[a.plant];
+            let own: Vec<(i32, i32)> = cells(e, p, &stem(e, p), a).into_iter().map(|(x, y, _)| (x, y)).collect();
+            let crab = state.crab.as_ref().map(|c| e.col_round(c.x)).map(|cx| (cx, e.ground_row(cx)));
+            (own, crab)
+        });
+        for (x, y) in day {
+            let near_crab = crab_at.is_some_and(|(cx, g)| (x - cx).abs() <= 4 && (y - g).abs() <= 12);
+            assert!(mine.contains(&(x, y)) || near_crab, "day cell ({x},{y}) is neither a bauble or star cell nor the hat");
+        }
+    }
+
+    /// A fish swimming over a bauble at night is drawn over it: the glow only adds a halo.
+    #[test]
+    fn a_fish_passes_in_front_of_a_glowing_bauble() {
+        use crate::geom::V2;
+        use crate::sim::{Fish, Species};
+        let world = world_of("docked");
+        let mut state = christmas_eve(&world, 3).state;
+        let i = tree_screen(&world, &state).expect("tree on a screen");
+        let vp = vp_of(&world, i);
+        let a = state.scene.events.advent.expect("advent");
+        let (bx, by, pos) = with_env(&state, &vp, |_, e| {
+            let p = &state.plants[a.plant];
+            let (x, y, _) = bauble_spots(e, p, &stem(e, p), a.baubles)[0];
+            (x, y, V2::new(e.f.col_x(x), e.f.row_y(y)))
+        });
+        state.fish.clear();
+        state.crab = None;
+        state.fish.push(Fish::new(Species::Parrot, pos, V2::new(1.0, 0.0)));
+        let bare = without_events(&state);
+        let (with, plain) = (canvas(&world, i, &state, 22.0), canvas(&world, i, &bare, 22.0));
+        let mut fish_cells = 0;
+        for (x, y) in [(bx, by), (bx + 1, by), (bx, by + 1), (bx + 1, by + 1)] {
+            let mut none = bare.clone();
+            none.fish.clear();
+            let empty = canvas(&world, i, &none, 22.0);
+            if plain.get(x, y) != empty.get(x, y) {
+                fish_cells += 1;
+                // The halo lies over the fish like any glow, but the bauble itself must not.
+                let mut alone = state.clone();
+                alone.fish.clear();
+                let bauble = canvas(&world, i, &alone, 22.0).get(x, y);
+                assert_ne!(with.get(x, y), bauble, "bauble cell ({x},{y}) shows through the fish");
+                let chan = |v: u32, sh: u32| i32::from((v >> sh) as u8);
+                for sh in [0, 8, 16] {
+                    let d = (chan(with.get(x, y), sh) - chan(plain.get(x, y), sh)).abs();
+                    assert!(d < 70, "bauble cell ({x},{y}): channel at {sh} moved {d} from the fish plus its halo");
+                }
+            }
+        }
+        assert!(fish_cells >= 1, "the fish did not cover the bauble");
     }
 }
