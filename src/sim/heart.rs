@@ -1,5 +1,5 @@
 //! The birthday heart (spec 3.4): at the start of a scheduled window the sim picks a schooling species, a centre and up
-//! to 30 fish and gives each fish a point on a heart curve; the fish gather there, hold, then scatter. The run lives in
+//! to 22 fish and gives each fish a point on a heart curve; the fish gather there, hold, then scatter. The run lives in
 //! `State::heart` (hashed) until its hold ends. Pure: decided from the fish positions, no RNG.
 use super::step::{confine, turn_to};
 use super::water::Water;
@@ -14,7 +14,7 @@ pub const HEART_HOLD_STEPS: u64 = 5 * STEP_HZ;
 const GATHER_SPEED: f64 = 4.0; // x cruise, the gather's cap (spec 3.4)
 const REACH_SHARE: f64 = 0.7; // reach = REACH_SHARE * GATHER_SPEED * cruise * 6 s
 const MIN_FISH: usize = 12;
-const MAX_FISH: usize = 30;
+const MAX_FISH: usize = 22;
 const WIDTH: f64 = 90.0; // mm
 const MARGIN: f64 = 15.0; // mm inside the screen's visible area
 const MIN_WIDTH: f64 = 45.0; // mm
@@ -187,7 +187,8 @@ fn assign(fish: &[Fish], ids: &[usize], pts: &[V2], centre: V2) -> Vec<(usize, V
 // One private call site: a parameter struct would only rename these.
 #[allow(clippy::too_many_arguments)]
 fn fit(curve: &Curve, water: &Water, terrain: &Terrain, fish: &[Fish], mut ids: Vec<usize>, v: &RectMm, c: V2, width: f64) -> Option<Vec<(usize, V2)>> {
-    for _ in 0..FIT_ROUNDS {
+    // One more pass than rounds, so the set left by the last drop is checked too (it returns on the last pass).
+    for _ in 0..=FIT_ROUNDS {
         if ids.len() % 2 == 1 {
             ids.pop();
         }
@@ -267,6 +268,11 @@ pub(super) fn update(s: &mut State) {
     }
 }
 
+/// The hold's vertical bob for fish `k`, `t` seconds into the hold.
+fn bob_at(k: usize, t: f64) -> V2 {
+    V2::new(0.0, WOBBLE * (TAU * t / WOBBLE_PERIOD + k as f64 * 0.9).sin())
+}
+
 /// Moves the run's fish for the step at `local_step` (spec 3.4): in the gather an ease-out to the point, on time for a
 /// fish that can keep up and slowing as it arrives, `SETTLE` before the hold, capped at `GATHER_SPEED` x cruise; in
 /// the hold the point plus a small bob, facing kept. Rock and home still apply (`confine`). In the last `SETTLE` a fish
@@ -280,11 +286,11 @@ pub(super) fn drive(h: &HeartRun, t: &Terrain, w: &Water, fish: &mut [Fish], loc
         let prev = f.pos;
         let want = if gathering {
             let left = (HEART_GATHER_STEPS - since) as f64 * DT - SETTLE;
-            (p - f.pos) * if left <= 2.0 * DT { 1.0 / DT } else { 2.0 / left }
+            // Aim at where the hold's bob starts (t = 0), so the gather ends exactly where the hold begins.
+            (p + bob_at(k, 0.0) - f.pos) * if left <= 2.0 * DT { 1.0 / DT } else { 2.0 / left }
         } else {
             let t = (since - HEART_GATHER_STEPS) as f64 * DT;
-            let bob = V2::new(0.0, WOBBLE * (TAU * t / WOBBLE_PERIOD + k as f64 * 0.9).sin());
-            (p + bob - f.pos) * (1.0 / DT)
+            (p + bob_at(k, t) - f.pos) * (1.0 / DT)
         };
         let cap = GATHER_SPEED * f.cruise;
         let len = want.len();
@@ -335,7 +341,7 @@ mod tests {
         sim
     }
 
-    /// Spec 6: the outline is open water on one screen and inside every participant's home; 12-30 distinct fish of
+    /// Spec 6: the outline is open water on one screen and inside every participant's home; 12-22 distinct fish of
     /// one schooling species.
     fn check_plan(name: &str, seed: u64, world: &World, st: &State, h: &HeartRun) {
         let n = h.spots.len();
@@ -372,7 +378,11 @@ mod tests {
                 formed += 1;
                 check_plan(name, seed, &world, &sim.state, &h);
                 let (mut arrived, mut facing) = (Vec::new(), Vec::new());
+                let mut before: std::collections::BTreeMap<usize, V2> = Default::default();
                 for step in start + 1..=end {
+                    if step == start + HEART_GATHER_STEPS + 1 {
+                        before = h.spots.iter().map(|&(i, _)| (i, sim.state.fish[i].pos)).collect();
+                    }
                     sim.advance_to(step);
                     let st = &sim.state;
                     for &(i, _) in &h.spots {
@@ -388,6 +398,12 @@ mod tests {
                         facing = h.spots.iter().map(|&(i, _)| st.fish[i].facing).collect();
                         for &i in &arrived {
                             assert_eq!(st.fish[i].facing.abs(), 1.0, "{name} {seed}: fish {i} holds mid-turn");
+                        }
+                    }
+                    if step == start + HEART_GATHER_STEPS + 1 {
+                        for &i in &arrived {
+                            let moved = (st.fish[i].pos - before[&i]).len();
+                            assert!(moved < 0.2, "{name} {seed}: fish {i} hops {moved:.2} mm on the hold's first step");
                         }
                     }
                     if step > start + HEART_GATHER_STEPS && step < end {
