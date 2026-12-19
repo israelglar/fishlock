@@ -1,3 +1,4 @@
+use fishlock::calendar::{days_from_civil, LocalClock, DAY};
 use fishlock::fixtures;
 use fishlock::render::pixel::PixelRenderer;
 use fishlock::render::{Framebuffer, Renderer, Viewport};
@@ -39,10 +40,15 @@ enum Crossing {
 
 /// `FRAMES` frames of screen `i` of `docked`, after one warm-up frame.
 fn run(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossing: Crossing) -> Run {
+    run_with(world, i, seed, start, hour, crossing, LocalClock::none())
+}
+
+/// `run` with a calendar clock (events draw only when it has a date).
+fn run_with(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossing: Crossing, clock: LocalClock) -> Run {
     let s = &world.screens[i];
     let vp = Viewport::new(s, s.px.w, s.px.h);
     let area = (s.px.w * s.px.h) as f64;
-    let mut sim = Sim::new(world.clone(), seed, start);
+    let mut sim = Sim::with_clock(world.clone(), seed, start, clock);
     let mut scene = (*sim.state.scene).clone();
     scene.visits.clear();
     if let Crossing::Visitor(kind) = crossing {
@@ -150,4 +156,30 @@ fn a_visitor_crossing_stays_inside_the_frame_and_time_gates() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Records (does not gate) what the calendar's advent decorations cost: mean and worst damage share
+/// per screen over seeds 1-6, with the clock against the same seeds with none.
+/// `cargo test --release --test cost -- --ignored --nocapture record_advent`
+#[test]
+#[ignore = "records numbers, gates nothing"]
+fn record_advent_cost() {
+    let (m, c) = fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    let cases = [("Dec 24 22:00", 22.0, LocalClock::at(days_from_civil(2026, 12, 24) * DAY + 22 * 3600)), ("Dec 19 12:00", 12.0, LocalClock::at(days_from_civil(2026, 12, 19) * DAY + 12 * 3600))];
+    println!("case          screen | clock mean%  worst% | none mean%  worst%");
+    for (name, hour, clock) in cases {
+        for i in 0..world.screens.len() {
+            let (mut a, mut b) = ((0.0, 0.0f64), (0.0, 0.0f64));
+            for (k, &start) in STARTS.iter().enumerate() {
+                let seed = k as u64 + 1;
+                let r = run_with(&world, i, seed, start, hour, Crossing::None, clock.clone());
+                a = (a.0 + r.mean, a.1.max(r.worst));
+                let r = run(&world, i, seed, start, hour, Crossing::None);
+                b = (b.0 + r.mean, b.1.max(r.worst));
+            }
+            let n = STARTS.len() as f64;
+            println!("{name} {i:6} | {:10.3} {:7.2} | {:9.3} {:7.2}", a.0 / n * 100.0, a.1 * 100.0, b.0 / n * 100.0, b.1 * 100.0);
+        }
+    }
 }
