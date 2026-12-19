@@ -1,5 +1,5 @@
 //! The birthday heart (spec 3.4): at the start of a scheduled window the sim picks a schooling species, a centre and up
-//! to 22 fish and gives each fish a point on a heart curve; the fish gather there, hold, then scatter. The run lives in
+//! to 30 fish and gives each fish a point on a heart curve; the fish gather there, hold, then scatter. The run lives in
 //! `State::heart` (hashed) until its hold ends. Pure: decided from the fish positions, no RNG.
 use super::step::{confine, turn_to};
 use super::water::Water;
@@ -14,8 +14,8 @@ pub const HEART_HOLD_STEPS: u64 = 5 * STEP_HZ;
 const GATHER_SPEED: f64 = 4.0; // x cruise, the gather's cap (spec 3.4)
 const REACH_SHARE: f64 = 0.7; // reach = REACH_SHARE * GATHER_SPEED * cruise * 6 s
 const MIN_FISH: usize = 12;
-const MAX_FISH: usize = 22;
-const WIDTH: f64 = 90.0; // mm
+const MAX_FISH: usize = 30;
+const WIDTH: f64 = 105.0; // mm
 const MARGIN: f64 = 15.0; // mm inside the screen's visible area
 const MIN_WIDTH: f64 = 45.0; // mm
 const GRID: (usize, usize) = (7, 5);
@@ -341,7 +341,7 @@ mod tests {
         sim
     }
 
-    /// Spec 6: the outline is open water on one screen and inside every participant's home; 12-22 distinct fish of
+    /// Spec 6: the outline is open water on one screen and inside every participant's home; 12-30 distinct fish of
     /// one schooling species.
     fn check_plan(name: &str, seed: u64, world: &World, st: &State, h: &HeartRun) {
         let n = h.spots.len();
