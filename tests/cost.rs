@@ -381,11 +381,6 @@ fn record_heart_cost() {
     }
 }
 
-/// The gated kinds. The three floor walkers (flounder, octopus, hermit) are drawn but left out: the old tank alone is
-/// over 8% in some scenes outside these seeds (docked seed 10), so their gate is an open question to the owner.
-const DRAWN: [ResidentKind; 7] =
-    [ResidentKind::Starfish, ResidentKind::Seahorses, ResidentKind::Ghost, ResidentKind::Lid, ResidentKind::Ring, ResidentKind::Cleaner, ResidentKind::Baby];
-
 /// The step the host first arrives at the station in `sim`'s segment; None when it never does.
 fn first_arrival(mut sim: Sim) -> Option<u64> {
     // A run stays in the state until the next visit's, so looking once a second misses none.
@@ -395,17 +390,17 @@ fn first_arrival(mut sim: Sim) -> Option<u64> {
     })
 }
 
-/// The drawn residents' cases: (kind, hour, seed, start step). Seeds are the first three of 1..=10 whose segment 0 holds
-/// the kind when it is forced. Spec 5: the 10 s run starts one second before the kind's first behaviour window: the
-/// ghost's first glow at 23:00, the seahorses' first turn at noon and at 23:00; the starfish (no window) at step 3000
-/// at noon and at 23:00; the lid and the ring from one second before their first window, at noon and at 23:00; the
-/// baby (no window) at step 3000; the cleaner from one second before its first arrival, at noon and at 23:00, a seed
-/// with no arrival in segment 0 passed over.
+/// The residents' cases, all ten kinds: (kind, hour, seed, start step). Seeds are the first three of 1..=20 whose
+/// segment 0 holds the kind when it is forced. Spec 5: the 10 s run starts one second before the kind's first behaviour
+/// window: the ghost's first glow at 23:00; at noon and at 23:00 for the others: the seahorses' first turn, the lid's and
+/// the ring's first window, the cleaner's first arrival (a seed with no arrival in segment 0 passed over), the flounder's
+/// first move, the octopus's crawl (its first peek when it does not crawl) and the hermit's shell swap. The starfish and
+/// the baby (no window), and a hermit that does not swap, start at step 3000.
 fn resident_cases(world: &World) -> Vec<(ResidentKind, f64, u64, u64)> {
     let mut out = Vec::new();
-    for kind in DRAWN {
+    for kind in ResidentKind::ALL {
         let forced = Picks { force: vec![kind], ..Picks::default() };
-        let seeds: Vec<(u64, Sim, Option<u64>)> = (1..=10u64)
+        let seeds: Vec<(u64, Sim, Option<u64>)> = (1..=20u64)
             .map(|seed| (seed, Sim::with_residents(world.clone(), seed, 0, LocalClock::none(), forced.clone())))
             .filter(|(_, sim)| sim.state.scene.residents.has(kind))
             .filter_map(|(seed, sim)| {
@@ -417,7 +412,7 @@ fn resident_cases(world: &World) -> Vec<(ResidentKind, f64, u64, u64)> {
             })
             .take(3)
             .collect();
-        assert_eq!(seeds.len(), 3, "{kind:?}: fewer than three of seeds 1-10 hold it");
+        assert_eq!(seeds.len(), 3, "{kind:?}: fewer than three of seeds 1-20 hold it");
         for (seed, sim, arrived) in seeds {
             let r = &sim.state.scene.residents;
             match kind {
@@ -431,6 +426,12 @@ fn resident_cases(world: &World) -> Vec<(ResidentKind, f64, u64, u64)> {
                     let start = match kind {
                         ResidentKind::Seahorses => r.seahorses.as_ref().unwrap().turns[0].start_step - 30,
                         ResidentKind::Cleaner => arrived.expect("an arrival") - 30,
+                        ResidentKind::Flounder => r.flounder.as_ref().unwrap().moves[0].start_step - 30,
+                        ResidentKind::Octopus => {
+                            let o = r.octopus.as_ref().unwrap();
+                            o.crawl.as_ref().map_or_else(|| o.peeks[0].start_step, |c| c.legs[0].start_step) - 30
+                        }
+                        ResidentKind::Hermit => r.hermit.as_ref().unwrap().swap.map_or(3_000, |swap| swap - 30),
                         _ => 3_000,
                     };
                     out.push((kind, 12.0, seed, start));
@@ -610,8 +611,9 @@ fn a_resident_that_is_not_in_the_scene_adds_nothing_and_draws_nowhere() {
     }
 }
 
-/// The residents drawn so far, each forced into its scene: every screen stays inside the frame and time gates, and a
-/// screen where the resident draws inside the damage limits too, its own share included (`judge_screen`).
+/// All ten residents, each forced into its scene (`resident_cases`, seeds 1..=20): every screen stays inside the frame
+/// and time gates, and a screen where the resident draws inside the damage limits too, its own share included
+/// (`judge_screen`).
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing test: run with --release")]
 fn drawn_residents_stay_inside_the_cost_gates() {
@@ -645,8 +647,9 @@ fn drawn_residents_stay_inside_the_cost_gates() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Records (does not gate) what each drawn resident costs: the cases of `drawn_residents_stay_inside_the_cost_gates`,
-/// the kind forced against the same steps with `Mode::Off`.
+/// Records (does not gate) what each of the ten residents changes in the whole tank: the cases of
+/// `drawn_residents_stay_inside_the_cost_gates`, the kind forced against the same steps with `Mode::Off`. The gate, not
+/// this, shows what a resident's drawing adds.
 /// `cargo test --release --test cost -- --ignored --nocapture record_resident`
 #[test]
 #[ignore = "records numbers, gates nothing"]
@@ -656,7 +659,7 @@ fn record_resident_cost() {
     let off = Picks { mode: Mode::Off, force: Vec::new() };
     println!("case            screen | forced mean%  worst% | off mean%  worst%");
     let cases = resident_cases(&world);
-    for kind in DRAWN {
+    for kind in ResidentKind::ALL {
         for hour in [12.0, 23.0] {
             let mine: Vec<(u64, u64)> = cases.iter().filter(|c| c.0 == kind && c.1 == hour).map(|c| (c.2, c.3)).collect();
             if mine.is_empty() {
