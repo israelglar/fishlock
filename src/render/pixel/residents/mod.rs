@@ -6,6 +6,7 @@ use super::light::hex;
 use super::plants::Env;
 use crate::sim::State;
 
+mod baby;
 mod flounder;
 mod ghost;
 mod hermit;
@@ -14,6 +15,7 @@ mod octopus;
 mod ring;
 mod seahorses;
 mod starfish;
+mod wrasse;
 
 #[cfg(test)]
 use ghost::GHOST_PORTHOLE;
@@ -49,6 +51,12 @@ pub(super) fn after_kelps(c: &mut Canvas, e: &Env, state: &State) {
 pub(super) fn after_eels(c: &mut Canvas, e: &Env, state: &State) {
     flounder::buried(c, e, state);
     hermit::shells(c, e, state);
+}
+
+/// Right after the swimming fish, before the crab: the babies behind their parent and the cleaner wrasse.
+pub(super) fn after_fish(c: &mut Canvas, e: &Env, state: &State) {
+    baby::draw(c, e, state);
+    wrasse::draw(c, e, state);
 }
 
 /// Right after `creatures::crab` (drawn or not), before the tufts: the walkers, in front of the fish.

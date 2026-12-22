@@ -234,10 +234,31 @@ pub fn residents(args: &[String]) -> Result<()> {
     }
     let (monitors, cfg) = layout(args)?;
     let world = World::build(&monitors, &cfg);
-    let sim = Sim::with_residents(world, seed, segment.saturating_mul(SEGMENT_STEPS), crate::calendar::LocalClock::none(), picks.clone());
+    let mut sim = Sim::with_residents(world, seed, segment.saturating_mul(SEGMENT_STEPS), crate::calendar::LocalClock::none(), picks.clone());
     warn_unplaced(&picks, &sim.state);
     print!("{}", residents_text(&sim.state, seed, segment));
+    if let Some(line) = cleaner_stops(&mut sim, segment) {
+        println!("{line}");
+    }
     Ok(())
+}
+
+/// When the cleaner's host really stops, arrival to release: the plan only says from when each visit waits, so `sim`
+/// (at the segment's start) is walked through the segment. None without a cleaner.
+fn cleaner_stops(sim: &mut Sim, segment: u64) -> Option<String> {
+    use crate::sim::residents::cleaner::HOLD_STEPS;
+    let visits = sim.state.scene.residents.cleaner.as_ref()?.visits.clone();
+    let secs = |step: u64| step as f64 / STEP_HZ as f64;
+    let mut line = "cleaner stops".to_string();
+    for (k, w) in visits.iter().enumerate() {
+        // Past the 120 s wait and the 10 s approach, long before the next visit: the run is still in the state.
+        let settled = (w.start_step + 150 * STEP_HZ).min(SEGMENT_STEPS - 1);
+        sim.advance_to(segment.saturating_mul(SEGMENT_STEPS).saturating_add(settled));
+        if let Some(a) = sim.state.cleaning.as_ref().filter(|r| r.visit == k).and_then(|r| r.arrived) {
+            line.push_str(&format!(" {:.1}-{:.1}", secs(a), secs(a + HOLD_STEPS)));
+        }
+    }
+    Some(line)
 }
 
 /// The `residents` report: one line per resident, times in seconds from the segment's start.
@@ -283,7 +304,8 @@ fn residents_text(state: &State, seed: u64, segment: u64) -> String {
         let _ = writeln!(o, "hermit range {:.1}-{:.1} spare shell {:.1}{swap}", h.x0, h.x1, h.spare_x);
     }
     if let Some(c) = &r.cleaner {
-        let _ = writeln!(o, "cleaner boulder {} host {} ({:?}) visits {}", c.boulder, c.host, c.species, spans(&c.visits));
+        let from: Vec<String> = c.visits.iter().map(|w| format!("{:.1}", secs(w.start_step))).collect();
+        let _ = writeln!(o, "cleaner boulder {} host {} ({:?}) visits (waits from) {}", c.boulder, c.host, c.species, from.join(" "));
     }
     if let Some(b) = &r.baby {
         let _ = writeln!(o, "baby parent {} ({:?}) count {}", b.parent, b.species, b.count);
@@ -993,6 +1015,16 @@ mod tests {
         }
         let empty = Sim::with_residents(world, 1, 0, crate::calendar::LocalClock::none(), Picks { mode: Mode::Off, force: Vec::new() });
         assert!(residents_text(&empty.state, 1, 0).contains("picked: (none)"));
+    }
+
+    #[test]
+    fn the_residents_report_walks_the_sim_for_the_cleaners_stops() {
+        let (m, c) = fixtures::by_name("docked").unwrap();
+        let picks = Picks { mode: Mode::On, force: vec![ResidentKind::Cleaner] };
+        let mut sim = Sim::with_residents(World::build(&m, &c), 1, SEGMENT_STEPS, crate::calendar::LocalClock::none(), picks);
+        let line = cleaner_stops(&mut sim, 1).expect("a cleaner");
+        let stops: Vec<(f64, f64)> = line.strip_prefix("cleaner stops ").expect("stops").split(' ').filter_map(|s| s.split_once('-')).map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())).collect();
+        assert!(stops.len() >= 2 && stops.iter().all(|&(a, b)| (b - a - 12.0).abs() < 0.11 && b < 1800.0), "{line}");
     }
 
     #[test]

@@ -410,23 +410,59 @@ fn lid_ghost_and_ring_take_the_right_piece_and_vent() {
     }
 }
 
-/// Residents never draw from `State::rng`: with them on or off, everything the sim moves is the same, every 300
-/// steps through the segment and past the next segment's start.
-#[test]
-fn residents_change_nothing_that_moves() {
+/// A docked sim with `picks` and one without residents, the same seed.
+fn on_and_off(seed: u64, picks: Picks) -> (crate::sim::Sim, crate::sim::Sim) {
     let world = world_of("docked");
+    let on = crate::sim::Sim::with_residents(world.clone(), seed, 0, LocalClock::none(), picks);
+    let off = crate::sim::Sim::with_residents(world, seed, 0, LocalClock::none(), Picks { mode: Mode::Off, force: Vec::new() });
+    (on, off)
+}
+
+/// The hash of everything the old tank has too: not the plan, not the babies' own trail.
+fn without_babies(on: &State, off: &State) -> u64 {
+    let mut same = on.clone();
+    same.scene = off.scene.clone();
+    same.babies = None;
+    same.hash()
+}
+
+/// Residents never draw from `State::rng` and only the cleaner steers a fish: with every other kind on, everything the
+/// old tank moves is the same, every 300 steps through the segment and past the next segment's start.
+#[test]
+fn residents_but_the_cleaner_change_nothing_that_moves() {
+    let others: Vec<ResidentKind> = ResidentKind::ALL.into_iter().filter(|&k| k != ResidentKind::Cleaner).collect();
     for seed in [3u64, 8] {
-        let mut on = crate::sim::Sim::with_residents(world.clone(), seed, 0, LocalClock::none(), forced(&ResidentKind::ALL));
-        let mut off = crate::sim::Sim::with_residents(world.clone(), seed, 0, LocalClock::none(), Picks { mode: Mode::Off, force: Vec::new() });
-        assert!(!on.state.scene.residents.kinds().is_empty());
+        let (mut on, mut off) = on_and_off(seed, forced(&others));
         for step in (0..=SEGMENT_STEPS + 300).step_by(300) {
             on.advance_to(step);
             off.advance_to(step);
-            assert!(!on.state.scene.residents.kinds().is_empty(), "seed {seed} step {step}");
-            let mut same = on.state.clone();
-            same.scene = off.state.scene.clone();
-            assert_eq!(same.hash(), off.state.hash(), "seed {seed} step {step}");
+            let r = &on.state.scene.residents;
+            assert!(!r.kinds().is_empty() && r.cleaner.is_none(), "seed {seed} step {step}: {:?}", r.kinds());
+            assert_eq!(without_babies(&on.state, &off.state), off.state.hash(), "seed {seed} step {step}");
         }
+    }
+}
+
+/// The cleaner steers its host, so the tanks part at its first run; until then they are the same, and `State::rng`
+/// stays the same all the way.
+#[test]
+fn the_cleaner_changes_nothing_before_its_first_run_and_never_the_rng() {
+    for seed in [3u64, 8] {
+        let (mut on, mut off) = on_and_off(seed, forced(&ResidentKind::ALL));
+        assert!(on.state.scene.residents.cleaner.is_some(), "seed {seed}");
+        let (mut before, mut ran) = (0, false);
+        for step in (0..SEGMENT_STEPS).step_by(300) {
+            on.advance_to(step);
+            off.advance_to(step);
+            // The next number tells the generators apart without giving `Rng` an `Eq` for a test.
+            assert_eq!(on.state.rng.clone().next_u64(), off.state.rng.clone().next_u64(), "seed {seed} step {step}");
+            ran |= on.state.cleaning.is_some();
+            if !ran {
+                before += 1;
+                assert_eq!(without_babies(&on.state, &off.state), off.state.hash(), "seed {seed} step {step}");
+            }
+        }
+        assert!(ran && before > 30, "seed {seed}: ran {ran}, {before} samples before");
     }
 }
 

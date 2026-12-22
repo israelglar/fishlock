@@ -3,6 +3,8 @@
 //! the scene and its seed: never the date (it runs before the calendar), never `State::rng` (fish wander and bubbles
 //! stay as they are). `Mode::Off` gives nothing and hashes nothing: the old tank.
 pub mod acts;
+pub mod baby;
+pub mod cleaner;
 mod place;
 mod timeline;
 

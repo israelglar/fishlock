@@ -2,7 +2,7 @@ use super::{bottom, jelly};
 use super::species::{MAX_SPEED, MIN_SPEED};
 use super::steer::{hold_forces, HIDDEN_AFTER, HIDDEN_BOOST};
 use super::water::Water;
-use super::heart::HeartRun;
+use super::residents::cleaner;
 use super::{Bubble, Fish, State, DT};
 use crate::geom::V2;
 use crate::rng::Rng;
@@ -29,15 +29,24 @@ const VY_DAMP: f64 = 0.5;
 const TURN_PER_STEP: f64 = 5.0 * DT;
 
 pub fn step(s: &mut State) {
-    let State { terrain, water, fish, eels, crab, rng, scene, local_step, scene_seed, heart: run, .. } = s;
+    let State { terrain, water, fish, eels, crab, rng, scene, local_step, scene_seed, heart: run, cleaning, babies, .. } = s;
     if *local_step % FORCE_DIV == 0 {
         note_hidden(water, fish);
         hold_forces(terrain, water, fish, *scene_seed, *local_step);
         bottom::step_eels(eels, fish, FORCE_DIV as f64 * DT);
     }
-    move_fish(terrain, water, fish, rng, run.as_ref());
+    let step = *local_step;
+    let driven = |i| run.as_ref().is_some_and(|h| h.has(i)) || cleaning.as_ref().is_some_and(|c| c.drives(i, step));
+    move_fish(terrain, water, fish, rng, driven);
     if let Some(h) = run.as_ref() {
         super::heart::drive(h, terrain, water, fish, *local_step);
+    }
+    if let Some(c) = cleaning.as_ref() {
+        cleaner::drive(c, terrain, water, fish, *local_step);
+    }
+    // After both drives: the parent has moved for this step.
+    if babies.as_mut().is_some_and(|b| !b.follow(fish)) {
+        *babies = None;
     }
     if let (Some(c), Some(range)) = (crab.as_mut(), scene.crab) {
         bottom::step_crab(c, range, *local_step as f64 * DT);
@@ -46,6 +55,7 @@ pub fn step(s: &mut State) {
     step_bubbles(&terrain, s);
     s.local_step += 1;
     super::heart::update(s);
+    cleaner::update(s);
     // On the plant tick, with the plants: position and pulse change on the same frame.
     if s.local_step.is_multiple_of(super::PLANT_DIV) {
         let t = s.plant_time();
@@ -119,13 +129,13 @@ fn note_hidden(w: &Water, fish: &mut [Fish]) {
 }
 
 /// Held force plus a little wander, then speed limits, the move, the hard limits and the turn.
-fn move_fish(t: &Terrain, w: &Water, fish: &mut [Fish], rng: &mut Rng, run: Option<&HeartRun>) {
+fn move_fish(t: &Terrain, w: &Water, fish: &mut [Fish], rng: &mut Rng, driven: impl Fn(usize) -> bool) {
     for (i, f) in fish.iter_mut().enumerate() {
         // One draw feeds both axes: its two halves are two uniform numbers.
         let r = rng.next_u64();
-        // A fish in the birthday heart is moved by heart::drive (spec 3.4); it still draws its number, so the
-        // others' wander is unchanged.
-        if run.is_some_and(|h| h.has(i)) {
+        // A fish in the birthday heart or at the cleaner station is moved by its own drive (specs 3.4, 2.7); it still
+        // draws its number, so the others' wander is unchanged.
+        if driven(i) {
             continue;
         }
         let unit = |bits: u64| bits as f64 / (1u64 << 32) as f64 * 2.0 - 1.0;
@@ -274,7 +284,7 @@ mod tests {
         f.facing = facing;
         let mut rng = Rng::new(1);
         for n in 1..=60 {
-            move_fish(&t, &water, std::slice::from_mut(&mut f), &mut rng, None);
+            move_fish(&t, &water, std::slice::from_mut(&mut f), &mut rng, |_| false);
             if f.facing == -facing {
                 return n;
             }

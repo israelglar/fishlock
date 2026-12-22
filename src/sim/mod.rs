@@ -23,6 +23,7 @@ pub use place::{Piece, PieceKind, Scene};
 pub use plants::{Plant, PlantKind, SWAY};
 pub use reef::{Boulder, Bounds, Coral, CoralKind};
 pub use residents::{Mode, Picks, ResidentKind, Residents};
+use residents::{baby::Babies, cleaner::CleanRun};
 pub use scene::new_scene;
 use scene::new_scene_picked;
 #[cfg(test)]
@@ -110,6 +111,10 @@ pub struct State {
     pub jellies: Vec<Jelly>,
     /// The birthday heart in progress (spec 3.4): None outside its window or when none formed.
     pub heart: Option<HeartRun>,
+    /// The cleaner station's latest visit (spec 2.7), kept after it is over until the next one starts.
+    pub cleaning: Option<CleanRun>,
+    /// The baby fish and their parent's trail (spec 2.8).
+    pub babies: Option<Babies>,
     /// What the steering rules look up: visible rects and the open-water table.
     water: Arc<Water>,
     /// Set pieces, reef and bottom animals: fixed for the whole segment, built once in `new_scene`.
@@ -207,6 +212,28 @@ impl State {
                 fnv(&mut h, i as u64);
                 fnv(&mut h, p.x.to_bits());
                 fnv(&mut h, p.y.to_bits());
+            }
+        }
+        if let Some(r) = &self.cleaning {
+            fnv(&mut h, 0x434C_4541);
+            fnv(&mut h, r.visit as u64);
+            fnv(&mut h, r.host as u64);
+            fnv(&mut h, r.start_step);
+            fnv(&mut h, r.stop.x.to_bits());
+            fnv(&mut h, r.stop.y.to_bits());
+            fnv(&mut h, r.arrived.unwrap_or(u64::MAX));
+        }
+        if let Some(b) = &self.babies {
+            fnv(&mut h, 0x4241_4259);
+            fnv(&mut h, b.parent as u64);
+            fnv(&mut h, b.species as u64);
+            fnv(&mut h, u64::from(b.count));
+            fnv(&mut h, b.delay);
+            fnv(&mut h, b.trail.len() as u64);
+            for &(p, facing) in &b.trail {
+                for v in [p.x, p.y, facing] {
+                    fnv(&mut h, v.to_bits());
+                }
             }
         }
         self.scene.hash_into(&mut h);
@@ -318,6 +345,8 @@ mod tests {
         assert!(!base.fish.is_empty() && !base.bubbles.is_empty() && !base.plants.is_empty() && !base.eels.is_empty() && !base.jellies.is_empty());
         base.crab = Some(Crab { x: 100.0, dir: 1.0, walking: false });
         base.heart = Some(HeartRun { start_step: 10, centre: V2::new(300.0, 100.0), width: 90.0, spots: vec![(0, V2::new(290.0, 95.0))] });
+        base.cleaning = Some(CleanRun { visit: 0, host: 0, start_step: 10, stop: V2::new(300.0, 100.0), arrived: Some(40) });
+        base.babies = Some(Babies { parent: 0, species: Species::Tang, count: 1, delay: 30, trail: [(V2::new(300.0, 100.0), 1.0), (V2::new(301.0, 100.0), 1.0)].into() });
         let h0 = base.hash();
         let mut changes: Vec<(&str, Box<dyn Fn(&mut State)>)> = Vec::new();
         macro_rules! field {
@@ -377,6 +406,23 @@ mod tests {
         field!("heart.spot.y", |s| s.heart.as_mut().unwrap().spots[0].1.y += 1.0);
         field!("heart.spots", |s| s.heart.as_mut().unwrap().spots.push((1, V2::new(310.0, 95.0))));
         field!("heart", |s| s.heart = None);
+        field!("cleaning.visit", |s| s.cleaning.as_mut().unwrap().visit += 1);
+        field!("cleaning.host", |s| s.cleaning.as_mut().unwrap().host += 1);
+        field!("cleaning.start_step", |s| s.cleaning.as_mut().unwrap().start_step += 1);
+        field!("cleaning.stop.x", |s| s.cleaning.as_mut().unwrap().stop.x += 1.0);
+        field!("cleaning.stop.y", |s| s.cleaning.as_mut().unwrap().stop.y += 1.0);
+        field!("cleaning.arrived", |s| s.cleaning.as_mut().unwrap().arrived = Some(41));
+        field!("cleaning.arrived none", |s| s.cleaning.as_mut().unwrap().arrived = None);
+        field!("cleaning", |s| s.cleaning = None);
+        field!("babies.parent", |s| s.babies.as_mut().unwrap().parent += 1);
+        field!("babies.species", |s| s.babies.as_mut().unwrap().species = Species::Idol);
+        field!("babies.count", |s| s.babies.as_mut().unwrap().count += 1);
+        field!("babies.delay", |s| s.babies.as_mut().unwrap().delay += 1);
+        field!("babies.trail.x", |s| s.babies.as_mut().unwrap().trail[1].0.x += 1.0);
+        field!("babies.trail.y", |s| s.babies.as_mut().unwrap().trail[1].0.y += 1.0);
+        field!("babies.trail.facing", |s| s.babies.as_mut().unwrap().trail[1].1 -= 0.5);
+        field!("babies.trail.len", |s| s.babies.as_mut().unwrap().trail.push_back((V2::ZERO, 1.0)));
+        field!("babies", |s| s.babies = None);
         field!("jelly.xc", |s| s.jellies[0].xc += 1.0);
         field!("jelly.top", |s| s.jellies[0].top += 1.0);
         field!("jelly.bottom", |s| s.jellies[0].bottom += 1.0);

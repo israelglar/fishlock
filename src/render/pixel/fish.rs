@@ -7,6 +7,7 @@ use super::canvas::{round_half_up, Canvas};
 use super::light::{hex, mix, mul, Light, Rgb};
 use crate::noise::h2;
 use crate::render::Framebuffer;
+use crate::sim::residents::cleaner::Phase;
 use crate::sim::{Fish, Species, State, DT};
 use std::sync::OnceLock;
 
@@ -338,15 +339,22 @@ pub fn frames(sp: Species) -> &'static [Sprite; 4] {
 const HOLD_BEAT: f64 = 1.0 / 3.0;
 
 /// The clock fish `i` beats its tail by: the state's time, slowed from the hold's start for a heart's fish while
-/// they hold (continuous at that instant).
+/// they hold, and from its arrival for the cleaner station's host (continuous at that instant). Both holds are whole
+/// seconds, and a 1x beat (every host species) ends on the right frame after any of them.
 pub(super) fn beat_time(state: &State, i: usize) -> f64 {
     let time = state.time();
-    match &state.heart {
-        Some(h) if h.holding(state.local_step) && h.has(i) => {
-            let t0 = h.hold_start() as f64 * DT;
+    let step = state.local_step;
+    let heart = state.heart.as_ref().filter(|h| h.holding(step) && h.has(i)).map(|h| h.hold_start());
+    let cleaned = state.cleaning.as_ref().filter(|r| r.host == i).and_then(|r| match r.phase(step) {
+        Phase::Hold(k) => Some(step - k),
+        _ => None,
+    });
+    match heart.or(cleaned) {
+        Some(from) => {
+            let t0 = from as f64 * DT;
             t0 + (time - t0) * HOLD_BEAT
         }
-        _ => time,
+        None => time,
     }
 }
 
@@ -580,13 +588,36 @@ mod tests {
         assert_eq!(beat_time(&st, 0), st.time());
     }
 
+    #[test]
+    fn the_cleaners_host_beats_slowly_from_its_arrival_to_its_release() {
+        use crate::sim::residents::cleaner::{CleanRun, HOLD_STEPS};
+        use crate::sim::{Sim, DT};
+        let (m, c) = crate::fixtures::by_name("docked").unwrap();
+        let mut st = Sim::new(crate::world::World::build(&m, &c), 1, 900).state;
+        let mut at = |arrived: Option<u64>, i| {
+            st.cleaning = Some(CleanRun { visit: 0, host: 0, start_step: 800, stop: st.fish[0].pos, arrived });
+            (beat_time(&st, i), st.time())
+        };
+        let (beat, time) = at(Some(900), 0);
+        assert!((beat - time).abs() < 1e-9, "a jump at the arrival: {beat} against {time}");
+        let (beat, _) = at(Some(870), 0);
+        assert!((beat - (870.0 + 30.0 * HOLD_BEAT) * DT).abs() < 1e-9, "{beat}");
+        for (arrived, i) in [(Some(870), 1), (Some(900 - HOLD_STEPS), 0), (None, 0)] {
+            let (beat, time) = at(arrived, i);
+            assert_eq!(beat, time, "fish {i}, arrived {arrived:?}");
+        }
+    }
+
     /// When the hold ends the fish's clock is the state's again: the slow clock's lag is whole 4-frame cycles, so the
     /// frame does not jump (both beat rates: tetras and silvers are 1.4x, slower species 1x).
     #[test]
     fn the_slow_beat_ends_on_the_frame_it_would_show() {
+        use crate::sim::residents::cleaner::HOLD_STEPS;
         use crate::sim::{Fish, Species, HEART_HOLD_STEPS, DT};
-        let hold = HEART_HOLD_STEPS as f64 * DT;
-        for sp in [Species::Tetra, Species::Silver, Species::Clown] {
+        let heart = [Species::Tetra, Species::Silver, Species::Clown].map(|sp| (sp, HEART_HOLD_STEPS));
+        let hosts = [Species::Parrot, Species::Tang, Species::Idol, Species::Butterfly].map(|sp| (sp, HOLD_STEPS));
+        for (sp, steps) in heart.into_iter().chain(hosts) {
+            let hold = steps as f64 * DT;
             for k in 0..10 {
                 let mut f = Fish::new(sp, V2::new(0.0, 0.0), V2::new(1.0, 0.0));
                 f.phase = k as f64 * 0.97 + 0.13;

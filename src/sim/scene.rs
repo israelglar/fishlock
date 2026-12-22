@@ -1,5 +1,6 @@
 use super::place::build_scene;
 use super::plants;
+use super::residents::baby::Babies;
 use super::water::Water;
 use super::{bottom, jelly, visitors};
 use super::{population, residents, Picks, Scene, State};
@@ -47,6 +48,8 @@ pub fn new_scene_picked(world: &World, seed: u64, segment: u64, population: Opti
             crab: None,
             jellies: Vec::new(),
             heart: None,
+            cleaning: None,
+            babies: None,
             water: Arc::new(Water::new(world, &terrain)),
             scene: Arc::new(Scene::default()),
             terrain,
@@ -63,13 +66,14 @@ pub fn new_scene_picked(world: &World, seed: u64, segment: u64, population: Opti
     let (eels, crab) = bottom::spawn(&terrain, &scene.eels, scene.crab, scene_seed);
     // After plants, fish and bottom animals; before the calendar, so residents never depend on the date (spec 1).
     scene.residents = residents::pick(picks.mode, &picks.force, world, &terrain, &scene, &plants, &fish, scene_seed);
+    let babies = scene.residents.baby.as_ref().and_then(|p| Babies::new(p, &fish));
     // After plants: the advent tree is one of them (spec 2).
     let events = calendar::schedule(clock, world, &terrain, &plants, &scene, scene_seed, segment);
     scene.events = events;
     let scene = Arc::new(scene);
     let jellies = jelly::spawn(world, &terrain, scene_seed);
     let water = Arc::new(Water::new(world, &terrain));
-    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, eels, crab, jellies, heart: None, water, scene, terrain, scene_seed, rng }
+    State { segment, local_step: 0, fish, bubbles: Vec::new(), plants, eels, crab, jellies, heart: None, cleaning: None, babies, water, scene, terrain, scene_seed, rng }
 }
 
 #[cfg(test)]

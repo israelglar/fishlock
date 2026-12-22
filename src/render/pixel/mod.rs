@@ -158,6 +158,7 @@ impl PixelRenderer {
             plants::anemones(&mut cur, &env, &state.scene.anemones);
             visit(&mut cur, &env, state, VisitorKind::Turtle);
             let lures = self.fish(&mut cur, state, vp, &env);
+            residents::after_fish(&mut cur, &env, state);
             if let Some(crab) = &state.crab {
                 creatures::crab(&mut cur, &env, crab, &state.scene, state.time(), state.scene.events.hat);
             }

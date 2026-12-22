@@ -109,7 +109,7 @@ impl Curve {
 
 /// Water all along the straight line from `a` to `b`, every `LINE_STEP` mm and `LINE_GAP` under it: a fish behind rock
 /// is not within reach (the probe found docked's trench fish picked for hearts on the externals without this).
-fn clear_line(t: &Terrain, a: V2, b: V2) -> bool {
+pub(super) fn clear_line(t: &Terrain, a: V2, b: V2) -> bool {
     let n = ((b - a).len() / LINE_STEP).ceil().clamp(1.0, 1000.0) as usize;
     (0..=n).all(|k| {
         let p = a + (b - a) * (k as f64 / n as f64);
