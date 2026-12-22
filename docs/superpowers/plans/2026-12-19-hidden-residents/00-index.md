@@ -133,3 +133,20 @@ Reasons are in `03-floor-walkers.md` "Decisions".
 - **Commits:** Conventional Commits, English, on `master`, no `Co-Authored-By`. Push after each phase
   (`GH_TOKEN=$(gh auth token -u israelglar) git push`).
 - **Match the code around you:** small files, doc comments that say why, tests in the same file.
+
+## Phase 04 deviations from the spec
+
+Reasons are in `04-fish.md` "Decisions".
+
+- A cleaner visit waits up to 120 s for its host to come in reach (spec: one check at the window's start). The window's
+  `end_step` is unused.
+- The 12 s hold starts when the host arrives; a host not there 10 s after setting off gives up.
+- The finished run stays in `State::cleaning` until the next one replaces it.
+- Babies are one struct, `State::babies`, not a `Vec<Baby>` beside a trail.
+- Wrasse always draw right after the fish, idle or not.
+- Wrasse sprite 7 x 3 cells (7 x 4 tilted while picking), not about 6 x 2: without the third row and forked tail it read
+  as a dash. Their idle loops are 13 mm apart around the crown's middle, so on a narrow boulder the outer two swim
+  slightly past its edges.
+- The cost gate has the cleaner and the baby, not the three floor walkers, so also not the spec's combined worst-seed
+  cases (hermit + cleaner, baby + hermit).
+

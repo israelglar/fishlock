@@ -10,6 +10,22 @@
 
 ## Handover (newest first)
 
+### Phase 04 (2026-12-22)
+
+- What exists now: all ten residents draw. Three cleaner wrasse (`src/render/pixel/residents/wrasse.rs`) pick at a big
+  fish that holds still for 12 s (`src/sim/residents/cleaner.rs`). One or two babies trail their parent
+  (`sim/residents/baby.rs`, `render/pixel/residents/baby.rs`). Both are in the cost gate.
+- `fishlock residents` adds a `cleaner stops` line with the real hold times.
+- Deviations: `00-index.md` "Phase 04 deviations". The visible ones: wrasse are 7 x 3 cells, not about 6 x 2, and on a
+  narrow boulder the outer two swim slightly past its edges.
+- Open, needs Israel: the cost gate (unchanged from phase 03). The old tank alone is over 8% in some scenes outside the
+  gate (docked seed 10), so flounder, octopus and hermit are not gated. Proposal: judge a resident only on the screen
+  where it draws, and treat the tank's own excess as separate work.
+- Open, his taste: a crawl nearly always starts 25 s into a scene (phase 03).
+- Where to look: `~/.cache/fishlock-renders/residents-04/`, `wrasse/` and `baby/` (start with `baby/scenes.png` and
+  `baby/sheet3.png`). Live: `fishlock render-png --fixture docked --seed 1 --resident cleaner --resident baby --secs 518`
+  with a binary built from this tree.
+
 ### Phase 03 (2026-12-22) → phase 04
 
 - What exists now: the flounder, the hermit crab and the octopus draw (`src/render/pixel/residents/{flounder,hermit,octopus}.rs`,
