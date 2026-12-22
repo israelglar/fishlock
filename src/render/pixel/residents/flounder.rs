@@ -111,19 +111,25 @@ pub(super) fn gliding(c: &mut Canvas, e: &Env, state: &State) {
     }
     let Some(f) = state.scene.residents.flounder.as_ref() else { return };
     for (x, k, key) in f.puffs(state.local_step).into_iter().flatten() {
-        let Some((cx, _)) = ground_foot(c, e, x, 40.0) else { continue };
-        let t = (k + 1) as f64 / PUFF_STEPS as f64;
-        let mut rng = Rng::new(mix(mix(state.scene_seed, PUFF_LANE), key));
-        for _ in 0..GRAINS {
-            // Every grain flies its own arc, out to the side, quickly up and slowly back down, and settles in its own time.
-            let (side, high, life, col) = (rng.range(-1.0, 1.0), rng.range(0.2, 1.0), rng.range(0.4, 1.0), 2 + (rng.next_u64() % 3) as usize);
-            // `2.6 * sqrt(s) * (1 - s)` peaks at 1, a third of the way through.
-            let s = t / life;
-            let up = high * (1.0 - 0.6 * side * side) * PUFF_UP * 2.6 * s.sqrt() * (1.0 - s);
-            let gx = cx + (side * PUFF_SIDE * (0.6 + 0.4 * s.min(1.0).sqrt())).round() as i32;
-            if s < 1.0 && up >= 0.5 {
-                put(c, e, gx, e.ground_row(gx) - up.round() as i32, SAND[col]);
-            }
+        puff(c, e, x, k, mix(mix(state.scene_seed, PUFF_LANE), key));
+    }
+}
+
+/// The puff of sand that burst from the ground at `x` (mm) `k` steps ago, on the screen that shows that ground; `key`
+/// picks its grains. The boat's anchor raises one too.
+pub(in crate::render::pixel) fn puff(c: &mut Canvas, e: &Env, x: f64, k: u64, key: u64) {
+    let Some((cx, _)) = ground_foot(c, e, x, 40.0).filter(|_| k < PUFF_STEPS) else { return };
+    let t = (k + 1) as f64 / PUFF_STEPS as f64;
+    let mut rng = Rng::new(key);
+    for _ in 0..GRAINS {
+        // Every grain flies its own arc, out to the side, quickly up and slowly back down, and settles in its own time.
+        let (side, high, life, col) = (rng.range(-1.0, 1.0), rng.range(0.2, 1.0), rng.range(0.4, 1.0), 2 + (rng.next_u64() % 3) as usize);
+        // `2.6 * sqrt(s) * (1 - s)` peaks at 1, a third of the way through.
+        let s = t / life;
+        let up = high * (1.0 - 0.6 * side * side) * PUFF_UP * 2.6 * s.sqrt() * (1.0 - s);
+        let gx = cx + (side * PUFF_SIDE * (0.6 + 0.4 * s.min(1.0).sqrt())).round() as i32;
+        if s < 1.0 && up >= 0.5 {
+            put(c, e, gx, e.ground_row(gx) - up.round() as i32, SAND[col]);
         }
     }
 }

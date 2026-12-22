@@ -17,6 +17,8 @@ mod seahorses;
 mod starfish;
 mod wrasse;
 
+pub(super) use flounder::puff;
+
 #[cfg(test)]
 use ghost::GHOST_PORTHOLE;
 

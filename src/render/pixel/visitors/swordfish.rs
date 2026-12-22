@@ -30,8 +30,8 @@ const DOWN: f64 = 11.6;
 const TOP: [(f64, f64); 7] = [(ROOT, -1.2), (-35.0, -2.9), (-10.0, -4.9), (10.0, -5.6), (22.0, -4.8), (30.0, -3.2), (HEAD, -1.4)];
 const BOTTOM: [(f64, f64); 7] = [(ROOT, 1.2), (-40.0, 2.4), (-20.0, 4.6), (0.0, 6.0), (14.0, 6.0), (28.0, 3.6), (HEAD, 0.9)];
 
-/// The y of an edge at `s`, straight between its points.
-fn edge(points: &[(f64, f64)], s: f64) -> f64 {
+/// The y of an edge at `s`, straight between its points; not a number outside them.
+pub(super) fn edge(points: &[(f64, f64)], s: f64) -> f64 {
     let mut y = f64::NAN;
     for w in points.windows(2) {
         let ((a, ya), (b, yb)) = (w[0], w[1]);
