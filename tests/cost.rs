@@ -3,7 +3,7 @@ use fishlock::fixtures;
 use fishlock::geom::RectPx;
 use fishlock::render::pixel::PixelRenderer;
 use fishlock::render::{Framebuffer, Renderer, Viewport};
-use fishlock::sim::{anchor_window, boat_at, forced_visit, Anchor, Detail, Mode, Picks, ResidentKind, Sim, State, Visit, VisitorKind, SEGMENT_STEPS, STEP_HZ};
+use fishlock::sim::{anchor_window, boat_at, forced_visit, lid_window, Anchor, Detail, Mode, Picks, ResidentKind, Sim, State, Visit, VisitorKind, SEGMENT_STEPS, STEP_HZ};
 use std::sync::Arc;
 use fishlock::world::World;
 use std::time::Instant;
@@ -60,7 +60,7 @@ enum Crossing {
     Anchoring,
 }
 
-/// The visit of a run of `FRAMES` frames of screen `i` that begins at `start`; `sim` is at that step.
+/// The visit of a run of `FRAMES` frames of screen `i` that begins at `start`; `sim` is of that step's segment.
 fn crossing_visit(world: &World, i: usize, sim: &Sim, start: u64, kind: VisitorKind) -> Visit {
     let s = &world.screens[i];
     let t = &sim.state.terrain;
@@ -81,6 +81,17 @@ fn crossing_visit(world: &World, i: usize, sim: &Sim, start: u64, kind: VisitorK
             v
         }
         VisitorKind::Dolphins if s.px.w == 2560 && s.px.h == 1440 => by_hand(start, Detail::Dolphins { cx: [mid; 3] }),
+        // He does not cross: on an external his visit starts with the run, on the laptop, where the chest is, its lid
+        // starts to open 2 s into it.
+        VisitorKind::Diver => {
+            let mut v = forced_visit(world, t, &sim.state.scene, kind, 0.0, start).expect("docked seeds 1-3 hold a diver").0;
+            if s.px.w != 2560 || s.px.h != 1440 {
+                v.start_step = 0;
+                let (opens, _) = lid_window(&v, t).expect("he opens the chest");
+                v.start_step = (start + 2 * STEP_HZ).checked_sub(opens).expect("the run starts late enough");
+            }
+            v
+        }
         _ => {
             let half = kind.extent().half_w;
             let p = match kind {
@@ -120,15 +131,15 @@ fn run_picked(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossin
     let s = &world.screens[i];
     let vp = Viewport::new(s, s.px.w, s.px.h);
     let area = (s.px.w * s.px.h) as f64;
-    let mut sim = Sim::with_residents(world.clone(), seed, start, clock, picks);
+    let mut sim = unvisited(world, seed, start, clock, picks);
     let mut scene = (*sim.state.scene).clone();
-    scene.visits.clear();
     match crossing {
         Crossing::None => {}
         Crossing::Visitor(kind) => scene.visits.push(crossing_visit(world, i, &sim, start, kind)),
         Crossing::Anchoring => scene.visits.push(anchoring_visit(world, i, &sim, start)),
     }
     sim.state.scene = Arc::new(scene);
+    sim.advance_to(start);
     let mut r = PixelRenderer::default();
     r.prepare(world, &vp);
     let mut fb = Framebuffer::new(s.px.w, s.px.h);
@@ -407,7 +418,7 @@ fn resident_cases(world: &World) -> Vec<(ResidentKind, f64, u64, u64)> {
                 if kind != ResidentKind::Cleaner {
                     return Some((seed, sim, None));
                 }
-                let arrived = first_arrival(Sim::with_residents(world.clone(), seed, 0, LocalClock::none(), forced.clone()))?;
+                let arrived = first_arrival(unvisited(world, seed, 0, LocalClock::none(), forced.clone()))?;
                 Some((seed, sim, Some(arrived)))
             })
             .take(3)
@@ -443,12 +454,20 @@ fn resident_cases(world: &World) -> Vec<(ResidentKind, f64, u64, u64)> {
     out
 }
 
-/// A sim at `start` with no visits, as `run_picked` leaves it for `Crossing::None`.
-fn quiet_sim(world: &World, seed: u64, start: u64, picks: Picks) -> Sim {
-    let mut sim = Sim::with_residents(world.clone(), seed, start, LocalClock::none(), picks);
+/// A sim with no visits at the first step of `start`'s segment. A shark moves the fish, so the visits are settled
+/// before the sim advances: the limits are for the tank without them.
+fn unvisited(world: &World, seed: u64, start: u64, clock: LocalClock, picks: Picks) -> Sim {
+    let mut sim = Sim::with_residents(world.clone(), seed, start - start % SEGMENT_STEPS, clock, picks);
     let mut scene = (*sim.state.scene).clone();
     scene.visits.clear();
     sim.state.scene = Arc::new(scene);
+    sim
+}
+
+/// A sim at `start` with no visits, as `run_picked` leaves it for `Crossing::None`.
+fn quiet_sim(world: &World, seed: u64, start: u64, picks: Picks) -> Sim {
+    let mut sim = unvisited(world, seed, start, LocalClock::none(), picks);
+    sim.advance_to(start);
     sim
 }
 

@@ -183,11 +183,12 @@ fn rare_visitors_are_the_same_in_two_processes() {
     use fishlock::world::World;
     let (m, c) = fishlock::fixtures::by_name("docked").unwrap();
     let world = World::build(&m, &c);
-    for (seed, kind) in [(17u64, VisitorKind::Manta), (12, VisitorKind::Swordfish), (11, VisitorKind::Bottle), (16, VisitorKind::Boat), (0, VisitorKind::Dolphins), (85, VisitorKind::Shark), (24, VisitorKind::Diver)] {
+    for (seed, kind) in [(17u64, VisitorKind::Manta), (12, VisitorKind::Swordfish), (11, VisitorKind::Bottle), (16, VisitorKind::Boat), (0, VisitorKind::Dolphins), (85, VisitorKind::Shark), (69, VisitorKind::Shark), (24, VisitorKind::Diver)] {
         let sim = Sim::new(world.clone(), seed, 0);
         let visit = sim.state.scene.visits.iter().find(|v| v.kind == kind).unwrap_or_else(|| panic!("seed {seed} holds no {kind:?}"));
-        // Half a second in: the swordfish is still crossing.
-        let (seed, step) = (seed.to_string(), (visit.start_step + 15).to_string());
+        // Half a second in, when the swordfish is still crossing; 20 s for the shark, when the schools have reacted.
+        let into = if kind == VisitorKind::Shark { 600 } else { 15 };
+        let (seed, step) = (seed.to_string(), (visit.start_step + into).to_string());
         assert_eq!(hash(&seed, &step), hash(&seed, &step), "{kind:?}");
     }
 }

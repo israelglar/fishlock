@@ -210,7 +210,7 @@ mod tests {
     use super::*;
     use crate::fixtures;
     use crate::geom::V2;
-    use crate::sim::{anchor_window, boat_at, Anchor, BoatAt, Detail, Fish, Sim, Species, Visit, VisitorKind, SEGMENT_STEPS};
+    use crate::sim::{anchor_window, boat_at, lid_window, Anchor, BoatAt, Detail, Fish, Sim, Species, Visit, VisitorKind, SEGMENT_STEPS};
 
     fn world_of(name: &str) -> World {
         let (m, c) = fixtures::by_name(name).unwrap();
@@ -353,6 +353,61 @@ mod tests {
         let lands = sim.state.scene.visits[0].moving_steps(&sim.state.terrain);
         for hour in [12.0, 23.0] {
             incremental_during_visit(Bottle, true, hour, lands - 60..lands + 61, 10, lands, 3);
+        }
+    }
+
+    /// As the shark crosses from one external to the other.
+    #[test]
+    fn incremental_frames_equal_full_redraws_as_the_shark_crosses() {
+        let world = world_of("docked");
+        for (ltr, hour) in [(true, 12.0), (false, 23.0)] {
+            let sim = with_visit(&world, 3, 0, VisitorKind::Shark, ltr);
+            let visit = sim.state.scene.visits[0].clone();
+            let past = |x: f64| if ltr { x >= middle_of(&world, 0) } else { x <= middle_of(&world, 1) };
+            let from = (0..visit.steps(&sim.state.terrain))
+                .find(|&k| shark_at(std::slice::from_ref(&visit), &sim.state.terrain, k).is_some_and(|p| past(p.x)))
+                .expect("the shark passes");
+            incremental_with(&world, 3, &visit, hour, from..from + 300, 10, from, 2);
+        }
+    }
+
+    /// The diver's lid going up, with its first glints, and coming down again.
+    #[test]
+    fn incremental_frames_equal_full_redraws_as_the_divers_lid_opens_and_closes() {
+        let world = world_of("docked");
+        // A diver cannot be mirrored: each way is a seed that schedules one.
+        for (seed, ltr) in [(24, true), (60, false)] {
+            let sim = Sim::new(world.clone(), seed, 0);
+            let mut visit = sim.state.scene.visits.iter().find(|v| v.kind == VisitorKind::Diver).expect("a diver").clone();
+            assert_eq!(visit.left_to_right, ltr, "seed {seed}");
+            visit.start_step = 0;
+            let (opens, shuts) = lid_window(&visit, &sim.state.terrain).expect("he opens the chest");
+            for hour in [12.0, 23.0] {
+                for near in [opens, shuts] {
+                    incremental_with(&world, seed, &visit, hour, near - 30..near + 30, 10, near, 18);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_shark_shows_on_both_docked_externals_and_never_on_the_laptop() {
+        let world = world_of("docked");
+        for ltr in [true, false] {
+            let mut sim = with_visit(&world, 3, 0, VisitorKind::Shark, ltr);
+            let visit = sim.state.scene.visits[0].clone();
+            let mut most = [0usize; 2];
+            for step in (0..visit.steps(&sim.state.terrain)).step_by(20) {
+                sim.advance_to(step);
+                // Its body alone: a pufferfish swelling near it would count too.
+                let mut st = sim.state.clone();
+                st.fish.clear();
+                for (i, most) in most.iter_mut().enumerate() {
+                    *most = (*most).max(changed_by(&world, &vp_of(&world, i), &st, &visit, 0).len());
+                }
+                assert!(changed_by(&world, &vp_of(&world, 2), &st, &visit, 0).is_empty(), "ltr {ltr}: something on the laptop at step {step}");
+            }
+            assert!(most.iter().all(|&m| m > 50_000), "ltr {ltr}: at most {most:?} device pixels on the externals");
         }
     }
 

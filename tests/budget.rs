@@ -1,5 +1,5 @@
 use fishlock::fixtures;
-use fishlock::sim::{Sim, SEGMENT_STEPS};
+use fishlock::sim::{Sim, VisitorKind, SEGMENT_STEPS};
 use fishlock::world::World;
 use std::time::Instant;
 
@@ -26,6 +26,29 @@ fn one_full_segment_with_67_fish_fast_forwards_under_half_a_second() {
     for name in ["docked", "row3"] {
         let e = segment_time(name);
         assert!(e < 0.5, "{name}: fast-forward took {e:.3} s");
+    }
+}
+
+/// A segment with a shark, which the schools flee and regroup from, must fast-forward as fast.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing test: run with --release")]
+fn a_segment_with_a_shark_fast_forwards_under_half_a_second() {
+    for name in ["docked", "row3"] {
+        let (m, c) = fixtures::by_name(name).unwrap();
+        let world = World::build(&m, &c);
+        let seed = (1..100u64)
+            .find(|&s| Sim::new(world.clone(), s, 0).state.scene.visits.iter().any(|v| v.kind == VisitorKind::Shark))
+            .expect("a shark in seeds 1..100");
+        let mut best = f64::INFINITY;
+        for _ in 0..3 {
+            let t = Instant::now();
+            let sim = Sim::with_population(world.clone(), seed, SEGMENT_STEPS - 1, Some(67));
+            best = best.min(t.elapsed().as_secs_f64());
+            assert_eq!(sim.state.local_step, SEGMENT_STEPS - 1);
+            assert!(sim.state.scene.visits.iter().any(|v| v.kind == VisitorKind::Shark), "{name} seed {seed}: the shark is gone");
+        }
+        println!("{name}: a segment with a shark (seed {seed}) took {best:.3} s");
+        assert!(best < 0.5, "{name}: fast-forward with a shark took {best:.3} s");
     }
 }
 
