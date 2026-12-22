@@ -6,7 +6,7 @@
 | 01 | 01-scheme-manta-swordfish-bottle.md | done | d5390eb |  |
 | 02 | 02-boat-dolphins.md | done | 77f284c |  |
 | 04 | 04-resident-cost-gate.md | done | 62c6feb |  |
-| 03 | 03-shark-diver.md | in-progress |  |  |
+| 03 | 03-shark-diver.md | done | 7607dd2 |  |
 | 05 | 05-quiet-tank-cost.md | todo | | |
 
 ## Handover (newest first)
