@@ -3,6 +3,7 @@ use super::tests::{edited, forced_sim, incremental_equals_full_with};
 use crate::render::pixel::events::tests::{canvas, differing};
 use crate::render::pixel::plants::tests::{vp_of, with_env, world_of};
 use crate::sim::residents::acts::{glide_steps, PUFF_STEPS};
+use crate::sim::residents::Move;
 use crate::sim::{ResidentKind, State};
 use crate::world::World;
 
@@ -74,7 +75,117 @@ fn incremental_equals_full_through_a_glide() {
     let world = world_of("docked");
     let f = forced_sim(&world, SEED, 0, &ALL).state.scene.residents.flounder.clone().expect("a flounder");
     let s = f.moves[0].start_step;
-    incremental_near(&world, f.spots[0], &[(s - 3, s + 130)]);
+    let n = glide_steps(f.spots[f.moves[0].to as usize] - f.spots[f.moves[0].from as usize]);
+    // Frames are compared where a range ends: in the first puff, mid-glide, in the second puff, and after it all.
+    incremental_near(&world, f.spots[0], &[(s - 3, s + 20), (s - 3, s + n / 2), (s - 3, s + n + 20), (s - 3, s + n + 2 * PUFF_STEPS)]);
+}
+
+/// `on` with the flounder's plan replaced: these spots, and one glide from the first to the second at `start`, if any.
+fn replanned(on: &State, spots: [f64; 2], start: Option<u64>) -> State {
+    edited(on, |s| {
+        let f = s.residents.flounder.as_mut().expect("a flounder");
+        f.spots = spots.to_vec();
+        f.moves = start.map(|start_step| Move { start_step, from: 0, to: 1 }).into_iter().collect();
+    })
+}
+
+/// The screen that shows the flounder's changed cells, with those cells.
+fn drawn(world: &World, on: &State) -> (usize, Vec<(i32, i32)>) {
+    let mut own: Vec<_> = changed(world, on, ResidentKind::Flounder).into_iter().enumerate().filter(|d| !d.1.is_empty()).collect();
+    assert_eq!(own.len(), 1, "step {}: the flounder is on {} screens", on.local_step, own.len());
+    own.remove(0)
+}
+
+/// Sand flies where it lifts off and where it settles: cells well outside the body's (or the eyes') columns.
+#[test]
+fn a_puff_of_sand_bursts_at_lift_off_and_at_landing() {
+    let world = world_of("docked");
+    let f = forced_sim(&world, SEED, 0, &ALL).state.scene.residents.flounder.clone().expect("a flounder");
+    let m = f.moves[0];
+    let n = glide_steps(f.spots[usize::from(m.to)] - f.spots[usize::from(m.from)]);
+    // The body reaches from 13 columns behind its spot to 8 ahead; the buried eyes only 5 ahead.
+    for (step, behind, ahead) in [(m.start_step + 12, 13, 8), (m.start_step + n + 12, 0, 5)] {
+        let on = forced_sim(&world, SEED, step, &ALL).state;
+        let p = f.at(step).expect("a pose");
+        let (i, cells) = drawn(&world, &on);
+        let cx = with_env(&on, &vp_of(&world, i), |_, e| e.col_round(p.x));
+        let outside = cells.iter().map(|c| (c.0 - cx) * p.dir as i32).filter(|&dx| dx < -behind || dx > ahead).count();
+        assert!(outside >= 5, "step {step}: {outside} grains of sand beside the flounder");
+    }
+}
+
+/// On a slope each eye stands on the higher ground of its own two columns: its top is one row over that.
+#[test]
+fn each_buried_eye_sits_on_its_own_ground_on_a_slope() {
+    let world = world_of("docked");
+    let first = forced_sim(&world, SEED, 0, &ALL).state;
+    let f = first.scene.residents.flounder.clone().expect("a flounder");
+    let vp = (0..world.screens.len()).map(|i| vp_of(&world, i)).find(|vp| with_env(&first, vp, |_, e| e.sees(f.spots[0], 0.0))).expect("a screen");
+    // The eyes' columns, ahead of the spot (it faces right).
+    const EYES: [[i32; 2]; 2] = [[1, 2], [4, 5]];
+    // The nearest column to a spot of its own where neither eye's ground row is the spot's, nor the other eye's.
+    let (x, cx, feet) = with_env(&first, &vp, |_, e| {
+        let near = f.spots.iter().flat_map(|&s| (0..80).map(move |d| s + f64::from(if d % 2 == 0 { d / 2 } else { -d / 2 })));
+        near.map(|x| {
+            let cx = e.col_round(x);
+            (x, cx, EYES.map(|eye| eye.map(|dx| e.ground_row(cx + dx)).into_iter().min().unwrap_or(0)))
+        })
+        .find(|&(_, cx, feet)| feet[0] != feet[1] && feet.iter().all(|&g| g != e.ground_row(cx)))
+        .expect("a slope by a spot")
+    });
+    let on = replanned(&first, [x, x], None);
+    let (_, cells) = drawn(&world, &on);
+    for (eye, foot) in EYES.into_iter().zip(feet) {
+        let top = cells.iter().filter(|c| eye.contains(&(c.0 - cx))).map(|c| c.1).min();
+        assert_eq!(top, Some(foot - 1), "eye at columns {eye:?} of x {x}: {cells:?}");
+    }
+}
+
+/// It comes up out of the sand and goes back into it: low at both ends of the glide, and nothing of it under the ground.
+#[test]
+fn the_body_rises_out_of_the_sand_and_sinks_back_into_it() {
+    let world = world_of("docked");
+    let f = forced_sim(&world, SEED, 0, &ALL).state.scene.residents.flounder.clone().expect("a flounder");
+    let m = f.moves[0];
+    let n = glide_steps(f.spots[usize::from(m.to)] - f.spots[usize::from(m.from)]);
+    // The first and last steps of the glide, where it is deepest, and a few on each side of them.
+    for k in [0, 1, 2, 3, n - 4, n - 3, n - 2, n - 1] {
+        let on = forced_sim(&world, SEED, m.start_step + k, &ALL).state;
+        let p = f.at(m.start_step + k).expect("a pose");
+        let (i, cells) = drawn(&world, &on);
+        with_env(&on, &vp_of(&world, i), |_, e| {
+            let g = e.ground_row(e.col_round(p.x));
+            // The second row of its eyes, the lowest that the ground does not clip.
+            let eyes = g - (p.up / e.f.ky).round() as i32;
+            let under: Vec<_> = cells.iter().filter(|c| c.1 > e.ground_row(c.0) && c.1 > eyes).collect();
+            assert!(under.is_empty(), "glide step {k}: {under:?} under the ground");
+            // Whole, its eyes would stand 8 rows up; the sand of the puff flies no higher than 6 as it bursts.
+            if k == 0 || k == n - 1 {
+                let top = cells.iter().map(|c| c.1).min().unwrap_or(g);
+                assert!(g - top <= 6, "glide step {k}: {} rows out of the sand", g - top);
+            }
+        });
+    }
+}
+
+/// Going left it is the right-going flounder in a mirror: halfway, both are over the same column at the same height.
+#[test]
+fn a_glide_to_the_left_is_drawn_mirrored() {
+    let world = world_of("docked");
+    let first = forced_sim(&world, SEED, 0, &ALL).state;
+    let f = first.scene.residents.flounder.clone().expect("a flounder");
+    let (a, b) = (f.spots[0].min(f.spots[1]), f.spots[0].max(f.spots[1]));
+    let (start, n) = (f.moves[0].start_step, glide_steps(b - a));
+    assert!(n % 2 == 0 && n / 2 >= PUFF_STEPS, "{n} steps: no halfway frame without the puff");
+    let on = forced_sim(&world, SEED, start + n / 2, &ALL).state;
+    let (right, left) = (replanned(&on, [a, b], Some(start)), replanned(&on, [b, a], Some(start)));
+    let (i, to_right) = drawn(&world, &right);
+    let (j, mut to_left) = drawn(&world, &left);
+    let cx = with_env(&on, &vp_of(&world, i), |_, e| e.col_round((a + b) / 2.0));
+    let mut mirrored: Vec<_> = to_right.iter().map(|c| (2 * cx - c.0, c.1)).collect();
+    mirrored.sort_unstable();
+    to_left.sort_unstable();
+    assert_eq!((j, to_left), (i, mirrored));
 }
 
 /// While it glides no eyes stay in the sand: not at the spot it left, and not on the floor under it.
