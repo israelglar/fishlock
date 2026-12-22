@@ -4,7 +4,7 @@
   "env": {"PATH": "~/.cargo/bin:$PATH"},
   "gate": ["cargo test", "cargo test --release --test backdrop_budget --test cross_process --test invariants --test motion --test snapshot"],
   "alone": ["cargo test --release --test cost --test budget"],
-  "finish": null,
-  "finishWhen": "plan",
+  "finish": "scripts/install.sh || { sleep 60; scripts/install.sh; }",
+  "finishWhen": "phase",
   "push": "GH_TOKEN=$(gh auth token -u israelglar) git push -q"
 }

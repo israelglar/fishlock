@@ -12,6 +12,7 @@ computer while you work.
   duplicates); new sim state goes into `State::hash`. Only `daylight.rs` reads the clock or `FISHLOCK_NOW`.
 - **No panics and no unbounded loops** in anything the saver runs.
 - **Cost:** a screen may redraw at most 8% of its pixels on average (14% on the laptop). Never raise a limit or pick other seeds to pass.
+  The engine installs on Israel's live lock screen after each phase.
 - **Drawing:** match the tank's style: whole art pixels, few tones, colours from the module's palette. Render with `render-png`, open
   the PNGs with Read, and improve until it reads as the creature at a glance. Two or three rounds are normal; stop when it does. Put
   renders in `~/.cache/fishlock-renders/`, never in the repo.

@@ -40,11 +40,24 @@ for the new kinds) and judge them yourself by opening the PNGs.
 | 00 | `00-spec.md` | spec + phase table | no |
 | 01 | `01-scheme-manta-swordfish-bottle.md` | the rarity scheme (second roll, `Detail`, fit, `--visitor`, listing, gates) + manta, swordfish, bottle; written at the start of the phase | no |
 | 02 | `02-boat-dolphins.md` | boat with its shade and anchor, dolphin pod; written at the start of the phase | no |
-| 03 | `03-shark-diver.md` | shark with the bait ball and the puffer, tiny diver; written at the start of the phase | no |
+| 04 | `04-resident-cost-gate.md` | the cost gate judges a resident only where it draws, and covers all ten (see below) | yes |
+| 03 | `03-shark-diver.md` | shark with the bait ball and the puffer, tiny diver; written at the start of the phase | yes |
+| 05 | `05-quiet-tank-cost.md` | the quiet tank itself stays under 8% in every scene (see below) | yes |
 
 Spec: `docs/superpowers/specs/2026-12-19-rare-visitors-design.md` (§8 has the phase split). Each phase file is written at
-the start of its own phase. No phase installs: `docs/superpowers/BUILD.md` forbids agents to run `scripts/install.sh`, so
-installing is Israel's.
+the start of its own phase. From phase 04 on the engine installs after every phase; agents still never run `scripts/install.sh`.
+
+## The cost gates (Israel decided on 2026-12-22; do not ask again)
+
+Background: FACTS "The quiet tank alone passes the 8% limit". Limits stay 8% on an external and 14% on the laptop.
+
+- **Phase 04:** `drawn_residents_stay_inside_the_cost_gates` judges the mean damage of a forced resident only on the screen where that resident draws.
+  Frame time and the full-frame check stay on every screen. The flounder, octopus and hermit join `DRAWN`; they need seeds past 10. What a resident adds to
+  the quiet tank on its own screen must still be seen by the gate: a resident that becomes expensive has to fail it. Tests only, no change to what is drawn.
+- **Phase 05:** the quiet tank's own excess (`Mode::Off`: docked seeds 8, 10, 20, 23 at 8.08-8.52%) is a fault of the tank. Find what causes it (FACTS says kelp and
+  fish dominate), bring every scene of seeds 1-40 under the limit with the smallest visible change, look at before and after, and widen
+  `damage_and_draw_time_stay_inside_the_cost_gates` to cover the worst of those scenes. The gate must stay about as fast as it is.
+  Pinned hashes and snapshots may change on purpose there.
 
 **Progress:** `docs/superpowers/progress/2026-12-19-rare-visitors.md`.
 
