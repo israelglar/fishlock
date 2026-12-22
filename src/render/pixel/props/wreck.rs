@@ -65,6 +65,20 @@ fn sail(p: &mut Pen, yd: (f64, f64)) {
     }
 }
 
+/// The hole's local cells, walked once per process like `glass`.
+pub fn hole() -> &'static [(i32, i32)] {
+    static ALL: std::sync::OnceLock<Vec<(i32, i32)>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut out = Vec::new();
+        hull(&mut |x, y, _, part| {
+            if part == Part::Hole {
+                out.push((x - CENTRE as i32, y));
+            }
+        });
+        out
+    })
+}
+
 /// `portholes()`, walked once per process: the hull is the same for every wreck and the walk is costly.
 pub fn glass() -> &'static [Vec<(i32, i32)>; 4] {
     static ALL: std::sync::OnceLock<[Vec<(i32, i32)>; 4]> = std::sync::OnceLock::new();

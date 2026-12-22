@@ -42,6 +42,19 @@ pub fn draw(p: &mut Pen) {
     lid(0, &mut |x, y, c| p.put_i(x, y, hex(c)));
 }
 
+/// The chest's mouth under the lid raised by `open` rows, in local cells: what shows between the gold and the lid.
+pub fn mouth(open: i32) -> Vec<(i32, i32)> {
+    // The lowest lid cell over each column of the heap.
+    let mut under = [i32::MIN; 22];
+    lid(open, &mut |x, y, _| {
+        if let Some(u) = usize::try_from(x + CENTRE as i32).ok().and_then(|k| under.get_mut(k)) {
+            *u = (*u).max(y);
+        }
+    });
+    let columns = (1..21).zip(under.into_iter().skip(1)).filter(|c| c.1 > i32::MIN);
+    columns.flat_map(|(k, u)| (u + 1..=-11 - heap(k)).map(move |y| (k - CENTRE as i32, y))).collect()
+}
+
 /// The lid's local cells (the module's `off` applied) with their colours, raised by `open` rows.
 pub fn lid(open: i32, put: &mut dyn FnMut(i32, i32, u32)) {
     for k in 0..22 {

@@ -10,6 +10,7 @@ mod flounder;
 mod ghost;
 mod hermit;
 mod lid;
+mod octopus;
 mod ring;
 mod seahorses;
 mod starfish;
@@ -17,9 +18,10 @@ mod starfish;
 #[cfg(test)]
 use ghost::GHOST_PORTHOLE;
 
-/// Right after `elevens::details`: the ghost's glass (fish and plants pass in front of it).
+/// Right after `elevens::details`: what shows in the set pieces (fish and plants pass in front of it).
 pub(super) fn after_details(c: &mut Canvas, e: &Env, state: &State) {
     lid::draw(c, e, state);
+    octopus::peek(c, e, state);
     ghost::glass(c, e, state);
 }
 
@@ -53,6 +55,7 @@ pub(super) fn after_eels(c: &mut Canvas, e: &Env, state: &State) {
 pub(super) fn after_crab(c: &mut Canvas, e: &Env, state: &State) {
     flounder::gliding(c, e, state);
     hermit::crab(c, e, state);
+    octopus::crawl(c, e, state);
 }
 
 /// With the other halos, last: the ghost light's halo.
