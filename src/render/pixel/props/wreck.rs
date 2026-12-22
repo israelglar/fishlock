@@ -75,18 +75,26 @@ pub fn glass() -> &'static [Vec<(i32, i32)>; 4] {
 /// draws glass and no moss covers it. Walks the whole hull, so call it only for a wreck that is seen.
 pub fn portholes() -> [Vec<(i32, i32)>; 4] {
     let mut out: [Vec<(i32, i32)>; 4] = Default::default();
-    hull(&mut |x, y, _, glass| {
-        if let Some(i) = glass {
+    hull(&mut |x, y, _, part| {
+        if let Part::Glass(i) = part {
             out[i].push((x - CENTRE as i32, y));
         }
     });
     out
 }
 
+/// What a hull cell shows, for the overlays: porthole glass (by index), the hole in the side (its bared ribs too), or
+/// anything else.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Hull,
+    Glass(usize),
+    Hole,
+}
+
 /// Planked hull in the ship's own (u, v) frame: top edge, keel, planks, joints, hole, portholes, moss.
-/// Calls `put(x, y, colour, porthole)` for every cell, in mockup cells (before `off`); `porthole` is
-/// the index of the glass that cell shows, if it shows one.
-fn hull(put: &mut dyn FnMut(i32, i32, Rgb, Option<usize>)) {
+/// Calls `put(x, y, colour, part)` for every cell, in mockup cells (before `off`).
+fn hull(put: &mut dyn FnMut(i32, i32, Rgb, Part)) {
     let a = -0.13f64;
     let (ca, sa) = (a.cos(), a.sin());
     let top = |u: f64| -30.0 - if u > 38.0 { (u - 38.0) * 0.36 } else { 0.0 } - if u < -44.0 { 14.0 } else { 0.0 };
@@ -124,22 +132,24 @@ fn hull(put: &mut dyn FnMut(i32, i32, Rgb, Option<usize>)) {
                 s = 0;
             }
             let mut c = wood(s as usize);
-            let mut glass = None;
+            let mut part = if hole < 0.95 { Part::Hole } else { Part::Hull };
             for (i, pu) in [-58.0, -26.0, 42.0, 54.0].into_iter().enumerate() {
                 let d = (u - pu).hypot(v + 24.0 - if pu > 40.0 { 5.0 } else { 0.0 });
                 if d < 2.2 {
                     c = wood(0);
-                    glass = Some(i);
+                    part = Part::Glass(i);
                 } else if d < 3.3 {
                     c = hex(0xb98a3a);
-                    glass = None;
+                    part = Part::Hull;
                 }
             }
             if s != 0 && n2(u / 7.0, v / 5.0, 15) > 0.76 {
                 c = hex(MOSS[if s > 3 { 2 } else if s > 2 { 1 } else { 0 }]);
-                glass = None;
+                if part != Part::Hole {
+                    part = Part::Hull;
+                }
             }
-            put(xx, yy, c, glass);
+            put(xx, yy, c, part);
         }
     }
 }
