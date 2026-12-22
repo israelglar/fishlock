@@ -206,7 +206,7 @@ mod tests {
     use super::*;
     use crate::fixtures;
     use crate::geom::V2;
-    use crate::sim::{Fish, Sim, Species, SEGMENT_STEPS};
+    use crate::sim::{anchor_window, boat_at, Anchor, BoatAt, Detail, Fish, Sim, Species, Visit, VisitorKind, SEGMENT_STEPS};
 
     fn world_of(name: &str) -> World {
         let (m, c) = fixtures::by_name(name).unwrap();
@@ -264,13 +264,19 @@ mod tests {
 
     /// `sim` with one visitor crossing from its start step 0, on the depth rule's line.
     fn with_visit(world: &World, seed: u64, step: u64, kind: crate::sim::VisitorKind, left_to_right: bool) -> Sim {
-        let mut sim = Sim::new(world.clone(), seed, 0);
+        let sim = Sim::new(world.clone(), seed, 0);
         let (mut v, _) = crate::sim::forced_visit(world, &sim.state.terrain, &sim.state.scene, kind, 0.0, 0).unwrap();
         v.left_to_right = left_to_right;
-        let mut scene = (*sim.state.scene).clone();
-        scene.visits = vec![v];
-        sim.state.scene = std::sync::Arc::new(scene);
+        let mut sim = with_only(sim, v);
         sim.advance_to(step);
+        sim
+    }
+
+    /// `sim` with `visit` as its scene's only one.
+    fn with_only(mut sim: Sim, visit: Visit) -> Sim {
+        let mut scene = (*sim.state.scene).clone();
+        scene.visits = vec![visit];
+        sim.state.scene = std::sync::Arc::new(scene);
         sim
     }
 
@@ -278,19 +284,27 @@ mod tests {
     /// `kind` that starts at step 0: checked every `stride` steps and at each of the steps `close` to `near`.
     fn incremental_during_visit(kind: crate::sim::VisitorKind, left_to_right: bool, hour: f64, steps: std::ops::Range<u64>, stride: u64, near: u64, close: u64) {
         let world = world_of("docked");
+        // Seed 3 has no free floor for a bottle.
+        let seed = if kind == crate::sim::VisitorKind::Bottle { 11 } else { 3 };
+        let visit = with_visit(&world, seed, 0, kind, left_to_right).state.scene.visits[0].clone();
+        incremental_with(&world, seed, &visit, hour, steps, stride, near, close);
+    }
+
+    /// `incremental_during_visit` for a visit made by hand.
+    #[allow(clippy::too_many_arguments)]
+    fn incremental_with(world: &World, seed: u64, visit: &Visit, hour: f64, steps: std::ops::Range<u64>, stride: u64, near: u64, close: u64) {
+        let (kind, left_to_right) = (visit.kind, visit.left_to_right);
         for i in 0..world.screens.len() {
-            let vp = vp_of(&world, i);
+            let vp = vp_of(world, i);
             let mut inc = PixelRenderer::default();
-            inc.prepare(&world, &vp);
+            inc.prepare(world, &vp);
             let mut fb = Framebuffer::new(vp.w, vp.h);
-            // Seed 3 has no free floor for a bottle.
-            let seed = if kind == crate::sim::VisitorKind::Bottle { 11 } else { 3 };
-            let mut sim = with_visit(&world, seed, 0, kind, left_to_right);
+            let mut sim = with_only(Sim::new(world.clone(), seed, 0), visit.clone());
             for step in steps.clone() {
                 sim.advance_to(step);
                 inc.draw(&sim.state, hour, &mut fb);
                 if step % stride == 0 || step.abs_diff(near) <= close {
-                    assert!(fb == fresh(&world, &vp, &sim.state, hour), "{kind:?} ltr {left_to_right} screen {i} step {step} hour {hour}: incremental != full");
+                    assert!(fb == fresh(world, &vp, &sim.state, hour), "{kind:?} ltr {left_to_right} screen {i} step {step} hour {hour}: incremental != full");
                 }
             }
         }
@@ -336,6 +350,145 @@ mod tests {
         for hour in [12.0, 23.0] {
             incremental_during_visit(Bottle, true, hour, lands - 60..lands + 61, 10, lands, 3);
         }
+    }
+
+    /// The middle of docked's screen `i`, mm.
+    fn middle_of(world: &World, i: usize) -> f64 {
+        let v = world.screens[i].visible;
+        v.x + v.w / 2.0
+    }
+
+    /// A boat that starts at step 0 on docked, seed 3: it passes, or anchors with its anchor over column `anchor`.
+    fn boat_visit(world: &World, left_to_right: bool, anchor: Option<f64>) -> Visit {
+        let mut v = with_visit(world, 3, 0, VisitorKind::Boat, left_to_right).state.scene.visits[0].clone();
+        v.detail = Detail::Boat { anchor: anchor.map(|x| Anchor { x, stay: 900 }) };
+        v
+    }
+
+    /// The first step of a boat's visit at which `what` holds.
+    fn boat_step(world: &World, visit: &Visit, what: impl Fn(&BoatAt) -> bool) -> u64 {
+        let terrain = Sim::new(world.clone(), 3, 0).state.terrain;
+        (0..SEGMENT_STEPS).find(|&k| boat_at(visit, &terrain, k).is_some_and(|b| what(&b))).expect("the boat does it")
+    }
+
+    /// From over the right external, across the bezel, onto the left one.
+    #[test]
+    fn incremental_frames_equal_full_redraws_as_a_boat_passes_right_to_left() {
+        let world = world_of("docked");
+        let visit = boat_visit(&world, false, None);
+        let from = boat_step(&world, &visit, |b| b.x < middle_of(&world, 1) - 90.0);
+        incremental_with(&world, 3, &visit, 12.0, from..from + 300, 10, from, 2);
+    }
+
+    #[test]
+    fn incremental_frames_equal_full_redraws_as_the_anchor_lands() {
+        let world = world_of("docked");
+        for (ltr, hour) in [(true, 12.0), (false, 23.0)] {
+            let visit = boat_visit(&world, ltr, Some(middle_of(&world, 2)));
+            let lands = boat_step(&world, &visit, |b| b.landed.is_some());
+            incremental_with(&world, 3, &visit, hour, lands - 90..lands + 60, 10, lands, 3);
+        }
+    }
+
+    /// The anchor comes home and the boat gets under way.
+    #[test]
+    fn incremental_frames_equal_full_redraws_as_the_boat_pulls_away() {
+        let world = world_of("docked");
+        for (ltr, hour) in [(true, 12.0), (false, 23.0)] {
+            let visit = boat_visit(&world, ltr, Some(middle_of(&world, 2)));
+            let terrain = Sim::new(world.clone(), 3, 0).state.terrain;
+            let (_, home) = anchor_window(&visit, &terrain).expect("it anchors");
+            incremental_with(&world, 3, &visit, hour, home - 30..home + 120, 10, home, 3);
+        }
+    }
+
+    /// All three dolphins' first dive, until its last bubbles are gone or the second dive is under way.
+    #[test]
+    fn incremental_frames_equal_full_redraws_during_the_first_dive() {
+        let world = world_of("docked");
+        for (ltr, hour) in [(true, 12.0), (false, 23.0)] {
+            let mut visit = with_visit(&world, 3, 0, VisitorKind::Dolphins, ltr).state.scene.visits[0].clone();
+            let Detail::Dolphins { mut cx } = visit.detail else { panic!("not a pod") };
+            if !ltr {
+                cx.reverse();
+                visit.detail = Detail::Dolphins { cx };
+            }
+            incremental_with(&world, 3, &visit, hour, 0..260, 7, 0, 2);
+        }
+    }
+
+    /// The boat's shade dims the water by less than this, summed over the three channels; its hull and foam differ
+    /// from the water by far more.
+    const FAR_APART: u32 = 80;
+
+    /// The device pixels of `vp` that `visit` changes at noon by more than `by` (summed over the channels).
+    fn changed_by(world: &World, vp: &Viewport, state: &State, visit: &Visit, by: u32) -> Vec<(i32, i32)> {
+        let (mut none, mut with) = (state.clone(), state.clone());
+        let mut scene = (*state.scene).clone();
+        scene.visits.clear();
+        none.scene = std::sync::Arc::new(scene.clone());
+        scene.visits = vec![visit.clone()];
+        with.scene = std::sync::Arc::new(scene);
+        let (a, b) = (fresh(world, vp, &none, 12.0), fresh(world, vp, &with, 12.0));
+        let apart = |p: u32, q: u32| [16, 8, 0].iter().map(|s| (p >> s & 255).abs_diff(q >> s & 255)).sum::<u32>();
+        (0..a.h).flat_map(|y| (0..a.w).map(move |x| (x, y))).filter(|&(x, y)| apart(a.get(x, y), b.get(x, y)) > by).collect()
+    }
+
+    #[test]
+    fn the_boats_hull_shows_on_both_docked_externals_and_never_on_the_laptop() {
+        let world = world_of("docked");
+        let visit = boat_visit(&world, true, None);
+        for i in 0..2 {
+            let step = boat_step(&world, &visit, |b| b.x >= middle_of(&world, i));
+            let sim = Sim::new(world.clone(), 3, step);
+            let hull = changed_by(&world, &vp_of(&world, i), &sim.state, &visit, FAR_APART).len();
+            assert!(hull > 40_000, "external {i}: {hull} device pixels of hull");
+            assert!(changed_by(&world, &vp_of(&world, 2), &sim.state, &visit, 0).is_empty(), "something on the laptop at step {step}");
+        }
+    }
+
+    #[test]
+    fn the_anchor_lies_on_the_laptops_floor_under_its_chain_on_the_external_above() {
+        let world = world_of("docked");
+        let column = middle_of(&world, 2);
+        let visit = boat_visit(&world, true, Some(column));
+        // While the sand is up.
+        let step = boat_step(&world, &visit, |b| b.landed.is_some()) + 10;
+        let mut sim = Sim::new(world.clone(), 3, step);
+        sim.state.fish.clear();
+        sim.state.plants.clear();
+        sim.state.jellies.clear();
+        let laptop = changed_by(&world, &vp_of(&world, 2), &sim.state, &visit, 0).len();
+        // 11 x 13 cells are over 8 000 device pixels on the laptop, and the chain above it as many again.
+        assert!(laptop > 8_000, "the anchor on the laptop: {laptop} device pixels");
+        let vp = vp_of(&world, 1);
+        // Under the boat's shade, which ends 300 mm down, only the chain is left: two cells wide, unbroken, no sand.
+        let deep = vp.to_px(V2::new(column, 293.0)).1.ceil() as i32;
+        assert!(deep < vp.h - 60, "the external ends at its row {}", vp.h);
+        let chain: Vec<(i32, i32)> = changed_by(&world, &vp, &sim.state, &visit, 0).into_iter().filter(|p| p.1 >= deep).collect();
+        let x = vp.to_px(V2::new(column, 0.0)).0;
+        let cell = f64::from(art_px(&vp));
+        for y in deep..vp.h {
+            assert!(chain.iter().any(|p| p.1 == y), "no chain in row {y}");
+        }
+        assert!(chain.iter().all(|p| (f64::from(p.0) - x).abs() <= 2.0 * cell), "something beside the chain");
+    }
+
+    #[test]
+    fn the_pod_shows_on_both_docked_externals_and_never_on_the_laptop() {
+        let world = world_of("docked");
+        let mut sim = with_visit(&world, 3, 0, VisitorKind::Dolphins, true);
+        let visit = sim.state.scene.visits[0].clone();
+        let mut most = [0usize; 2];
+        for step in (0..visit.steps(&sim.state.terrain)).step_by(20) {
+            sim.advance_to(step);
+            for (i, most) in most.iter_mut().enumerate() {
+                *most = (*most).max(changed_by(&world, &vp_of(&world, i), &sim.state, &visit, 0).len());
+            }
+            assert!(changed_by(&world, &vp_of(&world, 2), &sim.state, &visit, 0).is_empty(), "something on the laptop at step {step}");
+        }
+        // A dolphin is over 10 000 device pixels on an external; bubbles and splashes alone are far fewer.
+        assert!(most.iter().all(|&m| m > 20_000), "at most {most:?} device pixels on the externals");
     }
 
     /// A boat with its shade in the middle of docked's first external, and a renderer of that screen.
@@ -446,7 +599,7 @@ mod tests {
     /// no other: the external above the laptop shares its columns.
     #[test]
     fn a_lying_bottle_is_seen_on_the_screen_of_its_floor_only() {
-        use crate::sim::{bottle_at, Detail, VisitorKind::Bottle};
+        use crate::sim::{bottle_at, VisitorKind::Bottle};
         let world = world_of("docked");
         let mut sim = Sim::new(world.clone(), 11, 0);
         let (mut visit, _) = crate::sim::forced_visit(&world, &sim.state.terrain, &sim.state.scene, Bottle, 0.0, 0).unwrap();

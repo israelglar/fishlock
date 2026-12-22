@@ -2,7 +2,7 @@ use fishlock::calendar::{days_from_civil, LocalClock, DAY};
 use fishlock::fixtures;
 use fishlock::render::pixel::PixelRenderer;
 use fishlock::render::{Framebuffer, Renderer, Viewport};
-use fishlock::sim::{forced_visit, Detail, Mode, Picks, ResidentKind, Sim, Visit, VisitorKind, SEGMENT_STEPS, STEP_HZ};
+use fishlock::sim::{anchor_window, boat_at, forced_visit, Anchor, Detail, Mode, Picks, ResidentKind, Sim, Visit, VisitorKind, SEGMENT_STEPS, STEP_HZ};
 use std::sync::Arc;
 use fishlock::world::World;
 use std::time::Instant;
@@ -36,8 +36,56 @@ enum Crossing {
     None,
     /// One visitor. A whale, turtle or manta is 10% of the screen's width inside its left edge when the run starts;
     /// a swordfish starts with the run, so the whole visit is in it; a bottle, over the middle of the screen, enters
-    /// its top as the run starts.
+    /// its top as the run starts. A boat, without an anchor, has its hull's centre there. A pod on an external starts
+    /// a dive over the middle of it with the run (two dives fit in it); on the laptop, where it never dives, its visit
+    /// starts with the run.
     Visitor(VisitorKind),
+    /// A boat that stands with its bow over the middle of the screen: its anchor leaves the hull as the run starts.
+    Anchoring,
+}
+
+/// The visit of a run of `FRAMES` frames of screen `i` that begins at `start`; `sim` is at that step.
+fn crossing_visit(world: &World, i: usize, sim: &Sim, start: u64, kind: VisitorKind) -> Visit {
+    let s = &world.screens[i];
+    let t = &sim.state.terrain;
+    let x0 = s.visible.x + 0.1 * s.visible.w;
+    let mid = s.visible.x + s.visible.w / 2.0;
+    // Made here: not every scene has free floor for a bottle or an anchor (docked seed 3 has none).
+    let by_hand = |start_step, detail| Visit { kind, start_step, y: t.surface, left_to_right: true, bob: 0.0, detail };
+    match kind {
+        VisitorKind::Bottle => {
+            // It leaves the surface this many steps before it reaches the screen's top row, at 14 mm/s.
+            let fall = ((s.visible.y - t.surface).max(0.0) / 14.0 * STEP_HZ as f64).round() as u64;
+            by_hand(start.checked_sub(fall).expect("the run starts late enough"), Detail::Bottle { x: mid })
+        }
+        VisitorKind::Boat => {
+            let mut v = by_hand(0, Detail::Boat { anchor: None });
+            let there = (0..SEGMENT_STEPS).find(|&k| boat_at(&v, t, k).is_some_and(|b| b.x >= x0)).expect("the boat passes");
+            v.start_step = start.checked_sub(there).expect("the run starts late enough");
+            v
+        }
+        VisitorKind::Dolphins if s.px.w == 2560 && s.px.h == 1440 => by_hand(start, Detail::Dolphins { cx: [mid; 3] }),
+        _ => {
+            let half = kind.extent().half_w;
+            let p = match kind {
+                VisitorKind::Swordfish | VisitorKind::Dolphins => 0.0,
+                _ => (x0 - (t.x_min - half)) / (t.x_max - t.x_min + 2.0 * half),
+            };
+            forced_visit(world, t, &sim.state.scene, kind, p, start).expect("docked seeds 1-3 hold every crossing kind").0
+        }
+    }
+}
+
+/// The boat of `Crossing::Anchoring`.
+fn anchoring_visit(world: &World, i: usize, sim: &Sim, start: u64) -> Visit {
+    let t = &sim.state.terrain;
+    let x = world.screens[i].visible.x + world.screens[i].visible.w / 2.0;
+    let detail = Detail::Boat { anchor: Some(Anchor { x, stay: 40 * STEP_HZ }) };
+    let mut v = Visit { kind: VisitorKind::Boat, start_step: 0, y: t.surface, left_to_right: true, bob: 0.0, detail };
+    // Its first step out of the hull, counted from the visit's start.
+    let (out, _) = anchor_window(&v, t).expect("it anchors");
+    v.start_step = start.checked_sub(out - 1).expect("the run starts late enough");
+    v
 }
 
 /// `FRAMES` frames of screen `i` of `docked`, after one warm-up frame.
@@ -59,23 +107,10 @@ fn run_picked(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossin
     let mut sim = Sim::with_residents(world.clone(), seed, start, clock, picks);
     let mut scene = (*sim.state.scene).clone();
     scene.visits.clear();
-    if let Crossing::Visitor(kind) = crossing {
-        // The visit that is at the right place at `start`: its crossing began `offset` steps before.
-        let half = kind.extent().half_w;
-        let t = &sim.state.terrain;
-        let x0 = s.visible.x + 0.1 * s.visible.w;
-        let visit = if kind == VisitorKind::Bottle {
-            // Made here: not every scene has free floor for one (docked seed 3 has none). It leaves the surface this
-            // many steps before it reaches the screen's top row, at 14 mm/s.
-            let fall = ((s.visible.y - t.surface).max(0.0) / 14.0 * STEP_HZ as f64).round() as u64;
-            let start_step = start.checked_sub(fall).expect("the run starts late enough");
-            let detail = Detail::Bottle { x: s.visible.x + s.visible.w / 2.0 };
-            Visit { kind, start_step, y: t.surface, left_to_right: true, bob: 0.0, detail }
-        } else {
-            let p = if kind == VisitorKind::Swordfish { 0.0 } else { (x0 - (t.x_min - half)) / (t.x_max - t.x_min + 2.0 * half) };
-            forced_visit(world, t, &scene, kind, p, start).expect("docked seeds 1-3 hold every crossing kind").0
-        };
-        scene.visits.push(visit);
+    match crossing {
+        Crossing::None => {}
+        Crossing::Visitor(kind) => scene.visits.push(crossing_visit(world, i, &sim, start, kind)),
+        Crossing::Anchoring => scene.visits.push(anchoring_visit(world, i, &sim, start)),
     }
     sim.state.scene = Arc::new(scene);
     let mut r = PixelRenderer::default();
@@ -146,16 +181,21 @@ fn a_visitor_crossing_stays_inside_the_frame_and_time_gates() {
     let world = World::build(&m, &c);
     println!("visitor hour seed screen |  mean%  worst%  rects | median ms   p99 ms");
     let mut failures = Vec::new();
-    for kind in VisitorKind::ALL {
-        let name = format!("{:9}", kind.name());
+    let crossings = VisitorKind::ALL.map(|k| (k.name(), Crossing::Visitor(k)));
+    for (name, crossing) in crossings.into_iter().chain([("anchor", Crossing::Anchoring)]) {
+        let name = format!("{name:9}");
         for hour in [12.0, 23.0] {
             for (k, &start) in STARTS.iter().enumerate().take(3) {
                 let seed = k as u64 + 1;
                 for (i, s) in world.screens.iter().enumerate() {
                     let external = s.px.w == 2560 && s.px.h == 1440;
+                    // A passing hull never shows on the laptop: there the boat's run is the anchoring one.
+                    if !external && matches!(crossing, Crossing::Visitor(VisitorKind::Boat)) {
+                        continue;
+                    }
                     let mut best: Option<Run> = None;
                     for _ in 0..REPEATS {
-                        let r = run(&world, i, seed, start, hour, Crossing::Visitor(kind));
+                        let r = run(&world, i, seed, start, hour, crossing);
                         let p99 = |r: &Run| r.ms[r.ms.len() * 99 / 100];
                         if best.as_ref().is_none_or(|b| p99(&r) < p99(b)) {
                             best = Some(r);

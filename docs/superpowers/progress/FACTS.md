@@ -92,3 +92,5 @@
 - Visitor rolls, lane `0xF15B_0020`: all six of seed 7's segment-0 slots roll 0.39 or more, above every rare cut, so adding the later kinds leaves its pins alone.
 - Bottle fit, a free column over 200 seeds (with the vent rule / ignoring vents): docked 189 / 198, mobile 64 / 107, below-one 7 / 59. The vent rule, not floor space, is what limits small setups.
 - On the laptop at 23:00 the water is about as dark as a dark-lit body: a dark visitor needs lit edges there. On the externals it stands out without them.
+- Boat cost, `docked` seeds 1-3 at 12 and 23 h, 10 s (mean / worst %), screens 0/1/2: passing from hull centre 10% inside an external 8.96/15.2, 11.23/18.9, laptop not run (no hull there); anchor going down over the screen's middle 4.24/10.7, 6.87/15.0, 7.94/21.5; draw p99 at most 1.42 ms.
+- Dolphins cost, same runs, 10 s from the start of a dive over an external's middle (laptop: the visit's first 10 s, pod not on it): 5.67/12.8, 7.80/16.6, 7.67/20.4; draw p99 at most 1.02 ms.
