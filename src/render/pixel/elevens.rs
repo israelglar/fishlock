@@ -83,14 +83,38 @@ pub(super) fn crack(ax: i32, ay: i32, flip: bool, open: i32) -> Vec<(i32, i32)> 
 /// The chest's lid raised by `open` rows, lit like the pen (the cell's own depth, no extra haze), with `light`'s colour
 /// blended into the crack it leaves: 11:11's warm light, the diver's, or a hidden resident's dark. Shared, so all draw one lid.
 pub(super) fn chest_lid(c: &mut Canvas, e: &Env, p: &Piece, open: i32, light: (Rgb, f32)) {
+    raised_lid(c, e, p, open);
+    let (ax, ay) = anchor(e.f, e.terrain, p);
+    for (cx, cy) in crack(ax, ay, p.flip, open) {
+        c.blend(cx, cy, light.0, light.1);
+    }
+}
+
+/// `chest_lid` for a lid held wide open: only the crack over the chest's body is lit. Under the end that sticks out past
+/// its side a slab of light would hang beside the chest. The backdrop has the closed lid painted there, so what lies
+/// beyond the lid's end is mirrored over it: flat water would show as a patch against the ridges.
+pub(super) fn chest_lid_wide(c: &mut Canvas, e: &Env, p: &Piece, open: i32, light: (Rgb, f32)) {
+    raised_lid(c, e, p, open);
+    let (ax, ay) = anchor(e.f, e.terrain, p);
+    for (cx, cy) in crack(ax, ay, p.flip, open) {
+        // `place` is its own inverse in x once the anchor is taken off.
+        let x = if p.flip { ax - 1 - cx } else { cx - ax };
+        if chest::BODY.contains(&x) {
+            c.blend(cx, cy, light.0, light.1);
+        } else {
+            c.put(cx, cy, e.light.water(e.f.t(e.f.row_y(cy))));
+            c.copy_cell(place(ax, ay, p.flip, (2 * chest::LID_END - 1 - x, cy - ay)), (cx, cy));
+        }
+    }
+}
+
+/// The lid itself, raised by `open` rows.
+fn raised_lid(c: &mut Canvas, e: &Env, p: &Piece, open: i32) {
     let (ax, ay) = anchor(e.f, e.terrain, p);
     chest::lid(open, &mut |x, y, col| {
         let (cx, cy) = place(ax, ay, p.flip, (x, y));
         c.put(cx, cy, e.light.lit(hex(col), e.f.t(e.f.row_y(cy)), 0.0));
     });
-    for (cx, cy) in crack(ax, ay, p.flip, open) {
-        c.blend(cx, cy, light.0, light.1);
-    }
 }
 
 /// The cells, drawn right after the far fish.
@@ -184,6 +208,45 @@ mod tests {
         let n = |open| crack(0, 0, false, open).len();
         assert_eq!((n(0), n(1), n(2)), (0, 22, 44));
         assert_eq!(crack(10, 50, true, 1).len(), 22);
+    }
+
+    /// Of the diver's crack only the cells over the chest's body are lit, and nothing of the closed lid is left beside it.
+    #[test]
+    fn a_wide_open_lid_lights_no_cell_beside_the_chest() {
+        let world = world_of("docked");
+        let (state, i) = (0..30)
+            .find_map(|seed| {
+                let s = plain(&world, seed);
+                let p = s.scene.pieces.iter().find(|p| p.kind == PieceKind::Chest)?;
+                let i = (0..world.screens.len()).find(|&i| with_env(&s, &vp_of(&world, i), |c, e| e.sees(p.x, 0.0) && (0..c.h).contains(&anchor(e.f, e.terrain, p).1)))?;
+                Some((s, i))
+            })
+            .expect("a chest on a screen");
+        let (water, closed, light) = (hex(0x102030), hex(0x00ff00), hex(0xff0000));
+        for (flip, open) in [false, true].into_iter().flat_map(|f| (1..=4).map(move |o| (f, o))) {
+            with_env(&state, &vp_of(&world, i), |c, e| {
+                let mut p = state.scene.pieces.iter().find(|p| p.kind == PieceKind::Chest).expect("chest").clone();
+                p.flip = flip;
+                let (ax, ay) = anchor(e.f, e.terrain, &p);
+                let (w, h) = (c.w, c.h);
+                for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+                    c.put(x, y, water);
+                }
+                chest::lid(0, &mut |x, y, _| {
+                    let (x, y) = place(ax, ay, flip, (x, y));
+                    c.put(x, y, closed);
+                });
+                chest_lid_wide(c, e, &p, open, (light, 1.0));
+                let body: Vec<i32> = (0..22).map(|k| place(ax, ay, flip, (k - 8, 0)).0).collect();
+                let (mut lit, mut beside) = (0, 0);
+                for (x, y) in crack(ax, ay, flip, open) {
+                    let over = body.contains(&x);
+                    assert_eq!(c.get(x, y), if over { 0xff0000 } else { 0x102030 }, "flip {flip} open {open} cell ({x},{y})");
+                    *(if over { &mut lit } else { &mut beside }) += 1;
+                }
+                assert_eq!((lit, beside), (17 * open, 5 * open), "flip {flip} open {open}");
+            });
+        }
     }
 
     fn with_elevens(state: &State, elevens: Vec<Window>, step: u64) -> State {

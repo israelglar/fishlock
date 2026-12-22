@@ -25,9 +25,10 @@ const ALIGN: f64 = 1.2;
 const APART: f64 = 19.5;
 const APART_K: f64 = 4.0;
 /// A school in fear of the shark (`fear` at its centre, 0..=1) pulls together this many times harder on top,
-/// and lets its fish this much closer: a bait ball. Pulled much harder it is a blob.
+/// and lets its fish this share closer: a bait ball, about 9.5 mm from its centre on average. Packed closer (0.5: 6.4 mm)
+/// the fish cover each other and it is a blob.
 const BAIT_PULL: f64 = 3.0;
-const BAIT_PACK: f64 = 0.5;
+const BAIT_PACK: f64 = 0.25;
 /// Loners keep this far from every fish but a clownfish, and shove away at this strength.
 const SPACE: f64 = 45.0;
 const SPACE_K: V2 = V2 { x: 21.0, y: 27.0 };
@@ -356,6 +357,7 @@ mod tests {
         }
         let mean = |(sum, n): (f64, usize)| sum / n as f64;
         assert!(near.1 > 1000 && mean(near) < 15.0, "no ball: {} mm over {} samples", mean(near), near.1);
+        assert!(mean(near) > 8.0, "a blob, no fish to be told apart: {} mm", mean(near));
         assert!((mean(after) / mean(calm) - 1.0).abs() < 0.25, "not itself again: {} against {} mm", mean(after), mean(calm));
     }
 

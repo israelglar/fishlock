@@ -93,6 +93,15 @@ Background: FACTS "The quiet tank alone passes the 8% limit". Limits stay 8% on 
   docked seed 1 (noon, step 5370) to stay under the mean limits; today they add 2.35-3.63.
 - The whole `cost` binary took 125 s at a load of about 4.8. That is the speed phase 05 is to keep.
 
+## From phase 03 (phase 05 needs this)
+
+- All rare kinds are in; `Scene::hash_into` uses detail tags up to 4 (diver).
+- The shark is the only visitor that moves the fish. A test or cost run without visitors must clear `scene.visits` at the
+  segment's first step and then `advance_to`, as `tests/cost.rs` now does; its seed 2 numbers changed a little for that reason.
+- `BAIT_PULL` is 3.0 and `BAIT_PACK` 0.25 (the phase file says 0.5, a clump in the real sim). The test keeps the ball's mean
+  distance between 8 and 15 mm: if phase 05 changes the fish's steering, check it again.
+- The diver's lid has its own function, `elevens::chest_lid_wide`; `chest_lid` stays for 11:11 and the residents.
+
 ## Ground rules (every task)
 
 - **Displays:** free to run: `cargo build|test`, `render-png`, `state-hash`, `monitors`, `smoke`. **Never** run

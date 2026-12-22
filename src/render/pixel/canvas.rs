@@ -78,6 +78,13 @@ impl Canvas {
         }
     }
 
+    /// Copies the colour of the cell `from` to `to`; does nothing if either is off the canvas. Leaves the near mask alone.
+    pub fn copy_cell(&mut self, from: (i32, i32), to: (i32, i32)) {
+        if let (Some(a), Some(b)) = (self.idx(from.0, from.1), self.idx(to.0, to.1)) {
+            self.px[b] = self.px[a];
+        }
+    }
+
     /// Lerp towards `c`; `a` is clamped to 0..1 (NaN does nothing).
     pub fn blend(&mut self, x: i32, y: i32, c: Rgb, a: f32) {
         if let Some(i) = self.idx(x, y) {

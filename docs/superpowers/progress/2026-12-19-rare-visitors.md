@@ -11,6 +11,25 @@
 
 ## Handover (newest first)
 
+### Phase 03 → phase 05
+
+- What exists now: the shark and the tiny diver can take a whale's or turtle's slot, so all nine kinds are in. Near the shark
+  schools bunch into a bait ball (`steer.rs`) and the pufferfish has three sizes (`fish.rs`). The diver opens the chest, and
+  11:11, the resident lid and the octopus give way to him. `--visitor` takes both names, `fishlock residents` lists them, and
+  whole-frame, cost, start-up and cross-process tests cover them.
+- Deviations: `APART` shrinks by a quarter at full fear, not by half: the plan's number gave a clump. The ball's test now has a
+  lower bound too. The diver's lid is `elevens::chest_lid_wide`: only the crack over the chest's body is lit, and the scenery
+  next to the lid is mirrored over the closed lid's end. His suit's edges are light by day too, and his sleeve is lighter at night.
+  He is on screen for about 38 s, plus 2 s of bubbles.
+- The cost tests settle a scene's visits before the sim advances, so a few seed 2 numbers of the quiet and resident gates moved:
+  they are now those of a tank without visitors. Seeds and limits are the same.
+- Open points: the mirrored cells beside the raised lid can repeat a bit of a far fish that passes right there (not seen in
+  a render). The release cost and start-up gates were not run again after the closing fixes; the engine's full gate does that.
+- Where to look, all on `--fixture docked`: `--seed 3 --visitor shark --progress 0.35` (ball and round puffer),
+  `--seed 3 --visitor diver --progress 0.47` (lid open, `screen2.png`), each with `--hour 12` and `--hour 23`. Scheduled:
+  shark seeds 85 (70.8 s, right to left) and 76 (415.1 s), diver seeds 24 (59.8 s) and 60 (378.0 s, right to left).
+  Renders are in `~/.cache/fishlock-renders/visitors-03/` (the closing ones in `close/a2`).
+
 ### Phase 04 → phase 03
 
 - What exists now: the resident cost gate (`drawn_residents_stay_inside_the_cost_gates`, `tests/cost.rs`) covers all ten

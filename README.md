@@ -40,11 +40,15 @@ sometimes holds a rarer one instead, at most once per scene, and only if the tan
 - Dolphin pod (9%): three dolphins dive from the surface, loop and go back up, three times, trailing bubbles.
 - Boat (9%): its hull crosses overhead and the light shafts go out under it. Some drop an anchor on a chain, stay 40-70 s
   and pull it up again.
+- Shark (4%): crosses far behind the rocks. Schools near it bunch into a tight ball and the pufferfish puffs up; both calm
+  down once it has gone.
 - Message in a bottle (4%): sinks from the surface and lies on the sand until the scene changes.
 - Swordfish (1%): crosses the whole tank in under a second and leaves a line of bubbles that fades.
+- Tiny diver (1%): swims down to the treasure chest, holds its lid open for a few seconds and swims off. Needs a chest.
 
 `fishlock residents` lists a scene's visits with their times. To force one: `fishlock render-png --fixture docked --seed 11
---visitor bottle --progress 1` (any of `whale`, `turtle`, `manta`, `swordfish`, `bottle`, `boat`, `dolphins`).
+--visitor bottle --progress 1` (any of `whale`, `turtle`, `manta`, `swordfish`, `bottle`, `boat`, `dolphins`, `shark`,
+`diver`).
 The boat and the dolphins need a screen that shows the surface.
 
 Design: `docs/superpowers/specs/2026-12-19-rare-visitors-design.md`.
@@ -186,8 +190,8 @@ EDID, or a mirrored screen).
 | Command | Does | Safe while you work? |
 |---|---|---|
 | `fishlock monitors` | Monitors, EDID keys, layout source, profile draft | yes |
-| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--visitor whale\|turtle\|manta\|swordfish\|bottle\|boat\|dolphins [--progress P]] [--resident NAME]... [--no-residents] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
-| `fishlock render-png --sheet [--out DIR]` | Every fish species, frame and facing as `sheet.png` | yes |
+| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--visitor whale\|turtle\|manta\|swordfish\|bottle\|boat\|dolphins\|shark\|diver [--progress P]] [--resident NAME]... [--no-residents] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
+| `fishlock render-png --sheet [--out DIR]` | Every fish species, frame and facing as `sheet.png`, with two more rows for the puffed-up pufferfish | yes |
 | `fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents]` | Hash of the sim state (determinism, fast-forward time) | yes |
 | `fishlock residents [--fixture NAME] [--seed N] [--resident NAME]...` | The residents a scene picked, where they are and their windows; the scene's visits | yes |
 | `fishlock smoke [--secs N]` | Savers on invisible windows; prints CPU and memory; fails on a dead or frozen saver | yes |
@@ -261,6 +265,10 @@ cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bi
 - A forced boat has its anchor down at the default `--progress 0.5`; to see the hull moving on docked's left screen use 0.08.
   A forced pod is in its first dive at about 0.1.
 - On docked the laptop never shows the boat's hull or the dolphins, only the anchor and its chain.
+- On docked the laptop never shows the shark, and the diver works only there: he comes down the right external and is behind
+  the bezels for about 3 s. His lid is open at `--progress 0.47`.
+- `render-png --visitor` first runs the sim to `--secs` (default 30), then places the visit: the same `--progress` with another
+  `--secs` has the fish elsewhere.
 - `--visitor bottle` needs 30 mm of free floor away from vents: docked seed 3 has none and is refused (seed 11 works).
 - A render shows a resident only if the scene can hold it: `fishlock residents` says which ones it picked; a forced kind it cannot hold is named on stderr.
 - `--no-residents` is the tank of before the residents (tests pin its hashes). Every other render now has 2-3 residents, so old renders of the same seed differ.

@@ -7,6 +7,10 @@ use crate::render::pixel::light::hex;
 /// Mockup x of the centre of the drawn extent (lid -5..16, body 0..21).
 const CENTRE: f64 = 8.0;
 
+/// The body's columns in local cells, and the lid's first column: it sticks out past the body there.
+pub const BODY: std::ops::Range<i32> = -(CENTRE as i32)..22 - CENTRE as i32;
+pub const LID_END: i32 = -5 - CENTRE as i32;
+
 /// Rows of gold in column `k` of the heap (the mockup's `h`).
 fn heap(k: i32) -> i32 {
     let kf = f64::from(k);

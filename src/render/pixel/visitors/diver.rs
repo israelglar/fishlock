@@ -6,7 +6,7 @@ use super::{Canvas, Env, State};
 use crate::geom::V2;
 use crate::noise::lerp;
 use crate::render::pixel::creatures::bubble_colour;
-use crate::render::pixel::elevens::{chest_lid, CRACK, CRACK_A};
+use crate::render::pixel::elevens::{chest_lid_wide, CRACK, CRACK_A};
 use crate::render::pixel::glow::glint_at;
 use crate::render::pixel::light::{hex, mix};
 use crate::render::pixel::props::{anchor, chest, place};
@@ -18,7 +18,9 @@ use std::f64::consts::TAU;
 const SUIT: u32 = 0x222c40;
 const SUIT_FAR: u32 = 0x141a26;
 const SLEEVE: u32 = 0x4a5a74;
-const SUIT_EDGE: u32 = 0x8aa0ba;
+const SUIT_EDGE: u32 = 0xdcecf4;
+/// How far the sleeve goes towards the edge's colour at night, or the reaching arm is lost.
+const SLEEVE_NIGHT: f64 = 0.45;
 /// How strong that edge is by day at the bottom of the tank; at night it is whole.
 const EDGE_DEEP: f64 = 0.55;
 /// The tank on his back, lit and shaded, and its valve.
@@ -133,7 +135,14 @@ fn body(c: &mut Canvas, e: &Env, at: &DiverAt, kick: f64) {
             let dark = col == SUIT || col == SUIT_FAR;
             let edge = dark && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| look(cx + d.0, cy + d.1).is_none());
             let lit = f64::from(e.light.night).max(EDGE_DEEP * f64::from(f.t(f.row_y(cy))));
-            let rgb = if edge { mix(hex(col), hex(SUIT_EDGE), lit) } else { hex(col) };
+            let light = if edge {
+                lit
+            } else if col == SLEEVE {
+                SLEEVE_NIGHT * f64::from(e.light.night)
+            } else {
+                0.0
+            };
+            let rgb = mix(hex(col), hex(SUIT_EDGE), light);
             e.pl(c, f64::from(cx), f64::from(cy), rgb);
         }
     }
@@ -181,7 +190,7 @@ pub(super) fn lid(c: &mut Canvas, e: &Env, state: &State) {
         let (x, y) = place(ax, ay, p.flip, cell);
         c.blend(x, y, light.0, light.1);
     }
-    chest_lid(c, e, p, at.lid, light);
+    chest_lid_wide(c, e, p, at.lid, light);
 }
 
 /// The diver himself.
