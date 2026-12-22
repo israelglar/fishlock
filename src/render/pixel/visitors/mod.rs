@@ -1,6 +1,8 @@
 //! The visitors' places in `compose`: which of them is drawn where among the layers of the tank.
 
+mod boat;
 mod bottle;
+mod dolphins;
 mod manta;
 mod swordfish;
 
@@ -21,6 +23,8 @@ pub(super) fn behind_rocks(c: &mut Canvas, e: &Env, state: &State) {
 /// In front of kelp and rocks, behind fish, crab and tufts.
 pub(super) fn behind_fish(c: &mut Canvas, e: &Env, state: &State) {
     for v in &state.scene.visits {
+        boat::draw(c, e, v, state.local_step, state.scene_seed);
+        dolphins::draw(c, e, v, state.local_step);
         if let Some(at) = bottle_at(v, &state.terrain, state.local_step) {
             bottle::draw(c, e, &at, v.left_to_right);
         }
@@ -29,15 +33,18 @@ pub(super) fn behind_fish(c: &mut Canvas, e: &Env, state: &State) {
             VisitorKind::Turtle => turtle::draw(c, e, pos, seconds(state, v.start_step), v.left_to_right),
             VisitorKind::Manta => manta::draw(c, e, pos, seconds(state, v.start_step), v.left_to_right),
             VisitorKind::Swordfish => swordfish::draw(c, e, pos, v.left_to_right),
-            VisitorKind::Whale | VisitorKind::Bottle => {}
+            VisitorKind::Whale | VisitorKind::Bottle | VisitorKind::Boat | VisitorKind::Dolphins => {}
         }
     }
 }
 
-/// The line of bubbles the swordfish leaves.
+/// The line of bubbles the swordfish leaves, and the dolphins' trails and splashes.
 pub(super) fn after_bubbles(c: &mut Canvas, e: &Env, state: &State) {
     for v in state.scene.visits.iter().filter(|v| v.kind == VisitorKind::Swordfish) {
         swordfish::line(c, e, v, state.local_step);
+    }
+    for v in &state.scene.visits {
+        dolphins::trail(c, e, v, state.local_step);
     }
 }
 

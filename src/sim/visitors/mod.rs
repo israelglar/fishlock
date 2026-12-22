@@ -1,15 +1,15 @@
 //! Visitors: now and then a whale or a turtle crosses the whole tank at 33 mm/s, and a slot sometimes holds a
-//! rare kind instead: a manta ray, a swordfish or a message in a bottle. The schedule of a
+//! rare kind instead: a manta ray, a swordfish, a message in a bottle, a boat or a pod of dolphins. The schedule of a
 //! segment is fixed when its scene is built (`Scene::visits`), and where a visitor is at a step is a
 //! pure function of that schedule, so there is no sim state, nothing to hash twice and a saver started
 //! half way through a crossing draws the same picture as one that watched it from the start.
 //! The renderer animates the body by the seconds since the start (`visitor_at` gives the position of a
-//! straight crossing, `bottle_at` the bottle).
+//! straight crossing; `bottle_at`, `boat_at` and `dolphin_at` the others).
 
 mod acts;
 mod place;
 
-pub use acts::{bottle_at, BottleAt};
+pub use acts::{anchor_window, boat_at, bottle_at, dive_starts, dolphin_at, BoatAt, BottleAt, DolphinAt};
 
 use super::{Scene, DT, SEGMENT_STEPS, STEP_HZ};
 use crate::geom::V2;
@@ -30,11 +30,14 @@ const MANTA_SPEED: f64 = 26.0;
 const SWORDFISH_STEPS: u64 = 27;
 /// Steps its line of bubbles stays after it has left.
 const SWORDFISH_LINE_STEPS: u64 = 45;
-/// A tank narrower than this (x_max - x_min, mm) holds no manta and no swordfish.
+/// A tank narrower than this (x_max - x_min, mm) holds no manta, swordfish or boat; a screen, no dolphins.
 const RARE_MIN_WIDTH: f64 = 320.0;
 const SWORDFISH_MAX_WIDTH: f64 = 2500.0;
 /// A rare kind that takes longer than this to cross or sink is unfit, so the next visit never meets it.
 const MAX_RARE_STEPS: u64 = 200 * STEP_HZ;
+/// Share of the boats that drop their anchor, where one fits, and how long it lies, seconds.
+const ANCHOR_CHANCE: f64 = 0.4;
+const ANCHOR_STAY_SECS: (f64, f64) = (40.0, 70.0);
 /// A tank at least this wide (x_max - x_min, mm) can hold a whale.
 pub const WHALE_MIN_WIDTH: f64 = 800.0;
 /// Share of the visits that are whales in a tank wide enough for one.
@@ -53,6 +56,17 @@ pub enum VisitorKind {
     Manta,
     Swordfish,
     Bottle,
+    Boat,
+    Dolphins,
+}
+
+/// Where a boat drops its anchor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anchor {
+    /// The column, mm.
+    pub x: f64,
+    /// Steps it lies on the floor.
+    pub stay: u64,
 }
 
 /// What a kind needs beyond the common fields of its visit.
@@ -61,6 +75,10 @@ pub enum Detail {
     None,
     /// The column the bottle sinks in, mm.
     Bottle { x: f64 },
+    /// None: the boat just passes.
+    Boat { anchor: Option<Anchor> },
+    /// The centres of the three dives, mm, in the order they are dived.
+    Dolphins { cx: [f64; 3] },
 }
 
 /// How far a visitor reaches round its swim line, mm: sideways each way (tail, flippers and head
@@ -73,7 +91,15 @@ pub struct Extent {
 }
 
 impl VisitorKind {
-    pub const ALL: [VisitorKind; 5] = [VisitorKind::Whale, VisitorKind::Turtle, VisitorKind::Manta, VisitorKind::Swordfish, VisitorKind::Bottle];
+    pub const ALL: [VisitorKind; 7] = [
+        VisitorKind::Whale,
+        VisitorKind::Turtle,
+        VisitorKind::Manta,
+        VisitorKind::Swordfish,
+        VisitorKind::Bottle,
+        VisitorKind::Boat,
+        VisitorKind::Dolphins,
+    ];
 
     /// The CLI name.
     pub fn name(self) -> &'static str {
@@ -83,6 +109,8 @@ impl VisitorKind {
             VisitorKind::Manta => "manta",
             VisitorKind::Swordfish => "swordfish",
             VisitorKind::Bottle => "bottle",
+            VisitorKind::Boat => "boat",
+            VisitorKind::Dolphins => "dolphins",
         }
     }
 
@@ -98,6 +126,10 @@ impl VisitorKind {
             VisitorKind::Swordfish => Extent { half_w: 75.0, up: 14.0, down: 12.0 },
             // Round its lowest point.
             VisitorKind::Bottle => Extent { half_w: 15.0, up: 16.0, down: 2.0 },
+            // The hull, round the surface.
+            VisitorKind::Boat => Extent { half_w: 80.0, up: 0.0, down: 45.0 },
+            // One body, round its centre.
+            VisitorKind::Dolphins => Extent { half_w: 38.0, up: 38.0, down: 38.0 },
         }
     }
 
@@ -107,7 +139,7 @@ impl VisitorKind {
             VisitorKind::Whale => (8.0 * ART_MM, 0.35),
             VisitorKind::Turtle => (22.0 * ART_MM, 0.5),
             VisitorKind::Manta => (10.0, 0.4),
-            VisitorKind::Swordfish | VisitorKind::Bottle => (0.0, 0.0),
+            VisitorKind::Swordfish | VisitorKind::Bottle | VisitorKind::Boat | VisitorKind::Dolphins => (0.0, 0.0),
         }
     }
 }
@@ -132,6 +164,8 @@ impl Visit {
         match self.kind {
             VisitorKind::Bottle => (SEGMENT_STEPS - 1).saturating_sub(self.start_step),
             VisitorKind::Swordfish => SWORDFISH_STEPS + SWORDFISH_LINE_STEPS,
+            VisitorKind::Boat => acts::boat_steps(self, terrain),
+            VisitorKind::Dolphins => acts::DOLPHIN_VISIT_STEPS,
             kind => crossing_steps(kind, terrain),
         }
     }
@@ -140,7 +174,7 @@ impl Visit {
     pub(crate) fn moving_steps(&self, terrain: &Terrain) -> u64 {
         match self.detail {
             Detail::Bottle { x } => acts::sink_steps(terrain, x).unwrap_or(u64::MAX),
-            Detail::None => self.steps(terrain),
+            Detail::None | Detail::Boat { .. } | Detail::Dolphins { .. } => self.steps(terrain),
         }
     }
 }
@@ -229,6 +263,8 @@ fn place(world: &World, t: &Terrain, kind: VisitorKind, roll: f64) -> Option<(f6
 fn rare_kind(roll: f64) -> Option<VisitorKind> {
     match roll {
         r if (0.0..0.09).contains(&r) => Some(VisitorKind::Manta),
+        r if (0.09..0.18).contains(&r) => Some(VisitorKind::Dolphins),
+        r if (0.18..0.27).contains(&r) => Some(VisitorKind::Boat),
         r if (0.31..0.35).contains(&r) => Some(VisitorKind::Bottle),
         r if (0.36..0.37).contains(&r) => Some(VisitorKind::Swordfish),
         _ => None,
@@ -236,12 +272,14 @@ fn rare_kind(roll: f64) -> Option<VisitorKind> {
 }
 
 /// A visit of a rare `kind` starting at step 0, or None when the tank cannot hold it. A crossing uses `y_roll`
-/// in the whole of its band and never `place`'s fallbacks; the bottle picks its column by `detail_roll`.
-fn rare_visit(world: &World, terrain: &Terrain, scene: &Scene, kind: VisitorKind, left_to_right: bool, y_roll: f64, detail_roll: f64) -> Option<Visit> {
+/// in the whole of its band and never `place`'s fallbacks. `rolls` are its details: the bottle's column; whether the
+/// boat anchors, where and how long; where each dive of the dolphins is. `earlier` are the visits of the slots before.
+#[allow(clippy::too_many_arguments)]
+fn rare_visit(world: &World, terrain: &Terrain, scene: &Scene, earlier: &[Visit], kind: VisitorKind, left_to_right: bool, y_roll: f64, rolls: [f64; 3]) -> Option<Visit> {
     let width = terrain.x_max - terrain.x_min;
     let (y, bob, detail) = match kind {
         VisitorKind::Bottle => {
-            let x = place::bottle_column(world, terrain, scene, detail_roll)?;
+            let x = place::bottle_column(world, terrain, scene, rolls[0])?;
             (terrain.surface, 0.0, Detail::Bottle { x })
         }
         VisitorKind::Manta | VisitorKind::Swordfish => {
@@ -256,6 +294,26 @@ fn rare_visit(world: &World, terrain: &Terrain, scene: &Scene, kind: VisitorKind
             }
             let (y, bob) = line_in(kind, (lo, hi), y_roll);
             (y, bob, Detail::None)
+        }
+        VisitorKind::Boat => {
+            if !(width >= RARE_MIN_WIDTH && world.screens.iter().any(|s| place::shows_surface(terrain, s))) {
+                return None;
+            }
+            let [chance, column, stay] = rolls;
+            let anchor = (chance < ANCHOR_CHANCE)
+                .then(|| place::anchor_column(world, terrain, scene, earlier, left_to_right, column))
+                .flatten()
+                .map(|x| Anchor { x, stay: ((ANCHOR_STAY_SECS.0 + stay * (ANCHOR_STAY_SECS.1 - ANCHOR_STAY_SECS.0)) * STEP_F) as u64 });
+            let mut v = Visit { kind, start_step: 0, y: terrain.surface, left_to_right, bob: 0.0, detail: Detail::Boat { anchor } };
+            // Too long with the anchor: it passes without one.
+            if v.steps(terrain) > MAX_RARE_STEPS {
+                v.detail = Detail::Boat { anchor: None };
+            }
+            (v.y, v.bob, v.detail)
+        }
+        VisitorKind::Dolphins => {
+            let cx = place::dive_centres(world, terrain, left_to_right, rolls)?;
+            (terrain.surface, 0.0, Detail::Dolphins { cx })
         }
         VisitorKind::Whale | VisitorKind::Turtle => return None,
     };
@@ -285,8 +343,9 @@ pub fn schedule(world: &World, terrain: &Terrain, scene: &Scene, scene_seed: u64
         let left_to_right = dir_roll < 0.5;
         if start <= last_start {
             let special = rare_kind(rare_roll).filter(|&k| out.iter().all(|v| v.kind != k)).and_then(|k| {
-                let detail_roll = Rng::new(mix(mix(scene_seed, DETAIL_LANE), slot as u64)).f64();
-                let mut v = rare_visit(world, terrain, scene, k, left_to_right, y_roll, detail_roll)?;
+                let mut detail = Rng::new(mix(mix(scene_seed, DETAIL_LANE), slot as u64));
+                let rolls = [detail.f64(), detail.f64(), detail.f64()];
+                let mut v = rare_visit(world, terrain, scene, &out, k, left_to_right, y_roll, rolls)?;
                 v.start_step = start;
                 (start.saturating_add(v.moving_steps(terrain)) < SEGMENT_STEPS).then_some(v)
             });
@@ -310,10 +369,10 @@ pub fn schedule(world: &World, terrain: &Terrain, scene: &Scene, scene_seed: u64
 }
 
 /// Where the visit's body centre is at `local_step`, bob included; None outside the crossing and for a
-/// visitor that does not cross the tank (the bottle).
+/// visitor that does not just cross the tank (bottle, boat, dolphins).
 pub fn visitor_at(visit: &Visit, terrain: &Terrain, local_step: u64) -> Option<V2> {
     let k = local_step.checked_sub(visit.start_step)?;
-    if visit.kind == VisitorKind::Bottle || k > crossing_steps(visit.kind, terrain) {
+    if matches!(visit.kind, VisitorKind::Bottle | VisitorKind::Boat | VisitorKind::Dolphins) || k > crossing_steps(visit.kind, terrain) {
         return None;
     }
     let t = k as f64 * DT;
@@ -331,7 +390,7 @@ pub fn visitor_at(visit: &Visit, terrain: &Terrain, local_step: u64) -> Option<V
 /// A visit that is at `progress` (0..=1) of its `steps` (the bottle: of its sinking and 10 s more) at the
 /// returned step, which is `min_step` or later when the segment has not run that long yet, and always inside
 /// the segment. For `render-png --visitor`. It goes where the roll 0.5 puts it: the middle of its band, the
-/// middle free column. None when the tank cannot hold the kind, never for the whale and the turtle.
+/// middle free column; a boat anchors there whenever it can. None when the tank cannot hold the kind, never for the whale and the turtle.
 pub fn forced(world: &World, terrain: &Terrain, scene: &Scene, kind: VisitorKind, progress: f64, min_step: u64) -> Option<(Visit, u64)> {
     let p = if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.5 };
     let mut visit = match kind {
@@ -339,11 +398,14 @@ pub fn forced(world: &World, terrain: &Terrain, scene: &Scene, kind: VisitorKind
             let (y, bob) = place(world, terrain, kind, 0.5).unwrap_or((terrain.surface + 100.0, 0.0));
             Visit { kind, start_step: 0, y, left_to_right: true, bob, detail: Detail::None }
         }
-        _ => rare_visit(world, terrain, scene, kind, true, 0.5, 0.5)?,
+        _ => {
+            let chance = if kind == VisitorKind::Boat { 0.0 } else { 0.5 };
+            rare_visit(world, terrain, scene, &[], kind, true, 0.5, [chance, 0.5, 0.5])?
+        }
     };
     let span = match visit.detail {
         Detail::Bottle { .. } => visit.moving_steps(terrain).saturating_add(10 * STEP_HZ),
-        Detail::None => visit.steps(terrain),
+        Detail::None | Detail::Boat { .. } | Detail::Dolphins { .. } => visit.steps(terrain),
     };
     let last = SEGMENT_STEPS - 1;
     let offset = (p * span.min(last) as f64).round() as u64;

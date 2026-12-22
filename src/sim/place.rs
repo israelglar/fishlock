@@ -588,6 +588,20 @@ impl Scene {
                     fnv(h, 1);
                     f(h, x);
                 }
+                Detail::Boat { anchor } => {
+                    fnv(h, 2);
+                    fnv(h, u64::from(anchor.is_some()));
+                    if let Some(a) = anchor {
+                        f(h, a.x);
+                        fnv(h, a.stay);
+                    }
+                }
+                Detail::Dolphins { cx } => {
+                    fnv(h, 3);
+                    for x in cx {
+                        f(h, x);
+                    }
+                }
             }
         }
         self.residents.hash_into(h);
@@ -1374,5 +1388,24 @@ mod tests {
             st.hash()
         };
         assert_ne!(with_bottle_at(100.0), with_bottle_at(101.0), "hash ignores the bottle's x");
+        use crate::sim::{Anchor, Detail};
+        let with = |detail: Detail| {
+            let mut st = base.clone();
+            let mut sc = (*st.scene).clone();
+            sc.visits[0].detail = detail;
+            st.scene = Arc::new(sc);
+            st.hash()
+        };
+        let boat = |x: f64, stay: u64| with(Detail::Boat { anchor: Some(Anchor { x, stay }) });
+        assert_ne!(with(Detail::Boat { anchor: None }), with(Detail::None), "hash ignores that it is a boat");
+        assert_ne!(boat(100.0, 1200), with(Detail::Boat { anchor: None }), "hash ignores the anchor");
+        assert_ne!(boat(100.0, 1200), boat(101.0, 1200), "hash ignores the anchor's x");
+        assert_ne!(boat(100.0, 1200), boat(100.0, 1201), "hash ignores the anchor's stay");
+        let dives = [100.0, 200.0, 300.0];
+        for k in 0..3 {
+            let mut moved = dives;
+            moved[k] += 1.0;
+            assert_ne!(with(Detail::Dolphins { cx: dives }), with(Detail::Dolphins { cx: moved }), "hash ignores dive {k}");
+        }
     }
 }

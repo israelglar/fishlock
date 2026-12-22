@@ -13,7 +13,7 @@ use x11rb::connection::Connection as _;
 pub const USAGE: &str = "usage:
   fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
   fishlock monitors             print monitors, EDID keys and a layout.toml profile draft
-  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents] [--renderer pixel|calibrate] [--visitor whale|turtle|manta|swordfish|bottle [--progress P]] [--out DIR]
+  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents] [--renderer pixel|calibrate] [--visitor whale|turtle|manta|swordfish|bottle|boat|dolphins [--progress P]] [--out DIR]
       --now sets the local time at step 0: calendar events follow it, and the light unless --hour is given
       --dates reads birthdays from PATH (dates.toml format); without it no dates file is read
       --resident puts a hidden resident in the scene when it can hold one (repeatable): flounder, octopus, starfish,
@@ -314,9 +314,18 @@ fn residents_text(state: &State, seed: u64, segment: u64) -> String {
     }
     for v in &state.scene.visits {
         let end = v.start_step + v.steps(&state.terrain);
+        let direction = if v.left_to_right { "left to right" } else { "right to left" };
         let rest = match v.detail {
             Detail::Bottle { x } => format!("lands {:.1} at x {x:.1}", secs(v.start_step.saturating_add(v.moving_steps(&state.terrain)))),
-            Detail::None => (if v.left_to_right { "left to right" } else { "right to left" }).to_string(),
+            Detail::None => direction.to_string(),
+            Detail::Boat { .. } => match (v.detail, crate::sim::anchor_window(v, &state.terrain)) {
+                (Detail::Boat { anchor: Some(a) }, Some((from, to))) => format!("{direction} anchor {:.1}-{:.1} at x {:.1}", secs(from), secs(to), a.x),
+                _ => direction.to_string(),
+            },
+            Detail::Dolphins { cx } => {
+                let dives = crate::sim::dive_starts(v).map(|s| format!("{:.1}", secs(s))).join(" ");
+                format!("{direction} dives {dives} at x {}", cx.map(|x| format!("{x:.1}")).join(" "))
+            }
         };
         let _ = writeln!(o, "visit {} {:.1}-{:.1} {rest}", v.kind.name(), secs(v.start_step), secs(end));
     }
@@ -953,13 +962,13 @@ mod tests {
             v.extend_from_slice(extra);
             render_png(&a(&v))
         };
-        for ok in [&["--visitor", "whale"][..], &["--visitor", "turtle", "--progress", "0"], &["--visitor", "whale", "--progress", "1"], &["--visitor", "turtle", "--progress", "0.25"], &["--visitor", "bottle"]] {
+        for ok in [&["--visitor", "whale"][..], &["--visitor", "turtle", "--progress", "0"], &["--visitor", "whale", "--progress", "1"], &["--visitor", "turtle", "--progress", "0.25"], &["--visitor", "bottle"], &["--visitor", "boat"]] {
             assert!(run(ok).is_ok(), "{ok:?}");
         }
         for bad in [&["--visitor", "shark"][..], &["--visitor"], &["--progress", "0.5"], &["--visitor", "whale", "--progress", "1.5"], &["--visitor", "whale", "--progress", "-0.1"], &["--visitor", "whale", "--progress", "NaN"], &["--visitor", "whale", "--progress", "inf"], &["--visitor", "whale", "--progress", "x"], &["--visitor", "whale", "--progress"]] {
             assert!(run(bad).is_err(), "{bad:?}");
         }
-        assert!(USAGE.contains("--visitor whale|turtle|manta|swordfish|bottle [--progress P]"));
+        assert!(USAGE.contains("--visitor whale|turtle|manta|swordfish|bottle|boat|dolphins [--progress P]"));
         let e = run(&["--visitor", "shark"]).unwrap_err().to_string();
         assert!(VisitorKind::ALL.iter().all(|k| e.contains(k.name())), "{e}");
         // A tank that cannot hold the kind: it says which, and writes nothing.
@@ -1034,8 +1043,10 @@ mod tests {
         let (m, c) = fixtures::by_name("docked").unwrap();
         let world = World::build(&m, &c);
         let mut kinds = Vec::new();
-        // Seeds with a bottle, a manta and a swordfish in segment 0; segment 1 for times from its own start.
-        for (seed, segment) in [(11u64, 0u64), (17, 0), (12, 0), (11, 1)] {
+        // Seeds with a bottle, a manta, a swordfish, dolphins and a boat with and without an anchor in segment 0;
+        // segment 1 for times from its own start.
+        let (mut anchored, mut passing) = (false, false);
+        for (seed, segment) in [(11u64, 0u64), (17, 0), (12, 0), (11, 1), (0, 0), (15, 0), (16, 0), (27, 0), (8, 0)] {
             let sim = Sim::with_residents(world.clone(), seed, segment * SEGMENT_STEPS, crate::calendar::LocalClock::none(), Picks::default());
             let (t, visits) = (&sim.state.terrain, &sim.state.scene.visits);
             let text = residents_text(&sim.state, seed, segment);
@@ -1050,7 +1061,26 @@ mod tests {
                             let lands = (v.start_step..SEGMENT_STEPS).find(|&k| bottle_at(v, t, k).is_some_and(|b| b.lying)).expect("it lands");
                             format!("{span} lands {} at x {:.1}", secs(lands), end.pos.x)
                         }
-                        None => format!("{span} {}", if v.left_to_right { "left to right" } else { "right to left" }),
+                        None => {
+                            let mut line = format!("{span} {}", if v.left_to_right { "left to right" } else { "right to left" });
+                            match v.detail {
+                                Detail::Boat { anchor } => {
+                                    let out: Vec<u64> = (v.start_step..=v.start_step + v.steps(t)).filter(|&k| crate::sim::boat_at(v, t, k).is_some_and(|b| b.anchor.is_some())).collect();
+                                    assert_eq!(out.is_empty(), anchor.is_none());
+                                    anchored |= anchor.is_some();
+                                    passing |= anchor.is_none();
+                                    if let Some(a) = anchor {
+                                        line += &format!(" anchor {}-{} at x {:.1}", secs(out[0]), secs(out[out.len() - 1]), a.x);
+                                    }
+                                }
+                                Detail::Dolphins { cx } => {
+                                    let s = v.start_step;
+                                    line += &format!(" dives {} {} {} at x {:.1} {:.1} {:.1}", secs(s), secs(s + 195), secs(s + 390), cx[0], cx[1], cx[2]);
+                                }
+                                Detail::None | Detail::Bottle { .. } => {}
+                            }
+                            line
+                        }
                     }
                 })
                 .collect();
@@ -1060,6 +1090,7 @@ mod tests {
         for k in VisitorKind::ALL {
             assert!(kinds.contains(&k), "no {k:?} among the seeds");
         }
+        assert!(anchored && passing, "a boat with and one without an anchor");
     }
 
     #[test]

@@ -2,7 +2,12 @@ use super::*;
 use crate::fixtures;
 use crate::sim::testkit::{first_steps, shown_floor, sized_world, world_of};
 use crate::sim::{new_scene, Sim};
-use VisitorKind::{Bottle, Manta, Swordfish, Turtle, Whale};
+use VisitorKind::{Boat, Bottle, Dolphins, Manta, Swordfish, Turtle, Whale};
+
+/// The kinds that cross the whole tank on a line (`visitor_at`).
+fn crosses(v: &&Visit) -> bool {
+    matches!(v.kind, Whale | Turtle | Manta | Swordfish)
+}
 
 /// The real scene of `seed`: (terrain, scene with its visits).
 fn scene_of(world: &World, seed: u64) -> (std::sync::Arc<Terrain>, std::sync::Arc<Scene>) {
@@ -142,7 +147,7 @@ fn crossings_start_and_end_wholly_outside_the_tank() {
         let world = world_of(name);
         for seed in 0..200u64 {
             let (t, scene) = scene_of(&world, seed);
-            for v in scene.visits.iter().filter(|v| v.kind != Bottle) {
+            for v in scene.visits.iter().filter(crosses) {
                 let half = v.kind.extent().half_w;
                 let n = crossing_steps(v.kind, &t);
                 let (a, b) = (visitor_at(v, &t, v.start_step).unwrap(), visitor_at(v, &t, v.start_step + n).unwrap());
@@ -163,7 +168,7 @@ fn x_moves_one_way_at_its_speed() {
     let mut seen = Vec::new();
     for seed in 0..200u64 {
         let (t, scene) = scene_of(&world, seed);
-        for v in scene.visits.iter().filter(|v| v.kind != Bottle) {
+        for v in scene.visits.iter().filter(crosses) {
             seen.push(v.kind);
             let n = crossing_steps(v.kind, &t);
             let per_step = match v.kind {
@@ -196,7 +201,7 @@ fn the_body_stays_inside_the_visible_rows_of_every_shallow_screen() {
             let (t, scene) = scene_of(&world, seed);
             let screens = test_rule_screens(&world, &t);
             let highest = (0..width(&t) as i32).map(|i| t.ground(t.x_min + f64::from(i) + 0.5)).fold(f64::INFINITY, f64::min);
-            for v in scene.visits.iter().filter(|v| v.kind != Bottle) {
+            for v in scene.visits.iter().filter(crosses) {
                 let ext = v.kind.extent();
                 rare += usize::from(matches!(v.kind, Manta | Swordfish));
                 for k in (0..=crossing_steps(v.kind, &t)).step_by(5) {
@@ -339,6 +344,57 @@ fn assert_bottle_fits(world: &World, t: &Terrain, scene: &Scene, v: &Visit, at: 
     assert!(v.moving_steps(t) <= 200 * 30, "{at}: sinks for {} steps", v.moving_steps(t));
 }
 
+fn surface_screens<'a>(world: &'a World, t: &'a Terrain) -> impl Iterator<Item = &'a Screen> {
+    world.screens.iter().filter(move |s| !s.mirror && s.visible.y - t.surface <= 12.0)
+}
+
+/// A boat's tank is wide enough and shows its surface; its anchor's column is 20 mm of free, even, open floor with
+/// the stopped hull in the tank.
+fn assert_boat_fits(world: &World, t: &Terrain, scene: &Scene, v: &Visit, at: &str) {
+    assert!(width(t) >= 320.0 && surface_screens(world, t).next().is_some(), "{at}: a boat");
+    assert!((v.y - t.surface).abs() < 1e-9 && v.bob == 0.0 && v.steps(t) <= 200 * 30, "{at}: {v:?}");
+    let Detail::Boat { anchor } = v.detail else { panic!("{at}: {v:?}") };
+    let Some(Anchor { x, stay }) = anchor else { return };
+    assert!((40 * 30..=70 * 30).contains(&stay), "{at}: stays {stay}");
+    let centre = if v.left_to_right { x - 72.0 } else { x + 72.0 };
+    assert!(centre - 80.0 >= t.x_min - 1e-6 && centre + 80.0 <= t.x_max + 1e-6, "{at}: hull at {centre} leaves the tank");
+    assert_free_floor(world, t, scene, x, 10.0, at);
+}
+
+/// `x` ± `half` is shown floor that nothing stands on, even, with no rock over it.
+fn assert_free_floor(world: &World, t: &Terrain, scene: &Scene, x: f64, half: f64, at: &str) {
+    let (a, b) = (x - half, x + half);
+    let shown = shown_floor(world, t).into_iter().filter(|&s| s > a && s < b).count();
+    assert!(shown as f64 >= 2.0 * half - 1.0, "{at}: {shown} mm shown at {x}");
+    for (lo, hi) in first_steps(scene).into_iter().chain(scene.clusters.iter().copied()) {
+        assert!(hi <= a + 1e-6 || lo >= b - 1e-6, "{at}: column {a} .. {b} on {lo} .. {hi}");
+    }
+    let grounds: Vec<f64> = (0..=(2.0 * half) as i32).map(|i| t.ground(a + f64::from(i))).collect();
+    let (hi, lo) = grounds.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(h, l), &g| (h.min(g), l.max(g)));
+    assert!(lo - hi <= 6.0 + 1e-6, "{at}: ground varies {}", lo - hi);
+    for (i, &g) in grounds.iter().enumerate().step_by(5) {
+        let mut y = t.surface;
+        while y < g - 5.0 {
+            assert!(t.wall(a + i as f64, y).is_none(), "{at}: rock at {y} over the column");
+            y += 5.0;
+        }
+    }
+}
+
+/// Each dive is wholly on a screen that can hold one, and the centres run the way the pod goes.
+fn assert_dolphins_fit(world: &World, t: &Terrain, v: &Visit, at: &str) {
+    let Detail::Dolphins { cx } = v.detail else { panic!("{at}: {v:?}") };
+    for x in cx {
+        let holds = |s: &Screen| {
+            let (a, b) = (s.visible.x, s.visible.right());
+            s.visible.w >= 320.0 && x >= a + 138.0 - 1e-6 && x <= b - 138.0 + 1e-6 && (0..=s.visible.w as i32).all(|i| t.ground(a + f64::from(i)) - t.surface >= 150.0)
+        };
+        assert!(surface_screens(world, t).any(holds), "{at}: no screen holds a dive at {x}");
+    }
+    let ordered = cx.windows(2).all(|w| if v.left_to_right { w[0] < w[1] } else { w[0] > w[1] });
+    assert!(ordered, "{at}: {cx:?}, left to right {}", v.left_to_right);
+}
+
 /// Every fixture over 200 real scenes: a slot without a rare visit is the common lane's, each rare kind comes at
 /// most once and where it fits, and nothing meets but with a lying bottle.
 #[test]
@@ -346,6 +402,7 @@ fn a_rare_kind_replaces_only_its_own_slot_and_only_where_it_fits() {
     for name in fixtures::scene_worlds() {
         let world = world_of(name);
         let mut kinds = Vec::new();
+        let mut anchors = std::collections::BTreeSet::new();
         for seed in 0..200u64 {
             let s = new_scene(&world, seed, 0);
             let (t, visits, at) = (&s.terrain, &s.scene.visits, format!("{name} s{seed}"));
@@ -369,18 +426,28 @@ fn a_rare_kind_replaces_only_its_own_slot_and_only_where_it_fits() {
                 match v.kind {
                     Manta | Swordfish => assert_crossing_fits(&world, t, v, &at),
                     Bottle => assert_bottle_fits(&world, t, &s.scene, v, &at),
+                    Boat => {
+                        assert_boat_fits(&world, t, &s.scene, v, &at);
+                        anchors.insert(matches!(v.detail, Detail::Boat { anchor: Some(_) }));
+                    }
+                    Dolphins => assert_dolphins_fit(&world, t, v, &at),
                     Whale | Turtle => {}
                 }
             }
         }
         let must: &[VisitorKind] = match name {
-            "docked" | "row3" | "wide-right" => &[Manta, Swordfish, Bottle],
-            "mobile" => &[Bottle],
+            "docked" | "row3" | "wide-right" => &[Manta, Swordfish, Bottle, Boat, Dolphins],
+            "mobile" => &[Bottle, Boat, Dolphins],
             _ => &[],
         };
         assert!(must.iter().all(|k| kinds.contains(k)), "{name}: only {kinds:?}");
         if name == "small" {
-            assert!(!kinds.contains(&Manta) && !kinds.contains(&Swordfish), "{name}: {kinds:?}");
+            assert!(!kinds.contains(&Manta) && !kinds.contains(&Swordfish) && !kinds.contains(&Boat), "{name}: {kinds:?}");
+        }
+        assert_eq!(kinds.contains(&Boat), name != "small", "{name}: {kinds:?}");
+        assert_eq!(kinds.contains(&Dolphins), !["tiny", "small", "lowres"].contains(&name), "{name}: {kinds:?}");
+        if name == "docked" {
+            assert_eq!(anchors.len(), 2, "boats with and without an anchor: {anchors:?}");
         }
     }
 }
@@ -396,7 +463,7 @@ fn seed_7_has_no_rare_visit_on_any_fixture() {
 
 #[test]
 fn the_cuts_and_their_shares_are_the_spec_s() {
-    let cuts = [(0.0, Some(Manta)), (0.0899, Some(Manta)), (0.09, None), (0.3099, None), (0.31, Some(Bottle)), (0.3499, Some(Bottle)), (0.35, None), (0.36, Some(Swordfish)), (0.3699, Some(Swordfish)), (0.37, None), (0.999, None)];
+    let cuts = [(0.0, Some(Manta)), (0.0899, Some(Manta)), (0.09, Some(Dolphins)), (0.1799, Some(Dolphins)), (0.18, Some(Boat)), (0.2699, Some(Boat)), (0.27, None), (0.3099, None), (0.31, Some(Bottle)), (0.3499, Some(Bottle)), (0.35, None), (0.36, Some(Swordfish)), (0.3699, Some(Swordfish)), (0.37, None), (0.999, None)];
     for (roll, kind) in cuts {
         assert_eq!(rare_kind(roll), kind, "roll {roll}");
     }
@@ -407,7 +474,7 @@ fn the_cuts_and_their_shares_are_the_spec_s() {
             std::array::from_fn::<f64, 5, _>(|_| rng.f64())
         })
         .collect();
-    for (kind, weight, slack) in [(Manta, 0.09, 0.008), (Bottle, 0.04, 0.005), (Swordfish, 0.01, 0.003)] {
+    for (kind, weight, slack) in [(Manta, 0.09, 0.008), (Dolphins, 0.09, 0.008), (Boat, 0.09, 0.008), (Bottle, 0.04, 0.005), (Swordfish, 0.01, 0.003)] {
         let share = rolls.iter().filter(|&&r| rare_kind(r) == Some(kind)).count() as f64 / rolls.len() as f64;
         assert!((share - weight).abs() < slack, "{kind:?}: {share}");
     }
@@ -470,5 +537,198 @@ fn every_kind_can_be_forced_to_any_point_at_any_time() {
         assert_eq!(VisitorKind::parse(kind.name()), Some(kind));
     }
     let small = world_of("small");
-    assert!(Sim::with_forced_visit(small, 3, 0, Manta, 0.5).is_none());
+    for kind in [Manta, Boat, Dolphins] {
+        assert!(Sim::with_forced_visit(small.clone(), 3, 0, kind, 0.5).is_none(), "{kind:?}");
+    }
+}
+
+/// The boat visits of 200 docked scenes, and each of them the other way round (the anchor's column is free either way).
+fn docked_boats() -> Vec<(std::sync::Arc<Terrain>, Visit)> {
+    let world = world_of("docked");
+    let mut out = Vec::new();
+    for seed in 0..200u64 {
+        let (t, scene) = scene_of(&world, seed);
+        out.extend(scene.visits.iter().filter(|v| v.kind == Boat).map(|v| (t.clone(), v.clone())));
+    }
+    out
+}
+
+#[test]
+fn the_boat_runs_one_way_and_stops_only_to_anchor() {
+    let boats = docked_boats();
+    let mut seen = std::collections::BTreeSet::new();
+    for (t, v) in &boats {
+        let Detail::Boat { anchor } = v.detail else { panic!("{v:?}") };
+        seen.insert((anchor.is_some(), v.left_to_right));
+        let n = v.steps(t);
+        let at = |k: u64| boat_at(v, t, v.start_step + k).unwrap();
+        assert!(boat_at(v, t, v.start_step - 1).is_none() && boat_at(v, t, v.start_step + n + 1).is_none());
+        assert!(visitor_at(v, t, v.start_step).is_none() && bottle_at(v, t, v.start_step).is_none());
+        // Hull and shade, which reaches 0.42 x 300 mm further right, are outside at both ends.
+        for x in [at(0).x, at(n).x] {
+            assert!(x + 80.0 + 126.0 <= t.x_min || x - 80.0 >= t.x_max - 1e-6, "{v:?}: {x} in the tank at an end");
+        }
+        let sign = if v.left_to_right { 1.0 } else { -1.0 };
+        let (mut last, mut stopped, mut lain) = (at(0), 0u64, 0u64);
+        for k in 1..=n {
+            let b = at(k);
+            let dx = sign * (b.x - last.x);
+            assert!((0.0..=40.0 * DT + 1e-9).contains(&dx), "{v:?}: moves {dx} at {k}");
+            // Braking and pulling away are even: the speed never jumps.
+            if k < n - 1 && k > 1 {
+                let before = sign * (last.x - at(k - 2).x);
+                assert!((dx - before).abs() <= 20.0 * DT * DT + 1e-9, "{v:?}: speed jumps at {k}");
+            }
+            if let (Some(p), Some(q)) = (last.anchor, b.anchor) {
+                assert!((p.y - q.y).abs() <= 2.0 + 1e-9 && p.x == q.x, "{v:?}: the anchor jumps at {k}");
+            }
+            if dx == 0.0 {
+                stopped += 1;
+                assert!(anchor.is_some(), "{v:?}: stops without an anchor");
+            }
+            if let Some(p) = b.anchor {
+                let a = anchor.unwrap();
+                assert!(dx.abs() < 1e-9 && p.x == a.x && (b.x + sign * 72.0 - a.x).abs() < 1e-9, "{v:?} at {k}: {b:?}");
+                if last.anchor.is_none() {
+                    assert!(p.y - t.surface <= 2.0 + 1e-9, "{v:?}: the anchor appears at {}", p.y);
+                }
+            } else if let Some(p) = last.anchor {
+                assert!((p.y - t.surface).abs() < 1e-9, "{v:?}: the anchor vanishes at {}", p.y);
+            }
+            if let Some(landed) = b.landed {
+                let a = anchor.unwrap();
+                let low = t.ground_range(a.x - 10.0, a.x + 10.0).unwrap().1;
+                assert!(landed == lain && (b.anchor.unwrap().y - low).abs() < 1e-9, "{v:?}: {b:?}, ground {low}");
+                lain += 1;
+            }
+            last = b;
+        }
+        match anchor {
+            Some(a) => assert!(lain == a.stay && stopped > a.stay, "{v:?}: lay {lain}, stood {stopped}"),
+            None => assert_eq!((lain, stopped), (0, 0)),
+        }
+    }
+    assert_eq!(seen.len(), 4, "with and without an anchor, both ways: {seen:?}");
+}
+
+#[test]
+fn the_anchor_keeps_clear_of_an_earlier_bottle() {
+    let world = world_of("docked");
+    let mut tried = 0;
+    for seed in 0..10u64 {
+        let (t, scene) = scene_of(&world, seed);
+        for ltr in [true, false] {
+            for roll in [0.0, 0.3, 0.7] {
+                let boat = |earlier: &[Visit]| rare_visit(&world, &t, &scene, earlier, Boat, ltr, 0.5, [0.0, roll, 0.5]).and_then(|v| match v.detail {
+                    Detail::Boat { anchor } => anchor.map(|a| a.x),
+                    _ => None,
+                });
+                let Some(free) = boat(&[]) else { continue };
+                let bottle = Visit { kind: Bottle, start_step: 0, y: t.surface, left_to_right: ltr, bob: 0.0, detail: Detail::Bottle { x: free + 5.0 } };
+                if let Some(x) = boat(&[bottle]) {
+                    assert!((x - free - 5.0).abs() >= 40.0, "s{seed}: anchor at {x}, bottle at {}", free + 5.0);
+                    tried += 1;
+                }
+            }
+        }
+    }
+    assert!(tried > 20, "{tried}");
+}
+
+#[test]
+fn the_dolphins_dive_loop_and_leave_without_a_jump_clear_of_rock() {
+    let mut seen = std::collections::BTreeSet::new();
+    for name in ["docked", "row3", "wide-right", "mobile"] {
+        let world = world_of(name);
+        for seed in 0..200u64 {
+            let (t, scene) = scene_of(&world, seed);
+            let Some(v) = scene.visits.iter().find(|v| v.kind == Dolphins) else { continue };
+            seen.insert(v.left_to_right);
+            let sign = if v.left_to_right { 1.0 } else { -1.0 };
+            let Detail::Dolphins { cx } = v.detail else { panic!("{v:?}") };
+            let mut deepest: f64 = 0.0;
+            let mut paths = [Vec::new(), Vec::new(), Vec::new()];
+            for k in 0..=v.steps(&t) {
+                for (i, path) in paths.iter_mut().enumerate() {
+                    if let Some(d) = dolphin_at(v, &t, v.start_step + k, i) {
+                        path.push((k, d));
+                    }
+                }
+            }
+            assert!(dolphin_at(v, &t, v.start_step, 3).is_none() && dolphin_at(v, &t, v.start_step - 1, 0).is_none());
+            for (i, path) in paths.iter().enumerate() {
+                let dives: Vec<&[(u64, DolphinAt)]> = path.chunk_by(|a, b| a.0 + 1 == b.0).collect();
+                assert_eq!(dives.len(), 3, "{name} s{seed}");
+                for (n, dive) in dives.into_iter().enumerate() {
+                    assert_eq!(dive[0].0, 195 * n as u64 + 18 * i as u64, "{name} s{seed}: dive {n} of {i}");
+                    // Nose and tail, 34 mm from the middle.
+                    let ends = |d: &DolphinAt| {
+                        let along = V2::new(sign * d.heading.cos(), d.heading.sin()) * 34.0;
+                        [d.pos + along, d.pos - along]
+                    };
+                    for d in [&dive[0].1, &dive[dive.len() - 1].1] {
+                        assert!(ends(d).iter().all(|p| p.y <= t.surface + 1e-6), "{name} s{seed}: ends under water {d:?}");
+                    }
+                    let screen = surface_screens(&world, &t).find(|s| cx[n] > s.visible.x && cx[n] < s.visible.right()).unwrap();
+                    let mut turned = 0.0;
+                    for w in dive.windows(3) {
+                        let step = w[2].1.pos - w[1].1.pos;
+                        assert!(step.x.hypot(step.y) <= 5.0 + 1e-9, "{name} s{seed}: jumps {step:?}");
+                        // The way it went over two steps is the way it pointed between them.
+                        let went = w[2].1.pos - w[0].1.pos;
+                        let off = (went.y.atan2(sign * went.x) - w[1].1.heading + 3.0 * std::f64::consts::PI) % std::f64::consts::TAU - std::f64::consts::PI;
+                        assert!(off.abs() < 0.07 && w[1].1.heading.abs() <= std::f64::consts::PI, "{name} s{seed}: heading off by {off}");
+                        let turn = (w[2].1.heading - w[1].1.heading + 3.0 * std::f64::consts::PI) % std::f64::consts::TAU - std::f64::consts::PI;
+                        assert!(turn <= 1e-9, "{name} s{seed}: turns nose down");
+                        turned -= turn;
+                    }
+                    assert!((turned.to_degrees() - 470.0).abs() < 8.0, "{name} s{seed}: turned {}", turned.to_degrees());
+                    for (_, d) in dive {
+                        deepest = deepest.max(d.pos.y - t.surface);
+                        for i in 0..16 {
+                            let (s, c) = (f64::from(i) * std::f64::consts::TAU / 16.0).sin_cos();
+                            let p = d.pos + V2::new(c, s) * 38.0;
+                            assert!(t.wall(p.x, p.y).is_none() && p.y < t.ground(p.x), "{name} s{seed}: in rock or sand at {p:?}");
+                        }
+                        for p in ends(d).into_iter().filter(|p| p.y > t.surface) {
+                            assert!(p.x >= screen.visible.x && p.x <= screen.visible.right(), "{name} s{seed}: off its screen at {p:?}");
+                        }
+                    }
+                }
+            }
+            assert!((deepest - 124.0).abs() < 0.2, "{name} s{seed}: deepest {deepest}");
+            // The other way is the same dive mirrored round its centre.
+            let mut other = v.clone();
+            other.left_to_right = !v.left_to_right;
+            for &(k, d) in paths[0].iter().step_by(7) {
+                let m = dolphin_at(&other, &t, v.start_step + k, 0).unwrap();
+                let c = cx[(k / 195) as usize];
+                assert!((m.pos.x + d.pos.x - 2.0 * c).abs() < 1e-9 && m.pos.y == d.pos.y && m.heading == d.heading);
+            }
+            let last = paths[2].last().unwrap().0;
+            assert_eq!(v.steps(&t), last + 75, "{name} s{seed}: the visit ends with the last bubble");
+        }
+    }
+    assert_eq!(seen.len(), 2);
+}
+
+/// No fixture has a screen wide enough for a dive and too shallow for one, so: tanks of every height.
+#[test]
+fn dolphins_need_150_mm_of_water_under_the_surface() {
+    let (mut dived, mut refused) = (0, 0);
+    for h in (150..=320).step_by(10) {
+        let world = sized_world(1000.0, f64::from(h), 2000);
+        for seed in 0..5u64 {
+            let (t, scene) = scene_of(&world, seed);
+            let water = highest(&t) - t.surface;
+            match forced(&world, &t, &scene, Dolphins, 0.5, 0) {
+                Some(_) => {
+                    assert!(water >= 150.0, "h {h} s{seed}: dolphins in {water} mm of water");
+                    dived += 1;
+                }
+                None => refused += 1,
+            }
+        }
+    }
+    assert!(dived > 0 && refused > 0, "{dived} dived, {refused} refused");
 }
