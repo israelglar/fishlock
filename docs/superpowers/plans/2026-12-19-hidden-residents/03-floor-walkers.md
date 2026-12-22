@@ -6,7 +6,7 @@ Spec sections: 2.1 (flounder), 2.2 (octopus), 2.6 (hermit crab), 3 (rendering), 
 `git show 62da569:docs/superpowers/plans/2026-12-19-hidden-residents/03-floor-walkers.md`. Its tasks 1-5 were built before the build moved to
 Maestro's engine. This file replaces it.
 
-## Decisions taken in this phase (task 7 copies them to `00-index.md`, "Phase 03 deviations")
+## Decisions taken in this phase (also in `00-index.md`, "Phase 03 deviations")
 
 - **Dedup in the callers, not in `slots`.** `place::distinct` is applied to the flounder's and the hermit's slots.
   `FloorPlan::slots` also feeds pieces, reef and bottom animals: changing it would change the old tank and break
@@ -14,14 +14,15 @@ Maestro's engine. This file replaces it.
 - **Glide:** 90 mm/s on average, at least 2 s, eased, 18 mm high at its middle (spec: 3 s flat). The second puff bursts on
   landing and lasts 1.2 s more. The longest takes about 7 s in all, inside the 30 s kept free at the segment's end.
 - **The shell swap cannot be drawn as planned:** phase 01 parks the hermit on the very point where the spare lies. So
-  the spare starts `SPARE_SIDE` (7.5 mm, 5 cells) beyond `spare_x`, away from the walking zone. The hermit stops at
+  the spare starts `SPARE_SIDE` (11.8 mm) beyond `spare_x`, away from the walking zone. The hermit stops at
   `spare_x`, leaves its shell there, crosses naked to the spare (2 s), then walks back past the old one. From then on
-  the old shell lies at `spare_x`, as the spec says. `SPARE_INSET` grows from 8 to 12 mm so the spare stays in the
-  claimed range; the zone's other end keeps 8 mm (`END_INSET`).
-- **Coat:** its own colour while over the den's piece, not just for 1.5 s (reddish brown suits the hull and the chest;
-  sand colour there would stand out), sand from the piece's edge, rock from 10 mm before the flank. Each change is 3
-  steps of 20 (2 s).
-- **Out of the den:** it shows from the top down over the first 1.5 s and goes back the same way. The spec had no
+  the old shell lies at `spare_x`, as the spec says. `SPARE_INSET` grows from 8 to 17.5 mm so the whole
+  shell stays in the claimed range; the zone's other end keeps 8 mm (`END_INSET`), which leaves 28.5 mm to walk in.
+- **Coat:** its own colour while against the den's piece, not just for 1.5 s (reddish brown suits the hull and the chest;
+  sand colour there would stand out), sand from where the piece leaves the sand (`Crawl::sand_x`), rock from 10 mm before
+  the flank. For the chest that is the footprint's edge; for the wreck 40 mm from its centre at the bow (`BOW.0`) and
+  110 mm at the stern (`STERN`), because the footprint reaches 140 mm. Each change is 3 steps of 20 (2 s).
+- **Out of the den:** it pours out arms first over the first 1.5 s, from under the lid or the hole's rim, and goes back the same way. The spec had no
   entrance, so the whole animal popped into view.
 - **Eyes are 2 x 2** (rim round a low pupil) for the flounder, the crack and the hole. Tried on renders: 2 x 1 on the sand
   reads as notches in the skyline, and "1 cell, pale with a dark pupil" cannot be drawn.

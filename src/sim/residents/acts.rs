@@ -3,7 +3,7 @@
 use super::super::STEP_HZ;
 use super::place::SWAP_SECS;
 use super::timeline::{walk_at, Walk};
-use super::{Crawl, Flounder, Hermit};
+use super::{Crawl, Flounder, Hermit, Leg};
 use crate::geom::V2;
 use crate::noise::smoothstep;
 
@@ -101,7 +101,7 @@ impl Hermit {
     }
 }
 
-/// The octopus's coats: its own near the den and over the den's piece, the sand's, the rock's.
+/// The octopus's coats: its own in the den and against the den's piece, the sand's, the rock's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coat {
     Own,
@@ -127,21 +127,29 @@ pub struct CrawlAt {
 }
 
 impl Crawl {
+    /// The step at which `leg`, along the den's piece, passes `sand_x`.
+    fn on_sand(&self, leg: &Leg) -> u64 {
+        let d = leg.to.x - leg.from.x;
+        let t = if d == 0.0 { 1.0 } else { ((self.sand_x - leg.from.x) / d).clamp(0.0, 1.0) };
+        leg.start_step + (t * leg.end_step.saturating_sub(leg.start_step) as f64).round() as u64
+    }
+
     /// None outside the crawl (then the octopus is in its den).
     pub fn at(&self, step: u64) -> Option<CrawlAt> {
         // Down, along the piece, to the rock, the pause, back to the piece, along it, up (`place::crawl`).
-        let [down, _, over, _, back, _, up] = self.legs.as_slice() else { return None };
+        let [down, along, over, _, back, home, up] = self.legs.as_slice() else { return None };
         if step < down.start_step || step >= up.end_step {
             return None;
         }
         let Walk { pos, dir, walking } = walk_at(&self.legs, step)?;
         let k = (step - down.start_step + 1).min(up.end_step - step);
         let near = (ROCK_NEAR / super::place::CRAWL_SPEED * STEP_HZ as f64) as u64;
+        // On open sand from where the piece leaves it (`sand_x`), which the hull does well inside its footprint.
         let changes = [
-            (over.start_step, Coat::Own, Coat::Sand),
+            (self.on_sand(along), Coat::Own, Coat::Sand),
             (over.end_step.saturating_sub(near), Coat::Sand, Coat::Rock),
             (back.start_step + near, Coat::Rock, Coat::Sand),
-            (back.end_step, Coat::Sand, Coat::Own),
+            (self.on_sand(home), Coat::Sand, Coat::Own),
         ];
         let coat = changes.iter().rev().find(|c| step >= c.0).map_or((Coat::Own, Coat::Own, 3), |&(s, a, b)| (a, b, ((step - s) / COAT_STEP + 1).min(3) as u8));
         let climbing = step < down.end_step || step >= up.start_step;
@@ -151,7 +159,7 @@ impl Crawl {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Leg, Move};
+    use super::super::Move;
     use super::*;
 
     #[test]
@@ -222,7 +230,7 @@ mod tests {
             legs.push(if a == b { Leg::pause(s, a, 300) } else { Leg::walk(s, a, b, 6.0) });
         }
         let (over, back, up) = (legs[2], legs[4], legs[6]);
-        let c = Crawl { exit, target_x: rock.x, legs };
+        let c = Crawl { exit, sand_x: edge.x, target_x: rock.x, legs };
         let coat = |s: u64| c.at(s).map(|a| a.coat);
         assert_eq!((coat(749), coat(up.end_step)), (None, None));
         assert_eq!(coat(over.start_step - 1), Some((Coat::Own, Coat::Own, 3)));
@@ -231,6 +239,12 @@ mod tests {
         assert_eq!(coat(back.start_step), Some((Coat::Sand, Coat::Rock, 3)));
         assert_eq!(coat(back.start_step + 50), Some((Coat::Rock, Coat::Sand, 1)));
         assert_eq!(coat(up.end_step - 1), Some((Coat::Sand, Coat::Own, 3)));
+        // A piece that leaves the sand halfway to its edge, as the wreck's bow does: the coat turns there, both ways.
+        let bow = Crawl { sand_x: 115.0, ..c.clone() };
+        let coat = |s: u64| bow.at(s).map(|a| a.coat);
+        let (out, home) = (over.start_step - 75, back.end_step + 75);
+        assert_eq!([out - 1, out, out + 40, over.start_step].map(coat), [(Coat::Own, 3), (Coat::Sand, 1), (Coat::Sand, 3), (Coat::Sand, 3)].map(|(to, t)| Some((Coat::Own, to, t))));
+        assert_eq!([home - 1, home, home + 40].map(coat), [(Coat::Rock, Coat::Sand, 3), (Coat::Sand, Coat::Own, 1), (Coat::Sand, Coat::Own, 3)].map(Some));
         // It slides out of the den and back in, and only climbs on the den's face.
         let at = |s: u64| c.at(s).unwrap();
         assert!(at(750).out < 0.03 && at(794).out == 1.0 && at(up.end_step - 1).out < 0.03 && at(up.end_step - 45).out == 1.0);

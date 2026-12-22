@@ -10,6 +10,24 @@
 
 ## Handover (newest first)
 
+### Phase 03 (2026-12-22) → phase 04
+
+- What exists now: the flounder, the hermit crab and the octopus draw (`src/render/pixel/residents/{flounder,hermit,octopus}.rs`,
+  tests in `floor_tests.rs`). What each one does at a step is a pure function of its plan in `src/sim/residents/acts.rs`.
+  `fishlock residents` prints when glides, swaps and crawls happen.
+- Closing fix: the octopus was red on open sand beside the wreck. Its coat now turns where the drawn hull leaves the
+  sand (`Crawl::sand_x`, hashed), at the bow and the stern.
+- Deviations: `00-index.md` "Phase 03 deviations".
+- Open, needs Israel: the cost gate. The three kinds are not in `DRAWN` (`tests/cost.rs`), because docked seed 10 is over the
+  8% limit on a screen without any of them: the old tank does that alone (numbers in FACTS). Proposal: judge a resident
+  only on the screen where it draws, and treat the tank's own excess as separate work. Not installed until he answers.
+- Open, his taste: a crawl nearly always starts 25 s into a scene, which is predictable. Picking one of the fitting gaps
+  at random is a few lines in `place::fit_crawl`.
+- Still not drawn: cleaner station and baby fish (phase 04), so a tank can show fewer residents than it picked.
+- Where to look: `~/.cache/fishlock-renders/residents-03/` (crops per creature, noon and night; the wreck-crawl crops there
+  predate the coat fix) and `residents-03-close/` (`c.png` / `e.png`: docked seed 14 before / after the fix; `d.png` /
+  `f.png`: the stern, seed 54). Commands to render them: README "Hidden residents".
+
 ### Phase 02 (2026-12-19) → phase 03
 
 - What exists now: the chest lid (`src/render/pixel/residents/lid.rs`) and the bubble ring (`ring.rs`) draw; the 11:11

@@ -96,6 +96,24 @@ Details in `02-lid-ring.md` "Decisions".
 - Neither the lid bubble nor the ring checks cliff walls (sim bubbles pop inside one); not measured, judged rare.
 - The ring is drawn during 11:11 (it is not a piece detail); the lid and its bubble are not.
 
+## Phase 03 deviations from the spec
+
+Reasons are in `03-floor-walkers.md` "Decisions".
+
+- Repeated x from `FloorPlan::slots` are dropped in the flounder's and the hermit's draws (`place::distinct`), not in
+  `slots`: that also feeds the old tank.
+- Flounder glide: 90 mm/s on average, at least 2 s, 18 mm high (spec: 3 s flat). A puff at lift-off and one at landing.
+- Hermit: the new shell lies `SPARE_SIDE` (11.8 mm) beyond `spare_x`, away from the walking zone; the old one stays at
+  `spare_x`. `SPARE_INSET` is 17.5 mm (was 8), so the walking zone is 28.5 mm wide.
+- Octopus coat: its own while against the den's piece, sand from where the piece leaves the sand (`Crawl::sand_x`: the
+  chest's edge; the wreck 40 mm from its centre at the bow, 110 mm at the stern, times its scale), rock from 10 mm
+  before the flank.
+- Octopus out of the den: arms first over 1.5 s, and back the same way. The spec had no entrance.
+- Eyes are 2 x 2 for the flounder and the peeking octopus; the chest's lid is raised two rows over a peek, not one.
+- During 11:11 the chest peek is not drawn; the wreck peek and the crawl are.
+- A crawl may pass in front of the hermit, a buried flounder or the crab. It nearly always starts 25 s into the scene.
+- Cost gate: `DRAWN` in `tests/cost.rs` does not hold the three kinds yet; waits for Israel (phase file, "Open").
+
 ## Ground rules (every task)
 
 - **Displays:** free to run: `cargo build|test`, `render-png`, `state-hash`, `monitors`, `smoke`. **Never** run

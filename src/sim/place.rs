@@ -379,7 +379,7 @@ fn bottom_slot(plan: &mut FloorPlan, rng: &mut Rng, fronts: &[(f64, f64)], taken
 
 /// The part of a wreck under its bow, where the hull leaves the sand: the mockup's eels stand
 /// there. mm from the footprint's centre at scale 1, towards the bow (drawn to the right unless flipped).
-const BOW: (f64, f64) = (40.0, 125.0);
+pub(super) const BOW: (f64, f64) = (40.0, 125.0);
 
 /// Eel colony then crab path, before the big pieces when there are any (never the chest). Both
 /// are optional so a small floor can give them up for the anemone.

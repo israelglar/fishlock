@@ -7,9 +7,9 @@ use crate::calendar::Window;
 use crate::geom::{RectMm, V2};
 use crate::rng::{mix, Rng};
 use crate::sim::floor_plan::FloorPlan;
-use crate::sim::place::open_ground;
+use crate::sim::place::{open_ground, BOW};
 use crate::sim::reef::SAND_SKIRT;
-use crate::sim::{Boulder, Fish, PieceKind, Plant, PlantKind, Scene, Species, SEGMENT_STEPS};
+use crate::sim::{Boulder, Fish, Piece, PieceKind, Plant, PlantKind, Scene, Species, SEGMENT_STEPS};
 use crate::terrain::Terrain;
 use crate::world::{World, ART_MM};
 
@@ -67,6 +67,9 @@ const MAX_LEGS: usize = 300;
 /// local cell (-4.7, -12.8), the anchor 2 rows under the ground). The chest's crack is this far above the ground.
 const WRECK_HOLE: (f64, f64) = (-7.0, 16.0);
 const CHEST_DEN_UP: f64 = 24.0;
+/// Where the wreck's hull leaves the sand at the stern, mm from the footprint's centre at scale 1 (`BOW.0` at the bow).
+/// The footprint (140 mm each way) reaches well past both.
+pub(super) const STERN: f64 = 110.0;
 const CRAWL_CHANCE: f64 = 0.5;
 pub(super) const CRAWL_SPEED: f64 = 6.0;
 pub(super) const CRAWL_REACH: (f64, f64) = (40.0, 180.0);
@@ -458,6 +461,20 @@ fn octopus(cx: &Ctx, claims: &Claims) -> Option<(Placed, Claims)> {
     Some((Placed::Octopus(Octopus { den, peeks, crawl }), claim))
 }
 
+/// Where `piece` leaves the sand on its side `dir` (-1 or 1), mm: the wreck's bow hangs over open sand and its stern ends
+/// short of the footprint; the chest stands on all of its own.
+fn sand_edge(piece: &Piece, dir: f64) -> f64 {
+    let (a, b) = piece.span();
+    match piece.kind {
+        PieceKind::Wreck => {
+            let to_bow = (dir > 0.0) != piece.flip;
+            piece.x + dir * piece.scale * if to_bow { BOW.0 } else { STERN }
+        }
+        _ if dir < 0.0 => a,
+        _ => b,
+    }
+}
+
 /// The crawl from the den to the nearest rock 40-180 mm beyond either end of the den's piece and back, its legs
 /// starting at step 0; None when no rock qualifies or it would last over 150 s.
 fn crawl(cx: &Ctx, den: Den, pause: u64) -> Option<Crawl> {
@@ -512,7 +529,7 @@ fn crawl(cx: &Ctx, den: Den, pause: u64) -> Option<Crawl> {
         at = l.end_step;
         legs.push(l);
     }
-    (at <= steps(CRAWL_MAX_SECS)).then_some(Crawl { exit, target_x: flank, legs })
+    (at <= steps(CRAWL_MAX_SECS)).then_some(Crawl { exit, sand_x: sand_edge(piece, (edge - exit.x).signum()), target_x: flank, legs })
 }
 
 /// Moves a crawl (legs from step 0) into the first gap between peeks (or before the first, or after the last) that is

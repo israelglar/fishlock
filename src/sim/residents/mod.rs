@@ -114,10 +114,12 @@ pub struct Octopus {
     pub crawl: Option<Crawl>,
 }
 
-/// Den, down to `exit` on the ground, along the ground to the rock's flank at `target_x`, a pause, and back.
+/// Den, down to `exit` on the ground, along the ground to the rock's flank at `target_x`, a pause, and back. The den's
+/// piece leaves the sand at `sand_x`, between `exit` and the piece's edge: beyond it the octopus is on open sand.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Crawl {
     pub exit: V2,
+    pub sand_x: f64,
     pub target_x: f64,
     pub legs: Vec<Leg>,
 }
@@ -276,6 +278,7 @@ impl Residents {
                     fnv(h, 1);
                     f(h, c.exit.x);
                     f(h, c.exit.y);
+                    f(h, c.sand_x);
                     f(h, c.target_x);
                     hash_legs(h, &c.legs);
                 }

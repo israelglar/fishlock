@@ -1,8 +1,10 @@
 //! Picker, placement, timeline and hash tests (spec 7).
-use super::place::{self, distinct, Ctx, CRAWL_MAX_SECS, CRAWL_REACH, ROOT_CLEAR, SPARE_INSET, SPARE_ROOM, SPOT, SPOT_FAR, SPOT_NEAR, SPOT_VAR, VENT_CLEAR};
+use super::place::{self, distinct, Ctx, CRAWL_MAX_SECS, CRAWL_REACH, ROOT_CLEAR, SPARE_INSET, SPARE_ROOM, SPOT, SPOT_FAR, SPOT_NEAR, SPOT_VAR, STERN, VENT_CLEAR};
+use super::acts::Coat;
 use super::*;
 use crate::calendar::{days_from_civil, LocalClock, MonthDay, DAY};
 use crate::fixtures;
+use crate::sim::place::BOW;
 use crate::sim::testkit::world_of;
 use crate::sim::{new_scene_picked, PieceKind, PlantKind, State, SEGMENT_STEPS, STEP_HZ};
 
@@ -12,7 +14,7 @@ fn full() -> Residents {
     let leg = Leg { start_step: 5, end_step: 9, from: V2::new(1.0, 2.0), to: V2::new(3.0, 4.0) };
     Residents {
         flounder: Some(Flounder { spots: vec![10.0, 80.0], moves: vec![Move { start_step: 700, from: 0, to: 1 }] }),
-        octopus: Some(Octopus { den: Den::Wreck(0), peeks: vec![w(800)], crawl: Some(Crawl { exit: V2::new(5.0, 6.0), target_x: 7.0, legs: vec![leg] }) }),
+        octopus: Some(Octopus { den: Den::Wreck(0), peeks: vec![w(800)], crawl: Some(Crawl { exit: V2::new(5.0, 6.0), sand_x: 6.5, target_x: 7.0, legs: vec![leg] }) }),
         starfish: Some(Starfish { boulder: 1, from_left: true }),
         seahorses: Some(Seahorses { plant: 2, at: 0.5, turns: vec![w(900)] }),
         lid: Some(Lid { piece: 1, burps: vec![w(1000)] }),
@@ -55,6 +57,7 @@ fn the_hash_covers_every_resident_field() {
         ("octopus.crawl", |r| r.octopus.as_mut().unwrap().crawl = None),
         ("octopus.crawl.exit.x", |r| r.octopus.as_mut().unwrap().crawl.as_mut().unwrap().exit.x += 1.0),
         ("octopus.crawl.exit.y", |r| r.octopus.as_mut().unwrap().crawl.as_mut().unwrap().exit.y += 1.0),
+        ("octopus.crawl.sand_x", |r| r.octopus.as_mut().unwrap().crawl.as_mut().unwrap().sand_x += 1.0),
         ("octopus.crawl.target_x", |r| r.octopus.as_mut().unwrap().crawl.as_mut().unwrap().target_x += 1.0),
         ("octopus.crawl.leg.start", |r| r.octopus.as_mut().unwrap().crawl.as_mut().unwrap().legs[0].start_step += 1),
         ("octopus.crawl.leg.end", |r| r.octopus.as_mut().unwrap().crawl.as_mut().unwrap().legs[0].end_step += 1),
@@ -577,6 +580,34 @@ fn the_octopus_crawl_fits_its_gap_and_comes_home() {
         assert!(s.terrain.cliffs().iter().all(|k| k.x <= lo || k.x >= hi), "{name}: crawl crosses a cliff");
     }
     assert!(crawls >= 3, "only {crawls} crawls");
+}
+
+/// Open sand starts where the drawn hull leaves it, well inside the footprint: under the bow and past the stern the
+/// octopus wears the sand's coat (or the rock's), out and back, and its own against the hull.
+#[test]
+fn the_octopus_wears_the_sands_coat_under_the_wrecks_bow() {
+    // The change takes 2 s, 12 mm of the crawl.
+    const CHANGE: f64 = 12.5;
+    let (mut bows, mut sterns) = (0, 0);
+    for (name, _, s) in with_kind(ResidentKind::Octopus) {
+        let o = s.scene.residents.octopus.as_ref().unwrap();
+        let (Den::Wreck(i), Some(c)) = (o.den, &o.crawl) else { continue };
+        let p = s.scene.pieces[i];
+        let bow = (c.target_x > p.x) != p.flip;
+        *(if bow { &mut bows } else { &mut sterns }) += 1;
+        let sand = p.scale * if bow { BOW.0 } else { STERN };
+        for step in c.legs[0].end_step..c.legs[6].start_step {
+            let a = c.at(step).unwrap();
+            let (d, back) = ((a.pos.x - p.x).abs(), step >= c.legs[4].start_step);
+            let (_, coat, thirds) = a.coat;
+            if d > sand + if back { 0.5 } else { CHANGE } {
+                assert!(coat != Coat::Own && (coat == Coat::Rock || back || thirds == 3), "{name} step {step}: {:?} {d:.1} mm out", a.coat);
+            } else if d < sand - if back { CHANGE } else { 0.5 } {
+                assert_eq!((coat, thirds), (Coat::Own, 3), "{name} step {step}: {d:.1} mm out");
+            }
+        }
+    }
+    assert!(bows > 0 && sterns > 0, "{bows} crawls past a bow, {sterns} past a stern");
 }
 
 #[test]

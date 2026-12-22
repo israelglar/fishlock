@@ -92,8 +92,13 @@ block above with `date = "03-14"`. Find S with the schedule (the heart lasts 11 
 Small creatures and details that are easy to miss. Every scene picks two or three of ten kinds from the ones it can
 hold (flounder, octopus, starfish, seahorses, chest lid, hermit crab, cleaner station, baby fish, ghost light, bubble
 ring). The pick depends only on the tank and the scene seed, never on the date. Each one acts only in short windows, so
-you catch it now and then. So far five draw:
+you catch it now and then. So far eight draw:
 
+- Flounder: buried in the sand to its two eyes; a few times per half hour it lifts off in a puff of sand, glides low to
+  another spot and settles.
+- Octopus: lives in the wreck's hole or under the chest's lid, where its eyes peek out for 40-90 s. In some scenes it
+  crawls once to a rock and back: red against its den, sand-coloured on open sand, rock-coloured at the rock.
+- Hermit crab: walks a short stretch of sand; in some scenes it swaps once into the spare shell lying there.
 - Starfish: crosses the crown of one boulder over the 30 minutes, a little at a time.
 - Seahorses: a pair with their tails round a kelp stem, almost still, one turning now and then.
 - Ghost light: at night (21-04) a pale green glow in one wreck porthole for 15-30 s, with one flicker. Not during 11:11.
@@ -102,12 +107,16 @@ you catch it now and then. So far five draw:
 - Bubble ring: every 3-8 minutes a vent blows a flat ring that rises, widens and sways, and pops under the surface or
   at the top of its screen.
 
-The other five (flounder, octopus, hermit crab, cleaner station, baby fish) are picked and planned but not drawn yet
-(phases 03-04), so a tank shows 0-3 residents for now.
+The cleaner station and the baby fish are picked and planned but not drawn yet (phase 04), so a tank can still show fewer
+residents than it picked.
 `fishlock residents --fixture docked --seed 1` prints what a scene picked and when each one acts. Force kinds with
 `--resident lid --resident ring` (any kind name) on `render-png` and `state-hash`; `--no-residents` gives the
 tank of before the residents. Examples: `fishlock render-png --fixture docked --seed 1 --secs 370 --hour 23 --resident ghost`; the lid open with its
 bubble just out, `--secs 384.6 --resident lid --resident ring`; a ring, `--secs 495.5` with the same flags.
+The floor walkers: `fishlock render-png --fixture docked --seed 10 --resident flounder --resident octopus --resident hermit --secs S`,
+with S 576.5 for the glide (it starts at 575.3), 722.7 for the shell swap (from 720.7), 190 for the peek from the chest
+(from 187.9). The crawl out of the wreck: `--fixture docked --seed 14 --resident octopus --secs S`, from 25: 30 on the hull,
+40 on the sand, 60 at the rock.
 
 Design: `docs/superpowers/specs/2026-12-19-hidden-residents-design.md`.
 
