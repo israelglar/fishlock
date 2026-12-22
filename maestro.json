@@ -1,0 +1,10 @@
+{
+  "branch": "master",
+  "parallel": 3,
+  "rules": "docs/superpowers/BUILD.md",
+  "env": { "PATH": "~/.cargo/bin:$PATH" },
+  "gate": ["cargo test", "cargo test --release --test '*'"],
+  "finish": null,
+  "finishWhen": "plan",
+  "push": "GH_TOKEN=$(gh auth token -u israelglar) git push -q"
+}
