@@ -3,6 +3,7 @@ use super::species::{MAX_SPEED, MIN_SPEED};
 use super::steer::{hold_forces, HIDDEN_AFTER, HIDDEN_BOOST};
 use super::water::Water;
 use super::residents::cleaner;
+use super::visitors::shark_at;
 use super::{Bubble, Fish, State, DT};
 use crate::geom::V2;
 use crate::rng::Rng;
@@ -32,7 +33,7 @@ pub fn step(s: &mut State) {
     let State { terrain, water, fish, eels, crab, rng, scene, local_step, scene_seed, heart: run, cleaning, babies, .. } = s;
     if *local_step % FORCE_DIV == 0 {
         note_hidden(water, fish);
-        hold_forces(terrain, water, fish, *scene_seed, *local_step);
+        hold_forces(terrain, water, fish, *scene_seed, *local_step, shark_at(&scene.visits, terrain, *local_step));
         bottom::step_eels(eels, fish, FORCE_DIV as f64 * DT);
     }
     let step = *local_step;

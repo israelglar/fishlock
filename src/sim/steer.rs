@@ -4,6 +4,7 @@
 
 use super::depth;
 use super::species::MAX_SPEED;
+use super::visitors::fear;
 use super::water::{Water, SLOPE};
 use super::{Fish, Species};
 use crate::geom::{RectMm, V2};
@@ -23,6 +24,10 @@ const COHESION: (f64, f64) = (0.7, 0.9);
 const ALIGN: f64 = 1.2;
 const APART: f64 = 19.5;
 const APART_K: f64 = 4.0;
+/// A school in fear of the shark (`fear` at its centre, 0..=1) pulls together this many times harder on top,
+/// and lets its fish this much closer: a bait ball. Pulled much harder it is a blob.
+const BAIT_PULL: f64 = 3.0;
+const BAIT_PACK: f64 = 0.5;
 /// Loners keep this far from every fish but a clownfish, and shove away at this strength.
 const SPACE: f64 = 45.0;
 const SPACE_K: V2 = V2 { x: 21.0, y: 27.0 };
@@ -89,7 +94,7 @@ fn ground_push(t: &Terrain, p: V2, len: f64) -> V2 {
 }
 
 /// Pair forces inside one school (`g` is all of it).
-fn school(g: &mut [Fish]) {
+fn school(g: &mut [Fish], shark: Option<V2>) {
     let n = g.len();
     if n < 2 {
         g.iter_mut().for_each(|f| f.force = V2::ZERO);
@@ -101,15 +106,18 @@ fn school(g: &mut [Fish]) {
         sp = sp + f.pos;
         sv = sv + f.vel;
     }
+    let k = fear(shark, sp * (1.0 / n as f64));
+    let pull = 1.0 + BAIT_PULL * k;
+    let apart = APART * (1.0 - BAIT_PACK * k);
     for i in 0..n {
         let (p, v) = (g[i].pos, g[i].vel);
         let (mx, my) = ((sp.x - p.x) / m - p.x, (sp.y - p.y) / m - p.y);
-        let mut a = V2::new(mx * COHESION.0, my * COHESION.1) + ((sv - v) * (1.0 / m) - v) * ALIGN;
+        let mut a = V2::new(mx * (COHESION.0 * pull), my * (COHESION.1 * pull)) + ((sv - v) * (1.0 / m) - v) * ALIGN;
         for (j, o) in g.iter().enumerate() {
             let d = o.pos - p;
             let dist = d.len();
-            if j != i && dist < APART && dist > 1e-6 {
-                a = a - d * (APART_K * (APART - dist) / dist);
+            if j != i && dist < apart && dist > 1e-6 {
+                a = a - d * (APART_K * (apart - dist) / dist);
             }
         }
         g[i].force = a;
@@ -167,7 +175,7 @@ fn seek(t: &Terrain, w: &Water, f: &Fish) -> V2 {
 }
 
 /// Recompute every fish's held force.
-pub fn hold_forces(t: &Terrain, w: &Water, fish: &mut [Fish], seed: u64, step: u64) {
+pub fn hold_forces(t: &Terrain, w: &Water, fish: &mut [Fish], seed: u64, step: u64, shark: Option<V2>) {
     let n = fish.len();
     let mut a = 0;
     while a < n {
@@ -177,7 +185,7 @@ pub fn hold_forces(t: &Terrain, w: &Water, fish: &mut [Fish], seed: u64, step: u
             b += 1;
         }
         if id != 0 {
-            school(&mut fish[a..b]);
+            school(&mut fish[a..b], shark);
         } else {
             fish[a].force = space(fish, a);
         }
@@ -218,6 +226,8 @@ pub fn hold_forces(t: &Terrain, w: &Water, fish: &mut [Fish], seed: u64, step: u
 mod tests {
     use super::*;
     use crate::fixtures;
+    use crate::sim::{shark_at, Sim, VisitorKind};
+    use std::sync::Arc;
     use crate::world::World;
 
     fn setup(name: &str) -> (World, Terrain, Water) {
@@ -230,7 +240,7 @@ mod tests {
 
     fn force_on(t: &Terrain, w: &Water, f: Fish) -> V2 {
         let mut v = vec![f];
-        hold_forces(t, w, &mut v, 1, 0);
+        hold_forces(t, w, &mut v, 1, 0, None);
         v[0].force
     }
 
@@ -265,11 +275,100 @@ mod tests {
         let (_, t, w) = setup("docked");
         let mk = |x: f64, y: f64| Fish { school: 1, ..Fish::new(Species::Tetra, V2::new(x, y), V2::new(30.0, 0.0)) };
         let mut close = vec![mk(300.0, 100.0), mk(310.0, 100.0)];
-        hold_forces(&t, &w, &mut close, 1, 0);
+        hold_forces(&t, &w, &mut close, 1, 0, None);
         assert!(close[0].force.x < 0.0 && close[1].force.x > 0.0, "too close: {:?}", close.iter().map(|f| f.force).collect::<Vec<_>>());
         let mut far = vec![mk(300.0, 100.0), mk(380.0, 100.0)];
-        hold_forces(&t, &w, &mut far, 1, 0);
+        hold_forces(&t, &w, &mut far, 1, 0, None);
         assert!(far[0].force.x > 0.0 && far[1].force.x < 0.0, "too far");
+    }
+
+    #[test]
+    fn a_shark_out_of_reach_changes_no_bit_of_any_force() {
+        let (world, t, w) = setup("docked");
+        let fish = Sim::new(world, 1, 300).state.fish;
+        assert!(fish.iter().any(|f| f.school != 0));
+        let forces = |shark| {
+            let mut v = fish.clone();
+            hold_forces(&t, &w, &mut v, 1, 300, shark);
+            v.iter().map(|f| (f.force.x.to_bits(), f.force.y.to_bits())).collect::<Vec<_>>()
+        };
+        // Every fish is under the surface, so this is at least 300 mm from each.
+        assert_eq!(forces(None), forces(Some(V2::new(fish[0].pos.x, t.surface - 300.0))));
+    }
+
+    /// Each school's centre and how far each of its fish is from it, mm.
+    fn schools(fish: &[Fish]) -> Vec<(V2, Vec<f64>)> {
+        fish.chunk_by(|a, b| a.school == b.school)
+            .filter(|g| g[0].school != 0 && g.len() > 1)
+            .map(|g| {
+                let c = g.iter().fold(V2::ZERO, |s, f| s + f.pos) * (1.0 / g.len() as f64);
+                (c, g.iter().map(|f| (f.pos - c).len()).collect())
+            })
+            .collect()
+    }
+
+    /// The rules that hold whatever the schools do: out of the rock, at home, and not out of sight for long.
+    fn assert_fish_are_fine(sim: &Sim, at: &str) {
+        for f in &sim.state.fish {
+            let (p, h) = (f.pos, f.home);
+            assert!(!sim.state.terrain.solid(p.x, p.y), "{at}: in rock: {f:?}");
+            assert!(p.x >= h.x && p.x <= h.right() && p.y >= h.y && p.y <= h.bottom(), "{at}: outside its home: {f:?}");
+            if !matches!(f.species, Species::Clown | Species::Angler) {
+                assert!(f.hidden_steps <= 15 * 30, "{at}: hidden for {} s: {f:?}", f.hidden_steps / 30);
+            }
+        }
+    }
+
+    #[test]
+    fn schools_bunch_into_a_ball_near_the_shark_and_spread_again() {
+        // (sum of distances from the school's centre, samples): with the shark near, and a minute after it.
+        let (mut near, mut after, mut calm) = ((0.0, 0), (0.0, 0), (0.0, 0));
+        let add = |sum: &mut (f64, usize), d: &[f64]| *sum = (sum.0 + d.iter().sum::<f64>(), sum.1 + d.len());
+        for name in ["docked", "row3", "wide-right"] {
+            let (world, ..) = setup(name);
+            for seed in 1..=8 {
+                let forced = Sim::with_forced_visit(world.clone(), seed, 300, VisitorKind::Shark, 0.0).expect("a shark");
+                let visit = forced.state.scene.visits[0].clone();
+                // Both from step 0: the fear starts before the visit does.
+                let mut with = Sim::new(world.clone(), seed, 0);
+                with.state.scene = forced.state.scene.clone();
+                let mut without = Sim::new(world.clone(), seed, 0);
+                Arc::make_mut(&mut without.state.scene).visits.clear();
+                let later = visit.start_step + visit.steps(&with.state.terrain) + 60 * 30;
+                let mut held = Vec::new();
+                for step in 1..=later {
+                    with.advance_to(step);
+                    assert_fish_are_fine(&with, &format!("{name} seed {seed} step {step}"));
+                    let shark = shark_at(&with.state.scene.visits, &with.state.terrain, step);
+                    let now = schools(&with.state.fish);
+                    held.resize(now.len(), 0);
+                    for ((c, d), n) in now.iter().zip(&mut held) {
+                        *n = if shark.is_some_and(|s| (s - *c).len() <= 156.0) { *n + 1 } else { 0 };
+                        if *n >= 2 * 30 {
+                            add(&mut near, d);
+                        }
+                    }
+                }
+                without.advance_to(later);
+                schools(&with.state.fish).iter().for_each(|(_, d)| add(&mut after, d));
+                schools(&without.state.fish).iter().for_each(|(_, d)| add(&mut calm, d));
+            }
+        }
+        let mean = |(sum, n): (f64, usize)| sum / n as f64;
+        assert!(near.1 > 1000 && mean(near) < 15.0, "no ball: {} mm over {} samples", mean(near), near.1);
+        assert!((mean(after) / mean(calm) - 1.0).abs() < 0.25, "not itself again: {} against {} mm", mean(after), mean(calm));
+    }
+
+    #[test]
+    fn a_shark_leaves_stepping_and_building_at_a_step_the_same() {
+        let (world, ..) = setup("docked");
+        let mut stepped = Sim::new(world.clone(), 85, 0);
+        let v = stepped.state.scene.visits.iter().find(|v| v.kind == VisitorKind::Shark).expect("seed 85 has a shark");
+        let half = v.start_step + v.steps(&stepped.state.terrain) / 2;
+        for step in 1..=half {
+            stepped.advance_to(step);
+        }
+        assert_eq!(stepped.state.hash(), Sim::new(world, 85, half).state.hash());
     }
 
     #[test]
@@ -278,10 +377,10 @@ mod tests {
         let tang = || Fish::new(Species::Tang, V2::new(300.0, 100.0), V2::new(15.0, 0.0));
         let other = |sp| Fish::new(sp, V2::new(320.0, 100.0), V2::new(15.0, 0.0));
         let mut with_tang = vec![tang(), other(Species::Butterfly)];
-        hold_forces(&t, &w, &mut with_tang, 1, 0);
+        hold_forces(&t, &w, &mut with_tang, 1, 0, None);
         assert!(with_tang[0].force.x < 0.0);
         let mut with_clown = vec![tang(), other(Species::Clown)];
-        hold_forces(&t, &w, &mut with_clown, 1, 0);
+        hold_forces(&t, &w, &mut with_clown, 1, 0, None);
         assert_eq!(with_clown[0].force.x, 0.0);
     }
 
@@ -301,7 +400,6 @@ mod tests {
     #[test]
     fn fish_on_a_very_short_tank_still_find_their_way_back() {
         use crate::sim::testkit::sized_world;
-        use crate::sim::Sim;
         for h in [55.0, 72.0] {
             let world = sized_world(120.0, h, 400);
             let mut sim = Sim::new(world, 3, 0);
