@@ -3,6 +3,8 @@
 Rust saver for a lock screen: one pixel-art aquarium across all monitors. The look is the point of the project. Israel is using this
 computer while you work.
 
+- **No spoilers:** Israel wants to be surprised by the tank. The `summary` of a closing agent never names a creature, event or behaviour: say that it works, and
+  what needs him. Details belong in the handover.
 - **Never take the screen:** free to run are `cargo build|test`, `render-png`, `state-hash`, `monitors`, `residents` and `smoke`. Never run `fishlock
   preview`, `fishlock calibrate`, `fishlock-lock`, `xsecurelock`, `xset dpms`, or map a window. Kill only processes you started, by PID.
 - **Never touch the live lock:** `~/.config/i3`, `~/.local/bin/fishlock-lock`, `~/.config/fishlock/*`, xss-lock, `~/.cargo/bin/fishlock*`. Never

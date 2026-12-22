@@ -11,6 +11,8 @@ continuous aquarium across all monitors. Start with `README.md`.
   `docs/superpowers/progress/`.
 - Background builds: the `maestro` skill (`~/bin/maestro start|stop|status|report fishlock <plan>`). Settings in `maestro.json`, rules every
   building agent gets in `docs/superpowers/BUILD.md`.
+- **No spoilers** (Israel, 2026-12-22): the goal is that the tank surprises him. In chat, alerts and summaries never say what was added, what it does or when it
+  appears; say only that it works, what it cost and what needs him. Details stay in the docs. Ask him about looks only if he brings it up.
 - Free to run anytime (user keeps working): `cargo test`, `render-png`, `state-hash`,
   `monitors` and `smoke` (invisible windows, no display takeover).
 - Needs the user's explicit go-ahead: anything that locks the screen or takes
