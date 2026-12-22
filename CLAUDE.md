@@ -9,6 +9,8 @@ continuous aquarium across all monitors. Start with `README.md`.
   `docs/superpowers/specs/2026-12-17-rich-tank-design.md` extends it and wins where they differ.
 - Plan: `docs/superpowers/plans/2026-12-17-rich-tank/00-index.md`. Progress and facts:
   `docs/superpowers/progress/`.
+- Background builds: `scripts/build-start.sh <plan>...` (own systemd unit + watchdog, log `logs/build.log`); stop after the
+  running phase with `touch logs/stop-after-phase`. Model policy and rules: `scripts/orchestrator-prompt.md`.
 - Free to run anytime (user keeps working): `cargo test`, `render-png`, `state-hash`,
   `monitors` and `smoke` (invisible windows, no display takeover).
 - Needs the user's explicit go-ahead: anything that locks the screen or takes
