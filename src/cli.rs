@@ -996,6 +996,20 @@ mod tests {
     }
 
     #[test]
+    fn the_residents_report_gives_when_glides_and_the_swap_end() {
+        use crate::sim::residents::{Flounder, Hermit, Move};
+        let (m, c) = fixtures::by_name("tiny").unwrap();
+        let mut sim = Sim::with_residents(World::build(&m, &c), 1, 0, crate::calendar::LocalClock::none(), Picks::default());
+        let r = &mut std::sync::Arc::make_mut(&mut sim.state.scene).residents;
+        r.flounder = Some(Flounder { spots: vec![100.0, 300.0], moves: vec![Move { start_step: 900, from: 0, to: 1 }, Move { start_step: 3000, from: 1, to: 0 }] });
+        r.hermit = Some(Hermit { x0: 100.0, x1: 170.0, legs: Vec::new(), spare_x: 112.0, swap: Some(300) });
+        let text = residents_text(&sim.state, 1, 0);
+        let line = |p: &str| text.lines().find(|l| l.starts_with(p));
+        assert_eq!(line("flounder "), Some("flounder spots 100.0 300.0 moves 30.0-32.2 100.0-102.2"), "{text}");
+        assert_eq!(line("hermit "), Some("hermit range 100.0-170.0 spare shell 112.0 swap 10.0-16.0"), "{text}");
+    }
+
+    #[test]
     fn unknown_fixture_is_an_error() {
         assert!(render_png(&a(&["--fixture", "nope"])).is_err());
     }

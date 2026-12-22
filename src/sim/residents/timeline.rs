@@ -148,5 +148,7 @@ mod tests {
         assert_eq!([0, 60, 360, 400, 5000].map(at), [Some((1.0, false)), Some((1.0, true)), Some((1.0, false)), Some((-1.0, true)), Some((-1.0, false))]);
         assert_eq!(walk_at(&[], 5), None);
         assert_eq!(walk_at(&legs[2..3], 360).map(|w| w.dir), Some(1.0));
+        // Standing before a first walk that goes left, it already faces left.
+        assert_eq!(walk_at(&legs[2..], 360).map(|w| (w.dir, w.walking)), Some((-1.0, false)));
     }
 }

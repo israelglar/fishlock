@@ -521,6 +521,30 @@ fn the_hermit_walks_continuously_and_swaps_at_the_spare_shell() {
     assert!(swaps > 0, "no hermit swapped");
 }
 
+/// Half the width of the hermit's 6-cell shell, mm (1.5 mm cells).
+const SHELL_HALF: f64 = 4.5;
+
+#[test]
+fn the_hermits_new_shell_lies_inside_its_range() {
+    for (name, _, s) in with_kind(ResidentKind::Hermit) {
+        let h = s.scene.residents.hermit.as_ref().unwrap();
+        let (x, _) = h.at(0).and_then(|a| a.lying[0]).expect("the new shell lies before the swap");
+        assert!(x - SHELL_HALF >= h.x0 - 1e-9 && x + SHELL_HALF <= h.x1 + 1e-9, "{name}: shell at {x:.1} in {:.1}-{:.1}", h.x0, h.x1);
+    }
+}
+
+#[test]
+fn the_hermit_keeps_8_mm_from_the_range_end_away_from_the_spare_shell() {
+    for (name, _, s) in with_kind(ResidentKind::Hermit) {
+        let h = s.scene.residents.hermit.as_ref().unwrap();
+        let spare_left = h.spare_x < (h.x0 + h.x1) / 2.0;
+        for l in &h.legs {
+            let room = if spare_left { h.x1 - l.to.x } else { l.to.x - h.x0 };
+            assert!(room >= 8.0 - 1e-9, "{name}: walks to {:.1} in {:.1}-{:.1}", l.to.x, h.x0, h.x1);
+        }
+    }
+}
+
 #[test]
 fn the_octopus_crawl_fits_its_gap_and_comes_home() {
     let mut crawls = 0;

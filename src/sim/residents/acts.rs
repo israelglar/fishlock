@@ -5,6 +5,7 @@ use super::place::SWAP_SECS;
 use super::timeline::{walk_at, Walk};
 use super::{Crawl, Flounder, Hermit};
 use crate::geom::V2;
+use crate::noise::smoothstep;
 
 /// The flounder's glide: this fast on average, at least this long, this high at its middle, mm/s, steps, mm.
 const GLIDE_SPEED: f64 = 90.0;
@@ -45,8 +46,7 @@ impl Flounder {
             return Some(FlounderAt { x: b, up: 0.0, dir, gliding: false });
         }
         let t = (step - s) as f64 / n as f64;
-        let ease = t * t * (3.0 - 2.0 * t);
-        Some(FlounderAt { x: a + (b - a) * ease, up: GLIDE_UP * (std::f64::consts::PI * t).sin(), dir, gliding: true })
+        Some(FlounderAt { x: a + (b - a) * smoothstep(t), up: GLIDE_UP * (std::f64::consts::PI * t).sin(), dir, gliding: true })
     }
 
     /// The puffs in the water at `step`: (x, steps since it burst, a key of its own for its grains).
@@ -194,6 +194,12 @@ mod tests {
         assert_eq!(look(10_000), Some((Some(1), [old, None])));
         assert!(h.at(100).is_some_and(|a| a.dir == -1.0 && a.walking) && h.at(500).is_some_and(|a| a.dir == 1.0 && a.walking));
         assert!(h.at(300).is_some_and(|a| !a.walking && a.dir == -1.0));
+        // It stands in the new shell still facing away, then turns and sets off at `SWAP_BACK` (4 s into the swap).
+        let pose = |s: u64| h.at(s).map(|a| (a.x, a.dir, a.walking));
+        let beside = 112.0 - SPARE_SIDE;
+        assert_eq!(pose(390), Some((beside, -1.0, false)));
+        assert_eq!(pose(419), Some((beside, -1.0, false)));
+        assert_eq!(pose(420), Some((beside, 1.0, true)));
         for s in 1..600 {
             let (a, b) = (h.at(s - 1).unwrap(), h.at(s).unwrap());
             assert!((a.x - b.x).abs() <= 0.2, "step {s}: {:.2} -> {:.2}", a.x, b.x);
