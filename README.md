@@ -37,11 +37,15 @@ Something passes through every 4-8 minutes, the first 20-90 s into a scene. Usua
 sometimes holds a rarer one instead, at most once per scene, and only if the tank can hold it:
 
 - Manta ray (9% of slots): a slow glide with beating wings.
+- Dolphin pod (9%): three dolphins dive from the surface, loop and go back up, three times, trailing bubbles.
+- Boat (9%): its hull crosses overhead and the light shafts go out under it. Some drop an anchor on a chain, stay 40-70 s
+  and pull it up again.
 - Message in a bottle (4%): sinks from the surface and lies on the sand until the scene changes.
 - Swordfish (1%): crosses the whole tank in under a second and leaves a line of bubbles that fades.
 
 `fishlock residents` lists a scene's visits with their times. To force one: `fishlock render-png --fixture docked --seed 11
---visitor bottle --progress 1` (any of `whale`, `turtle`, `manta`, `swordfish`, `bottle`).
+--visitor bottle --progress 1` (any of `whale`, `turtle`, `manta`, `swordfish`, `bottle`, `boat`, `dolphins`).
+The boat and the dolphins need a screen that shows the surface.
 
 Design: `docs/superpowers/specs/2026-12-19-rare-visitors-design.md`.
 
@@ -182,7 +186,7 @@ EDID, or a mirrored screen).
 | Command | Does | Safe while you work? |
 |---|---|---|
 | `fishlock monitors` | Monitors, EDID keys, layout source, profile draft | yes |
-| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--visitor whale\|turtle\|manta\|swordfish\|bottle [--progress P]] [--resident NAME]... [--no-residents] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
+| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--visitor whale\|turtle\|manta\|swordfish\|bottle\|boat\|dolphins [--progress P]] [--resident NAME]... [--no-residents] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
 | `fishlock render-png --sheet [--out DIR]` | Every fish species, frame and facing as `sheet.png` | yes |
 | `fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents]` | Hash of the sim state (determinism, fast-forward time) | yes |
 | `fishlock residents [--fixture NAME] [--seed N] [--resident NAME]...` | The residents a scene picked, where they are and their windows; the scene's visits | yes |
@@ -232,7 +236,7 @@ cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bi
 - xsecurelock restarts savers on wake and on monitor changes. Start-up time is a black screen:
   one segment of fast-forward is about 0.2-0.34 s docked (limit 0.5 s), backdrop build 7-15 ms per screen (limit 100 ms).
 - The damage budget is tight: the worst external is 7.49% of its 8% limit. Fish cost most (about 3 points), then kelp (2-3).
-  A whale visit exceeds the limit (9.2% mean on externals), so gates run without visitors.
+  A whale visit (9.2% mean on externals) and a passing boat (up to 11.2%) exceed the limit, so gates run without visitors.
 - RNG lanes must be unique, or two features get tied together. A test scans `src` for duplicates.
 - Determinism code (`world`, `layout`, `terrain`, `sim/**`): no `HashMap`, threads, clock reads or `rand`; only `crate::rng::Rng`.
   A new `State` field needs a line in `State::hash` and in its test.
@@ -251,8 +255,11 @@ cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bi
 - The heart needs 12 tetras or 12 silvers in reach: small setups (one laptop) never show one.
 - `render-png --visitor` refuses `--now` (a forced visit is drawn without the calendar).
 - A forced visit always goes left to right. To see the other way, render a scheduled one (`fishlock residents` gives the
-  time): `--fixture docked --seed 17 --secs 95` is a manta going right to left.
+  time): `--fixture docked --seed 17 --secs 95` is a manta going right to left, `--seed 27 --secs 75` a boat at anchor.
 - A swordfish is in the tank only up to `--progress 0.375`; after that there is just its line, so use about 0.1 (the default 0.5 has no fish).
+- A forced boat has its anchor down at the default `--progress 0.5`; to see the hull moving on docked's left screen use 0.08.
+  A forced pod is in its first dive at about 0.1.
+- On docked the laptop never shows the boat's hull or the dolphins, only the anchor and its chain.
 - `--visitor bottle` needs 30 mm of free floor away from vents: docked seed 3 has none and is refused (seed 11 works).
 - A render shows a resident only if the scene can hold it: `fishlock residents` says which ones it picked; a forced kind it cannot hold is named on stderr.
 - `--no-residents` is the tank of before the residents (tests pin its hashes). Every other render now has 2-3 residents, so old renders of the same seed differ.

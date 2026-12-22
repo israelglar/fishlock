@@ -63,6 +63,15 @@ installing is Israel's.
 - The bottle's free floor is `FloorPlan::reserve_scene` plus `open_ground` and a vent check (`sim/visitors/place.rs`).
   The anchor's "40 mm from a lying bottle" rule can build on it.
 
+## From phase 02 (phase 03 needs this)
+
+- Rolls 0.09-0.18 are dolphins, 0.18-0.27 the boat. `VisitorKind` order is hashed (`kind as u64`): add shark and diver
+  after `Dolphins`. `Scene::hash_into` uses detail tags up to 3 (bottle, boat, dolphins).
+- A rare visit now draws three rolls from its slot's `DETAIL_LANE` stream, always all three (the bottle uses the first), and
+  `rare_visit` gets the visits of earlier slots. The boat's anchor keeps 40 mm from an earlier bottle.
+- `visitor_at` is None for bottle, boat and dolphins; the tests' `crosses` helper means "swims straight across".
+- `flounder::puff` is the shared sand puff. `Canvas::shade_far` and `PixelRenderer::unlit` are the boat's shade.
+
 ## Ground rules (every task)
 
 - **Displays:** free to run: `cargo build|test`, `render-png`, `state-hash`, `monitors`, `smoke`. **Never** run

@@ -94,3 +94,7 @@
 - On the laptop at 23:00 the water is about as dark as a dark-lit body: a dark visitor needs lit edges there. On the externals it stands out without them.
 - Boat cost, `docked` seeds 1-3 at 12 and 23 h, 10 s (mean / worst %), screens 0/1/2: passing from hull centre 10% inside an external 8.96/15.2, 11.23/18.9, laptop not run (no hull there); anchor going down over the screen's middle 4.24/10.7, 6.87/15.0, 7.94/21.5; draw p99 at most 1.42 ms.
 - Dolphins cost, same runs, 10 s from the start of a dive over an external's middle (laptop: the visit's first 10 s, pod not on it): 5.67/12.8, 7.80/16.6, 7.67/20.4; draw p99 at most 1.02 ms.
+- The night light tints greys strongly blue: a dolphin back of `0x43566e` vanished into the water at 23:00 on the externals too; `0x6a7e94` stays visible.
+- On docked the laptop shows nothing of a passing boat (its top is below the 300 mm where the shade ends), only an anchor and chain, and only for columns from about x 740 to 1080 mm; the external above shares those columns.
+- Whole-frame pixel diffs with a boat: the shade alone changes thousands of device pixels, so a hull test must threshold on colour difference (over 80: about 8,000 pixels without the hull, over 40,000 with it).
+- A lying anchor is mostly hidden by plants and tufts in most docked scenes. Docked seeds that drop it over the left external (segment 0): 20, 60, 97, 101, 110, 112, 115, 120.

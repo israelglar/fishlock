@@ -9,6 +9,23 @@
 
 ## Handover (newest first)
 
+### Phase 02 → phase 03
+
+- What exists now: a boat (hull, propeller, foam, shade that puts out the light shafts, sometimes an anchor on a chain with a
+  sand puff) and a pod of three dolphins (three dives with loops, bubble trails, splashes) can take a whale's or turtle's slot.
+  `sim/visitors/` has `boat_at` and `dolphin_at`; `render/pixel/visitors/` has `boat`, `shade` and `dolphins`. `--visitor`
+  takes both names, `fishlock residents` lists them, cost, incremental and cross-process tests cover them.
+- Deviations: the shade uses two row curves (shaft mix and a darkening of at most 10%), not one level. The dolphin's centre
+  snaps to whole cells and a bubble is hidden for its first 8 steps. The passing-boat cost run skips the laptop (no hull there).
+  `flounder::puff` and the swordfish's `edge` are now shared with the boat.
+- Open points: nothing is installed. The lying anchor is often largely hidden by plants and tufts (seeds 16 and 27 on docked):
+  the chain is what reads. No unobstructed one was found on an external. At 23:00 the shade is faint and the dolphins' fins are too.
+  Right to left was not judged by eye for the shade, and only at noon for the dolphins.
+- Where to look: `fishlock render-png --fixture docked --seed 11 --visitor boat` (anchor down) or `--progress 0.08` (hull and
+  shade on the left screen), the same with `--visitor dolphins --progress 0.1`. Scheduled, docked: boat seeds 16 (67 s) and
+  27 (33 s, right to left), dolphins seeds 0 (40 s) and 15 (38 s, right to left). Builders' renders are in
+  `~/.cache/fishlock-renders/visitors-02/`.
+
 ### Phase 01 → phase 02
 
 - What exists now: manta ray, swordfish and message in a bottle can take a whale's or turtle's slot. `sim/visitors/` holds
