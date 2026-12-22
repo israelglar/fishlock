@@ -2,11 +2,12 @@
 //! once per segment from what the scene can hold, each doing its special thing only now and then. A pure function of
 //! the scene and its seed: never the date (it runs before the calendar), never `State::rng` (fish wander and bubbles
 //! stay as they are). `Mode::Off` gives nothing and hashes nothing: the old tank.
+pub mod acts;
 mod place;
 mod timeline;
 
 pub use place::den_point;
-pub use timeline::{leg_at, windows, Leg, FIRST_STEP, LAST_STEP};
+pub use timeline::{leg_at, walk_at, windows, Leg, Walk, FIRST_STEP, LAST_STEP};
 
 use self::place::{Claims, Ctx, Placed};
 use super::{fnv, Fish, Plant, Scene, Species};
@@ -90,7 +91,7 @@ pub struct Flounder {
     pub moves: Vec<Move>,
 }
 
-/// A 3 s lift-off from spot `from` to spot `to`.
+/// A lift-off and glide from spot `from` to spot `to`; how long it takes follows the distance (`acts::glide_steps`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Move {
     pub start_step: u64,

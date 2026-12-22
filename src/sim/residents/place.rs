@@ -46,17 +46,20 @@ pub(super) const SPOT_FAR: f64 = 250.0;
 /// First spots tried before the flounder gives up (each a fresh chain).
 const SPOT_TRIES: usize = 64;
 
-/// Hermit crab (spec 2.6): its range, ground, speed (mm/s), pauses (s); the spare shell's inset from the range's end
-/// and the room it keeps from the walking zone; swap chance and length; legs built at most.
+/// Hermit crab (spec 2.6): its range, ground, speed (mm/s), pauses (s); the room the spare shell keeps from the walking
+/// zone; swap chance and length; legs built at most.
 const HERMIT_W: f64 = 70.0;
 const HERMIT_VAR: f64 = 6.0;
 const HERMIT_UP: f64 = 15.0;
 const HERMIT_SPEED: f64 = 3.0;
 const HERMIT_PAUSE: (f64, f64) = (5.0, 25.0);
-const SPARE_INSET: f64 = 8.0;
+/// The spare shell's middle from the range's end: room for the shell the crab takes, `acts::SPARE_SIDE` beyond it.
+pub(super) const SPARE_INSET: f64 = 12.0;
+/// The walking zone's other end from the range's end.
+const END_INSET: f64 = 8.0;
 pub(super) const SPARE_ROOM: f64 = 16.0;
 const SWAP_CHANCE: f64 = 0.6;
-const SWAP_SECS: f64 = 6.0;
+pub(super) const SWAP_SECS: f64 = 6.0;
 const MAX_LEGS: usize = 300;
 
 /// Octopus (spec 2.2). The wreck's hole: mm from the footprint centre (towards the stern, i.e. left when unflipped)
@@ -65,7 +68,7 @@ const MAX_LEGS: usize = 300;
 const WRECK_HOLE: (f64, f64) = (-7.0, 16.0);
 const CHEST_DEN_UP: f64 = 24.0;
 const CRAWL_CHANCE: f64 = 0.5;
-const CRAWL_SPEED: f64 = 6.0;
+pub(super) const CRAWL_SPEED: f64 = 6.0;
 pub(super) const CRAWL_REACH: (f64, f64) = (40.0, 180.0);
 /// The whole route keeps this far inside its screen's visible edges, mm.
 const CRAWL_EDGE: f64 = 20.0;
@@ -385,7 +388,7 @@ fn hermit(cx: &Ctx, claims: &Claims) -> Option<(Placed, Claims)> {
     let x1 = x0 + HERMIT_W;
     let spare_left = rng.f64() < 0.5;
     let spare_x = if spare_left { x0 + SPARE_INSET } else { x1 - SPARE_INSET };
-    let (lo, hi) = if spare_left { (spare_x + SPARE_ROOM, x1 - SPARE_INSET) } else { (x0 + SPARE_INSET, spare_x - SPARE_ROOM) };
+    let (lo, hi) = if spare_left { (spare_x + SPARE_ROOM, x1 - END_INSET) } else { (x0 + END_INSET, spare_x - SPARE_ROOM) };
     let swaps = rng.f64() < SWAP_CHANCE;
     let swap_after = rng.range(SEGMENT_STEPS as f64 / 4.0, 3.0 * SEGMENT_STEPS as f64 / 4.0) as u64;
     let mut legs: Vec<Leg> = Vec::new();

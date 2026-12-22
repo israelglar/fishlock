@@ -243,7 +243,7 @@ pub fn residents(args: &[String]) -> Result<()> {
 /// The `residents` report: one line per resident, times in seconds from the segment's start.
 fn residents_text(state: &State, seed: u64, segment: u64) -> String {
     use crate::calendar::Window;
-    use crate::sim::residents::Den;
+    use crate::sim::residents::{acts::glide_steps, Den, Move};
     use std::fmt::Write as _;
     let secs = |step: u64| step as f64 / STEP_HZ as f64;
     let spans = |ws: &[Window]| ws.iter().map(|w| format!("{:.1}-{:.1}", secs(w.start_step), secs(w.end_step))).collect::<Vec<_>>().join(" ");
@@ -254,8 +254,9 @@ fn residents_text(state: &State, seed: u64, segment: u64) -> String {
     let _ = writeln!(o, "picked: {}", if kinds.is_empty() { "(none)".to_string() } else { kinds.join(" ") });
     if let Some(f) = &r.flounder {
         let spots: Vec<String> = f.spots.iter().map(|x| format!("{x:.1}")).collect();
-        let moves: Vec<String> = f.moves.iter().map(|m| format!("{:.1}", secs(m.start_step))).collect();
-        let _ = writeln!(o, "flounder spots {} moves {} (3 s each)", spots.join(" "), moves.join(" "));
+        let end = |m: &Move| m.start_step + glide_steps(f.spots[usize::from(m.to)] - f.spots[usize::from(m.from)]);
+        let moves: Vec<String> = f.moves.iter().map(|m| format!("{:.1}-{:.1}", secs(m.start_step), secs(end(m)))).collect();
+        let _ = writeln!(o, "flounder spots {} moves {}", spots.join(" "), moves.join(" "));
     }
     if let Some(c) = &r.octopus {
         let den = match c.den {

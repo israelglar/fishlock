@@ -1,5 +1,5 @@
 //! Picker, placement, timeline and hash tests (spec 7).
-use super::place::{self, distinct, Ctx, CRAWL_MAX_SECS, CRAWL_REACH, ROOT_CLEAR, SPARE_ROOM, SPOT, SPOT_FAR, SPOT_NEAR, SPOT_VAR, VENT_CLEAR};
+use super::place::{self, distinct, Ctx, CRAWL_MAX_SECS, CRAWL_REACH, ROOT_CLEAR, SPARE_INSET, SPARE_ROOM, SPOT, SPOT_FAR, SPOT_NEAR, SPOT_VAR, VENT_CLEAR};
 use super::*;
 use crate::calendar::{days_from_civil, LocalClock, MonthDay, DAY};
 use crate::fixtures;
@@ -493,7 +493,7 @@ fn the_hermit_walks_continuously_and_swaps_at_the_spare_shell() {
     for (name, _, s) in with_kind(ResidentKind::Hermit) {
         let h = s.scene.residents.hermit.as_ref().unwrap();
         assert!((h.x1 - h.x0 - 70.0).abs() < 1e-9, "{name}");
-        assert!((h.spare_x - h.x0 - 8.0).abs() < 1e-9 || (h.x1 - 8.0 - h.spare_x).abs() < 1e-9, "{name}");
+        assert!((h.spare_x - h.x0 - SPARE_INSET).abs() < 1e-9 || (h.x1 - SPARE_INSET - h.spare_x).abs() < 1e-9, "{name}");
         for p in h.legs.windows(2) {
             assert_eq!(p[0].end_step, p[1].start_step, "{name}: legs not contiguous");
             assert_eq!(p[0].to, p[1].from, "{name}: legs jump");

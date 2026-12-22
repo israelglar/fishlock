@@ -73,6 +73,25 @@ pub fn leg_at(legs: &[Leg], step: u64) -> Option<V2> {
     Some(l.from + (l.to - l.from) * t)
 }
 
+/// Where a walk is, which way it faces (-1 or 1) and whether it is moving sideways.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Walk {
+    pub pos: V2,
+    pub dir: f64,
+    pub walking: bool,
+}
+
+/// `leg_at` with the way the walker faces: the way of the leg it is on, or while it stands (or climbs) the way it last
+/// walked, or before its first walk the way it will.
+pub fn walk_at(legs: &[Leg], step: u64) -> Option<Walk> {
+    let pos = leg_at(legs, step)?;
+    let i = legs.partition_point(|l| l.start_step <= step).checked_sub(1)?;
+    let way = |l: &Leg| (l.to.x != l.from.x).then(|| (l.to.x - l.from.x).signum());
+    let walking = legs.get(i).is_some_and(|l| way(l).is_some() && step < l.end_step);
+    let dir = legs.iter().take(i + 1).rev().find_map(way).or_else(|| legs.iter().skip(i + 1).find_map(way)).unwrap_or(1.0);
+    Some(Walk { pos, dir, walking })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,5 +138,15 @@ mod tests {
             assert!((p - prev).len() <= 0.1 + 1e-9, "step {s}");
             prev = p;
         }
+    }
+
+    #[test]
+    fn a_walker_faces_the_way_it_goes_or_last_went() {
+        let (a, b, up) = (V2::new(10.0, 5.0), V2::new(40.0, 5.0), V2::new(10.0, 0.0));
+        let legs = [Leg::walk(0, up, a, 3.0), Leg::walk(50, a, b, 3.0), Leg::pause(350, b, 30), Leg::walk(380, b, a, 3.0)];
+        let at = |s| walk_at(&legs, s).map(|w| (w.dir, w.walking));
+        assert_eq!([0, 60, 360, 400, 5000].map(at), [Some((1.0, false)), Some((1.0, true)), Some((1.0, false)), Some((-1.0, true)), Some((-1.0, false))]);
+        assert_eq!(walk_at(&[], 5), None);
+        assert_eq!(walk_at(&legs[2..3], 360).map(|w| w.dir), Some(1.0));
     }
 }
