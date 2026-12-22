@@ -404,3 +404,49 @@ fn the_hermits_legs_step_only_while_it_walks() {
     assert_eq!(pose(start), pose(start + 2 * half), "two frames");
     assert_eq!(pose(1000 * half), pose(1001 * half), "it steps on the spot");
 }
+
+/// The empty shells lie as they were left, whichever way the crab walks past them afterwards.
+#[test]
+fn the_empty_shells_do_not_turn_with_the_crab() {
+    let world = world_of("docked");
+    let (first, h, _) = hermit_plan(&world);
+    let (a, b) = (h.x0 + 10.0, h.x0 + 30.0);
+    // Long after a swap, on the way there and on the way back.
+    let at = |step: u64| {
+        let mut on = edited(&first, |s| {
+            let r = s.residents.hermit.as_mut().expect("a hermit");
+            let p = |x: f64| crate::geom::V2::new(x, r.legs[0].from.y);
+            let there = Leg::walk(0, p(a), p(b), 3.0);
+            r.legs = vec![there, Leg::walk(there.end_step, p(b), p(a), 3.0)];
+            r.swap = Some(0);
+        });
+        on.local_step = step;
+        on
+    };
+    let plan = at(0).scene.residents.hermit.clone().expect("a hermit");
+    let (right, left) = (plan.legs[0].end_step - 1, plan.legs[1].end_step - 1);
+    for (step, dir) in [(right, 1.0), (left, -1.0)] {
+        let p = plan.at(step).expect("a pose");
+        assert!(p.walking && p.dir == dir && p.wears == Some(1), "step {step}: {p:?}");
+    }
+    assert_eq!(hermit_ink(&world, &at(right), hermit::shells), hermit_ink(&world, &at(left), hermit::shells));
+}
+
+/// A shell stands one row into the sand, lying empty or worn.
+#[test]
+fn a_shell_sinks_one_row_into_the_sand() {
+    let world = world_of("docked");
+    let (first, h, _) = hermit_plan(&world);
+    let pose = h.at(0).expect("a pose");
+    let (spare, _) = pose.lying[0].expect("a spare shell");
+    for (x, kind, draw) in [(spare, 1, hermit::shells as fn(&mut Canvas, &Env, &State)), (pose.x, 0, hermit::crab)] {
+        let ink = hermit_ink(&world, &first, draw);
+        let i = (0..world.screens.len()).find(|&i| with_env(&first, &vp_of(&world, i), |c, e| (0..c.w).contains(&e.col_round(x)) && (0..c.h).contains(&e.ground_row(e.col_round(x))))).expect("a screen");
+        with_env(&first, &vp_of(&world, i), |c, e| {
+            let g = e.ground_row(e.col_round(x));
+            assert!(g + 1 < c.h, "no row under the ground at x {x}");
+            let lowest = ink.iter().filter(|p| SHELLS[kind].iter().any(|&t| p.2 == lit(e, p.1, t))).map(|p| p.1).max();
+            assert_eq!(lowest, Some(g + 1), "shell {kind} at x {x}");
+        });
+    }
+}
