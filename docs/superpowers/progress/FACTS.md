@@ -89,3 +89,6 @@
 - Manta cost, `docked` seeds 1-3 at 12 and 23 h, 10 s from 10% inside each screen (mean / worst %), screens 0/1/2: 4.69/10.9, 6.93/15.1, 7.67/20.4; draw p99 at most 1.28 ms.
 - Swordfish cost, same runs, the whole visit in the 10 s: 4.08/11.2, 6.29/14.7, 7.67/20.4; draw p99 at most 0.87 ms.
 - Bottle cost, same runs, sinking down the middle of each screen from its top: 4.04/10.2, 6.26/14.7, 7.85/20.4; draw p99 at most 0.83 ms.
+- Visitor rolls, lane `0xF15B_0020`: all six of seed 7's segment-0 slots roll 0.39 or more, above every rare cut, so adding the later kinds leaves its pins alone.
+- Bottle fit, a free column over 200 seeds (with the vent rule / ignoring vents): docked 189 / 198, mobile 64 / 107, below-one 7 / 59. The vent rule, not floor space, is what limits small setups.
+- On the laptop at 23:00 the water is about as dark as a dark-lit body: a dark visitor needs lit edges there. On the externals it stands out without them.

@@ -48,6 +48,21 @@ installing is Israel's.
 
 **Progress:** `docs/superpowers/progress/2026-12-19-rare-visitors.md`.
 
+## From phase 01 (later phases need this)
+
+- `RARE_LANE` is `0xF15B_0020`, not the spec's `0015`: with `0015` seed 7's sixth slot rolls a bottle, which breaks the
+  pinned state hashes. Keep it, and the cuts.
+- The spec's seed list (§8) belongs to the old lane. Docked, segment 0, as seed/slot, from the roll alone (repeats and fit
+  can drop some): dolphins 0/0 14/2 15/0, boat 1/1 3/0 3/2, shark 2/2 21/2 32/1, diver 24/0 35/2 43/2.
+- A new kind goes in `rare_kind`, `rare_visit`, `VisitorKind::ALL` and `render/pixel/visitors/mod.rs`, and changes the
+  scenes that roll it: recheck the seeds that tests rely on.
+- `Visit::moving_steps` (`steps` without lying still) decides whether a rare visit ends in time and feeds the `residents`
+  line; a new `Detail` needs its arm there.
+- `forced` takes `&Scene`, returns `Option` and always goes left to right; `Sim::with_forced_visit` places the visit
+  before advancing.
+- The bottle's free floor is `FloorPlan::reserve_scene` plus `open_ground` and a vent check (`sim/visitors/place.rs`).
+  The anchor's "40 mm from a lying bottle" rule can build on it.
+
 ## Ground rules (every task)
 
 - **Displays:** free to run: `cargo build|test`, `render-png`, `state-hash`, `monitors`, `smoke`. **Never** run

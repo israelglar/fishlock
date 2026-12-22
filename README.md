@@ -25,11 +25,25 @@ The same setup at 21:00. Jellyfish glow, the light turns blue:
 
 ![Laptop only](docs/images/laptop-only.png)
 
-An occasional visitor swims through (`--visitor whale`, also a turtle):
+An occasional visitor swims through (`--visitor whale`; the others are under [Visitors](#visitors)):
 
 ![Whale visit](docs/images/whale-visit.png)
 
 Regenerate any of them with e.g. `fishlock render-png --fixture row3 --seed 7 --secs 30 --hour 12 --out DIR`.
+
+## Visitors
+
+Something passes through every 4-8 minutes, the first 20-90 s into a scene. Usually it is a whale or a turtle; a slot
+sometimes holds a rarer one instead, at most once per scene, and only if the tank can hold it:
+
+- Manta ray (9% of slots): a slow glide with beating wings.
+- Message in a bottle (4%): sinks from the surface and lies on the sand until the scene changes.
+- Swordfish (1%): crosses the whole tank in under a second and leaves a line of bubbles that fades.
+
+`fishlock residents` lists a scene's visits with their times. To force one: `fishlock render-png --fixture docked --seed 11
+--visitor bottle --progress 1` (any of `whale`, `turtle`, `manta`, `swordfish`, `bottle`).
+
+Design: `docs/superpowers/specs/2026-12-19-rare-visitors-design.md`.
 
 ## How it fits together
 
@@ -168,10 +182,10 @@ EDID, or a mirrored screen).
 | Command | Does | Safe while you work? |
 |---|---|---|
 | `fishlock monitors` | Monitors, EDID keys, layout source, profile draft | yes |
-| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--visitor whale\|turtle [--progress P]] [--resident NAME]... [--no-residents] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
+| `fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--visitor whale\|turtle\|manta\|swordfish\|bottle [--progress P]] [--resident NAME]... [--no-residents] [--out DIR]` | Offscreen PNGs: `overview.png` and `screenN.png` | yes |
 | `fishlock render-png --sheet [--out DIR]` | Every fish species, frame and facing as `sheet.png` | yes |
 | `fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents]` | Hash of the sim state (determinism, fast-forward time) | yes |
-| `fishlock residents [--fixture NAME] [--seed N] [--resident NAME]...` | The residents a scene picked, where they are and their windows | yes |
+| `fishlock residents [--fixture NAME] [--seed N] [--resident NAME]...` | The residents a scene picked, where they are and their windows; the scene's visits | yes |
 | `fishlock smoke [--secs N]` | Savers on invisible windows; prints CPU and memory; fails on a dead or frozen saver | yes |
 | `fishlock preview [--secs N]` | Fullscreen windows on every monitor | **no, takes over the displays** |
 | `fishlock calibrate [--secs N]` | Alignment grid on every monitor | **no, takes over the displays** |
@@ -236,6 +250,10 @@ cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bi
 - `render-png` and `state-hash` ignore the user's `dates.toml` unless `--dates` is given; a missing heart in a render is not a bug.
 - The heart needs 12 tetras or 12 silvers in reach: small setups (one laptop) never show one.
 - `render-png --visitor` refuses `--now` (a forced visit is drawn without the calendar).
+- A forced visit always goes left to right. To see the other way, render a scheduled one (`fishlock residents` gives the
+  time): `--fixture docked --seed 17 --secs 95` is a manta going right to left.
+- A swordfish is in the tank only up to `--progress 0.375`; after that there is just its line, so use about 0.1 (the default 0.5 has no fish).
+- `--visitor bottle` needs 30 mm of free floor away from vents: docked seed 3 has none and is refused (seed 11 works).
 - A render shows a resident only if the scene can hold it: `fishlock residents` says which ones it picked; a forced kind it cannot hold is named on stderr.
 - `--no-residents` is the tank of before the residents (tests pin its hashes). Every other render now has 2-3 residents, so old renders of the same seed differ.
 - The ghost light needs `--hour` at night (21-04) and is suppressed during 11:11.
