@@ -1,1 +1,2 @@
 id	date	ref	area	severity	class	symptom	cause	evidence	status	guard	due	from
+F-0001	2026-12-22		tests	med	test-gap	The quiet tank redrew up to 9.51% of a screen in crowded windows (limit 8%)	the cost gate sampled only seeds 1-6 at fixed start steps	docs/superpowers/progress/FACTS.md; 40 seeds measured in rare-visitors 05	guarded	tests/cost.rs		2026-12-17-rich-tank 04
