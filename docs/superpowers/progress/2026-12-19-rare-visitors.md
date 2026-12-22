@@ -4,7 +4,7 @@
 |---|---|---|---|---|
 | 00 | 00-spec.md | done | 54d6fff | orchestrator opus |
 | 01 | 01-scheme-manta-swordfish-bottle.md | done | d5390eb |  |
-| 02 | 02-boat-dolphins.md | in-progress |  |  |
+| 02 | 02-boat-dolphins.md | done | 77f284c |  |
 | 03 | 03-shark-diver.md | todo |  |  |
 
 ## Handover (newest first)
