@@ -229,8 +229,11 @@ cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bi
   segment with 67 fish under 0.5 s (`budget`), backdrop build under 100 ms per screen (`backdrop_budget`),
   and the damage gates (`cost`).
 - Cost numbers: `cargo test --release --test cost -- --nocapture`. Gates: changed area at most 8% on
-  externals and 14% on the laptop (docked, no visitor). Each of the ten residents is also forced into its scene: on a
+  externals and 14% on the laptop (docked, no visitor), on seeds 1-6 and on the eight worst ten-second windows
+  of seeds 1-40 (right external, no residents). Each of the ten residents is also forced into its scene: on a
   screen where it draws it must stay inside those limits and add at most 0.5 points to the mean.
+- Every window of docked seeds 1-40 (right external, 23:00, about 5 minutes on half the cores; run it after a change to
+  what the quiet tank draws): `cargo test --release --test cost -- --ignored record_quiet_tank_sweep --nocapture`
 - Snapshots (`tests/snapshots/pixel.txt`): after a change you meant to make, look at
   `render-png --fixture docked --seed 7 --secs 30 --hour 12`, then re-bless with
   `UPDATE_SNAPSHOTS=1 cargo test --test snapshot`.
@@ -240,8 +243,11 @@ cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bi
 - picom drops the area under the password box. The saver must redraw fully after every Expose/MapNotify (it does: `invalidate()`).
 - xsecurelock restarts savers on wake and on monitor changes. Start-up time is a black screen:
   one segment of fast-forward is about 0.2-0.34 s docked (limit 0.5 s), backdrop build 7-15 ms per screen (limit 100 ms).
-- The damage budget is tight: the worst external is 7.49% of its 8% limit. Fish cost most (about 3 points), then kelp (2-3).
+- The damage budget is tight: the worst ten seconds of docked seeds 1-40 change 7.63% of an external, of 8% allowed. Fish cost
+  most, then giant kelp. Fixed start steps miss the worst windows.
   A whale visit (9.2% mean on externals) and a passing boat (up to 11.2%) exceed the limit, so gates run without visitors.
+- The sim moves at 30 Hz, but fish and vent bubbles are drawn at 15 Hz, half on even steps and half on odd ones (`lag` in
+  `render/pixel/mod.rs`). The renderer works out last step's place from the velocity; it remembers nothing.
 - RNG lanes must be unique, or two features get tied together. A test scans `src` for duplicates.
 - Determinism code (`world`, `layout`, `terrain`, `sim/**`): no `HashMap`, threads, clock reads or `rand`; only `crate::rng::Rng`.
   A new `State` field needs a line in `State::hash` and in its test.

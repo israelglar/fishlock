@@ -102,6 +102,15 @@ Background: FACTS "The quiet tank alone passes the 8% limit". Limits stay 8% on 
   distance between 8 and 15 mm: if phase 05 changes the fish's steering, check it again.
 - The diver's lid has its own function, `elevens::chest_lid_wide`; `chest_lid` stays for 11:11 and the residents.
 
+## From phase 05 (later plans need this)
+
+- Fish and vent bubbles are drawn at 15 Hz (`lag` in `render/pixel/mod.rs`); the sim stays at 30 Hz, which is what the
+  rich-tank spec's "Movement stays at 30 Hz" now means. A new renderer of fish must use the same lag for place and swim frame.
+- The worst quiet window of docked seeds 1-40 is 7.63% (seed 16, step 21247, right external). `WORST_QUIET` in
+  `tests/cost.rs` gates eight such windows; `record_quiet_tank_sweep` checks every window. Run the sweep after any change
+  to what the quiet tank draws or how its fish move: the gate's fixed windows move with the sim.
+- The `Mode::Off` pins in `mode_off_is_the_old_tank` are now this phase's pixels; the state hashes did not change.
+
 ## Ground rules (every task)
 
 - **Displays:** free to run: `cargo build|test`, `render-png`, `state-hash`, `monitors`, `smoke`. **Never** run

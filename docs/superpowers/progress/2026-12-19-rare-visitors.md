@@ -11,6 +11,20 @@
 
 ## Handover (newest first)
 
+### Phase 05 → Israel
+
+- What exists now: fish and vent bubbles are drawn at 15 Hz, each on its own even or odd steps; the sim is unchanged and
+  `state-hash` did not move. The worst ten seconds of docked seeds 1-40 without a visitor fell from 9.51% to 7.63% (limit 8%).
+- The cost gate has eight more cases, the worst windows found (`WORST_QUIET`), and is faster: it re-times only a case
+  whose draw time is over. `record_quiet_tank_sweep` (ignored) redoes the search over all 40 seeds.
+- Deviations: none in what is drawn. Snapshots and the `Mode::Off` pins were re-blessed on purpose.
+- Open points: the motion was judged on still strips only, not live, so whether 15 Hz looks smooth enough is for Israel
+  to see on the lock screen. In the before/after pictures only the right external was opened; on the other two screens the
+  changed patches were counted. Seeds past 40 and layouts other than docked were not swept.
+- Where to look: any lock after the install, or two renders one step apart, `fishlock render-png --fixture docked
+  --seed 16 --hour 23 --secs 708.14` and `--secs 708.17` (`screen1.png`). Before/after strips are in
+  `~/.cache/fishlock-renders/quiet-05/`.
+
 ### Phase 03 → phase 05
 
 - What exists now: the shark and the tiny diver can take a whale's or turtle's slot, so all nine kinds are in. Near the shark

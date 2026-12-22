@@ -106,3 +106,6 @@
 - Clearing `scene.visits` after `Sim::new(.., step)` does not give a tank without visitors: a shark earlier in the segment has already moved the fish. Build the sim at the segment's first step, edit the visits, then `advance_to`.
 - Sources restored with `cp -p` after a trial edit need a `touch`: cargo compares modification times and can go on running the binary of the edited code.
 - Start-up with a shark in the segment (release): 0.24 s docked, 0.17 s row3.
+- The quiet tank's worst windows are where 30-45 fish are on docked's right external at once, and a fixed list of start steps misses them: 8.52% by the list, 9.51% over every window (seed 16). Since fish and bubbles are drawn at 15 Hz the worst of seeds 1-40 is 7.63%; this replaces the 8.52% above. A seed's gate row need not be its worst window (seed 23: 7.19% at step 11432, its row at 3000 reads 7.07%).
+- Tried for the same excess and not enough: only slow species at 15 Hz with kelp at 5 Hz (8.02%), a slower `KELP_PACE` on top (7.82-7.93%). Fish at 15 Hz alone leaves 0.04 points; bubbles too leave 0.37.
+- The `Mode::Off` pins of `mode_off_is_the_old_tank` are not the hashes of `tests/snapshots/pixel.txt` (that one is drawn with residents). Re-pin from the test's failure message, one run per case: it stops at the first that differs.
