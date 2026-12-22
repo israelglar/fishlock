@@ -62,7 +62,7 @@ impl Flounder {
 const SWAP_OUT: u64 = STEP_HZ;
 const SWAP_IN: u64 = 3 * STEP_HZ;
 const SWAP_BACK: u64 = 4 * STEP_HZ;
-const SWAP_END: u64 = (SWAP_SECS * STEP_HZ as f64) as u64;
+pub(crate) const SWAP_END: u64 = (SWAP_SECS * STEP_HZ as f64) as u64;
 pub const SPARE_SIDE: f64 = 7.5;
 
 /// Where the hermit crab is: `wears` shell 0 or 1, or None while it is out; `lying` are the empty shells (x, kind).

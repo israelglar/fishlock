@@ -243,7 +243,7 @@ pub fn residents(args: &[String]) -> Result<()> {
 /// The `residents` report: one line per resident, times in seconds from the segment's start.
 fn residents_text(state: &State, seed: u64, segment: u64) -> String {
     use crate::calendar::Window;
-    use crate::sim::residents::{acts::glide_steps, Den, Move};
+    use crate::sim::residents::{acts::{glide_steps, SWAP_END}, Den, Move};
     use std::fmt::Write as _;
     let secs = |step: u64| step as f64 / STEP_HZ as f64;
     let spans = |ws: &[Window]| ws.iter().map(|w| format!("{:.1}-{:.1}", secs(w.start_step), secs(w.end_step))).collect::<Vec<_>>().join(" ");
@@ -279,7 +279,7 @@ fn residents_text(state: &State, seed: u64, segment: u64) -> String {
         let _ = writeln!(o, "lid piece {} burps {}", l.piece, spans(&l.burps));
     }
     if let Some(h) = &r.hermit {
-        let swap = h.swap.map_or(String::new(), |s| format!(" swap {:.1}-{:.1}", secs(s), secs(s + 6 * STEP_HZ)));
+        let swap = h.swap.map_or(String::new(), |s| format!(" swap {:.1}-{:.1}", secs(s), secs(s + SWAP_END)));
         let _ = writeln!(o, "hermit range {:.1}-{:.1} spare shell {:.1}{swap}", h.x0, h.x1, h.spare_x);
     }
     if let Some(c) = &r.cleaner {
