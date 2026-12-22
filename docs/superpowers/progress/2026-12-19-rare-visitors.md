@@ -5,7 +5,7 @@
 | 00 | 00-spec.md | done | 54d6fff | orchestrator opus |
 | 01 | 01-scheme-manta-swordfish-bottle.md | done | d5390eb |  |
 | 02 | 02-boat-dolphins.md | done | 77f284c |  |
-| 04 | 04-resident-cost-gate.md | in-progress |  |  |
+| 04 | 04-resident-cost-gate.md | done | 62c6feb |  |
 | 03 | 03-shark-diver.md | todo |  |  |
 | 05 | 05-quiet-tank-cost.md | todo | | |
 
