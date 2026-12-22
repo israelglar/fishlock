@@ -465,12 +465,12 @@ pub(super) fn baby_frames(sp: Species) -> &'static [Sprite; 4] {
 /// jump when the hold ends and the fish's clock is the state's again. Not a knob.
 const HOLD_BEAT: f64 = 1.0 / 3.0;
 
-/// The clock fish `i` beats its tail by: the state's time, slowed from the hold's start for a heart's fish while
+/// The clock fish `i` beat its tail by `lag` steps ago: that step's time, slowed from the hold's start for a heart's fish while
 /// they hold, and from its arrival for the cleaner station's host (continuous at that instant). Both holds are whole
 /// seconds, and a 1x beat (every host species) ends on the right frame after any of them.
-pub(super) fn beat_time(state: &State, i: usize) -> f64 {
-    let time = state.time();
-    let step = state.local_step;
+pub(super) fn beat_time(state: &State, i: usize, lag: u64) -> f64 {
+    let step = state.local_step.saturating_sub(lag);
+    let time = step as f64 * DT;
     let heart = state.heart.as_ref().filter(|h| h.holding(step) && h.has(i)).map(|h| h.hold_start());
     let cleaned = state.cleaning.as_ref().filter(|r| r.host == i).and_then(|r| match r.phase(step) {
         Phase::Hold(k) => Some(step - k),
@@ -774,12 +774,12 @@ mod tests {
         let hold_start = 900 - 30;
         st.heart = Some(HeartRun { start_step: hold_start - HEART_GATHER_STEPS, centre: st.fish[0].pos, width: 90.0, spots: vec![(0, st.fish[0].pos)] });
         let t0 = hold_start as f64 * DT;
-        assert!((beat_time(&st, 0) - (t0 + 30.0 * DT * HOLD_BEAT)).abs() < 1e-9);
-        assert_eq!(beat_time(&st, 1), st.time());
+        assert!((beat_time(&st, 0, 0) - (t0 + 30.0 * DT * HOLD_BEAT)).abs() < 1e-9);
+        assert_eq!(beat_time(&st, 1, 0), st.time());
         st.heart.as_mut().unwrap().start_step = 900 - 10; // still gathering
-        assert_eq!(beat_time(&st, 0), st.time());
+        assert_eq!(beat_time(&st, 0, 0), st.time());
         st.heart = None;
-        assert_eq!(beat_time(&st, 0), st.time());
+        assert_eq!(beat_time(&st, 0, 0), st.time());
     }
 
     #[test]
@@ -790,7 +790,7 @@ mod tests {
         let mut st = Sim::new(crate::world::World::build(&m, &c), 1, 900).state;
         let mut at = |arrived: Option<u64>, i| {
             st.cleaning = Some(CleanRun { visit: 0, host: 0, start_step: 800, stop: st.fish[0].pos, arrived });
-            (beat_time(&st, i), st.time())
+            (beat_time(&st, i, 0), st.time())
         };
         let (beat, time) = at(Some(900), 0);
         assert!((beat - time).abs() < 1e-9, "a jump at the arrival: {beat} against {time}");

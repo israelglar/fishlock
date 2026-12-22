@@ -32,15 +32,16 @@ fn hashes(world: &World, sim: &Sim, hour: f64) -> Vec<u64> {
         .collect()
 }
 
-/// With `Mode::Off` the saver draws exactly the tank of before the residents: these are `tests/snapshots/pixel.txt`
-/// at HEAD 39cba27 (phase 04 of the calendar plan), seed 7, step 900.
+/// With `Mode::Off` the saver draws the tank without residents: seed 7, step 900, pinned when phase 05 of the rare
+/// visitors began to draw fish and bubbles at 15 Hz. What still ties it to the tank of before the residents is the
+/// sim: its `state-hash` did not move in that phase.
 #[test]
 fn mode_off_is_the_old_tank() {
     let off = Picks { mode: Mode::Off, force: Vec::new() };
     for (fixture, hour, want) in [
-        ("docked", 12.0, vec![0x85d24614fcb6724d, 0xdfff3e69eaebb11d, 0xaa0bf92ae9c7c00e]),
-        ("docked", 23.0, vec![0xad405d01a57cf0fd, 0x33dbc52fe34d779d, 0x554c5befe89fb90e]),
-        ("wide-right", 12.0, vec![0xb552706834e0420d, 0xef8e54ce312d620f]),
+        ("docked", 12.0, vec![0x8dd6380605db1c49, 0xbc92bc15bea7365d, 0x807594b84fa74d2f]),
+        ("docked", 23.0, vec![0xa8f3bb91c909956d, 0x2aaee6f41be6a151, 0x03844624fc71d005]),
+        ("wide-right", 12.0, vec![0xc22cf9e0812f1149, 0xb5a6134efdb3a1e7]),
     ] {
         let (m, c) = fixtures::by_name(fixture).unwrap();
         let world = World::build(&m, &c);

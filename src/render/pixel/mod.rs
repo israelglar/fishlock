@@ -25,13 +25,24 @@ mod testrig;
 use self::backdrop::{art_px, build, build_with, Paint};
 use self::canvas::Canvas;
 use self::light::Light;
-use crate::geom::RectPx;
+use crate::geom::{RectPx, V2};
 use crate::render::{Framebuffer, Renderer, Viewport};
-use crate::sim::{fear, shark_at, State};
+use crate::sim::{fear, shark_at, Fish, State, DT};
 use crate::world::World;
 
 /// Above this share of the screen, push the whole frame instead of rects.
 const FULL_FRAME_RATIO: f64 = 0.4;
+
+/// How many steps ago a fish or vent bubble is drawn as it was: each moves on screen at 15 Hz, half the sim's rate, on its
+/// own even or odd steps by `key`, so neighbours do not all change on the same frame.
+fn lag(step: u64, key: u64) -> u64 {
+    u64::from(step > 0 && step % 2 != key % 2)
+}
+
+/// `lag` of fish `i`; none for one that stands still (the cleaner's host in its hold).
+fn fish_lag(step: u64, i: usize, f: &Fish) -> u64 {
+    if f.vel == V2::ZERO { 0 } else { lag(step, i as u64) }
+}
 
 #[derive(Default)]
 pub struct PixelRenderer {
@@ -64,8 +75,10 @@ impl PixelRenderer {
         let shark = shark_at(&state.scene.visits, &state.terrain, state.local_step);
         let mut spots = Vec::new();
         for (i, f) in state.fish.iter().enumerate() {
-            let (x, y) = vp.to_px(f.pos);
-            fish::draw(c, f, fear(shark, f.pos), fish::beat_time(state, i), x / art, y / art, env.light, &depth);
+            // Place and swim frame of the same step. The place is off for one step when `confine` or a drive changed `vel`.
+            let lag = fish_lag(state.local_step, i, f);
+            let (x, y) = vp.to_px(f.pos - f.vel * (lag as f64 * DT));
+            fish::draw(c, f, fear(shark, f.pos), fish::beat_time(state, i, lag), x / art, y / art, env.light, &depth);
             glow::stalk(c, env, f, x / art, y / art);
             spots.extend(glow::lure(f, x / art, y / art, env.t));
         }
@@ -165,7 +178,7 @@ impl PixelRenderer {
             residents::after_crab(&mut cur, &env, state);
             visitors::after_crab(&mut cur, &env, state);
             plants::tufts(&mut cur, &env, &state.plants);
-            creatures::bubbles(&mut cur, &env, &state.bubbles, state.time());
+            creatures::bubbles(&mut cur, &env, &state.bubbles, state.local_step);
             residents::after_bubbles(&mut cur, &env, state);
             visitors::after_bubbles(&mut cur, &env, state);
             plankton::draw(&mut cur, &env, &self.specks);
@@ -209,8 +222,7 @@ impl PixelRenderer {
 mod tests {
     use super::*;
     use crate::fixtures;
-    use crate::geom::V2;
-    use crate::sim::{anchor_window, boat_at, lid_window, Anchor, BoatAt, Detail, Fish, Sim, Species, Visit, VisitorKind, SEGMENT_STEPS};
+    use crate::sim::{anchor_window, boat_at, lid_window, Anchor, BoatAt, Detail, Sim, Species, Visit, VisitorKind, SEGMENT_STEPS};
 
     fn world_of(name: &str) -> World {
         let (m, c) = fixtures::by_name(name).unwrap();
@@ -936,6 +948,131 @@ mod tests {
         let (bd, cur) = draw(&sim);
         let over_near = (0..bd.h).flat_map(|y| (0..bd.w).map(move |x| (x, y))).filter(|&(x, y)| bd.is_near(x, y) && cur.get(x, y) != bd.get(x, y)).count();
         assert!(over_near > 20, "fish in the sand should be drawn over it: {over_near}");
+    }
+
+    /// A tank whose only fish are tetras swimming right in open water, the `n`th 40 mm under the one before.
+    fn tetras(world: &World, vp: &Viewport, n: usize) -> Sim {
+        let mut sim = Sim::new(world.clone(), 3, 0);
+        let v = vp.screen.visible;
+        sim.state.fish = (0..n).map(|i| Fish::new(Species::Tetra, V2::new(v.x + 150.0, v.y + 60.0 + 40.0 * i as f64), V2::new(30.0, 0.0))).collect();
+        sim
+    }
+
+    /// Only the fish of `state`, as the renderer draws them.
+    fn fish_canvas(world: &World, vp: &Viewport, state: &State) -> Canvas {
+        let mut r = PixelRenderer::default();
+        r.prepare(world, vp);
+        plants::tests::with_env(state, vp, |c, e| {
+            r.fish(c, state, vp, e);
+            c.clone()
+        })
+    }
+
+    /// `f` alone, drawn at its `pos` with its tail at `time`.
+    fn fish_at_pos(vp: &Viewport, state: &State, f: &Fish, time: f64) -> Canvas {
+        let art = f64::from(art_px(vp));
+        let (x, y) = vp.to_px(f.pos);
+        plants::tests::with_env(state, vp, |c, e| {
+            fish::draw(c, f, 0.0, time, x / art, y / art, e.light, &|cy| e.f.t(e.f.row_y(cy)));
+            c.clone()
+        })
+    }
+
+    /// Moved by the sim, a fish is drawn where it is on its own steps and where it was on the others.
+    #[test]
+    fn a_fish_moves_every_other_step() {
+        let world = world_of("docked");
+        let vp = vp_of(&world, 0);
+        let mut sim = tetras(&world, &vp, 1);
+        let mut want = fish_at_pos(&vp, &sim.state, &sim.state.fish[0], 0.0);
+        let mut moves = 0;
+        for step in 1..=60 {
+            sim.advance_to(step);
+            let f = &sim.state.fish[0];
+            assert_eq!(f.facing, 1.0, "step {step}: it turned");
+            if step % 2 == 0 {
+                let now = fish_at_pos(&vp, &sim.state, f, sim.state.time());
+                moves += usize::from(!now.diff(&want).is_empty());
+                want = now;
+            }
+            assert!(fish_canvas(&world, &vp, &sim.state).diff(&want).is_empty(), "step {step}");
+        }
+        assert!(moves >= 20, "{moves} moves in 60 steps");
+    }
+
+    #[test]
+    fn neighbouring_fish_never_change_on_the_same_step() {
+        let world = world_of("docked");
+        let vp = vp_of(&world, 0);
+        let mut sim = tetras(&world, &vp, 2);
+        let mut before = fish_canvas(&world, &vp, &sim.state);
+        let mut moves = [0; 2];
+        for step in 1..=60 {
+            sim.advance_to(step);
+            let row = |i: usize| vp.to_px(sim.state.fish[i].pos).1 / f64::from(art_px(&vp));
+            let middle = (row(0) + row(1)) / 2.0;
+            let now = fish_canvas(&world, &vp, &sim.state);
+            let rects = now.diff(&before);
+            let upper = rects.iter().any(|r| f64::from(r.y) < middle);
+            let lower = rects.iter().any(|r| f64::from(r.y + r.h) > middle);
+            assert!(!(upper && lower), "step {step}: both changed");
+            moves[0] += usize::from(upper);
+            moves[1] += usize::from(lower);
+            before = now;
+        }
+        assert!(moves.iter().all(|&n| n >= 20), "{moves:?} moves in 60 steps");
+    }
+
+    #[test]
+    fn a_standing_fish_is_drawn_at_its_place_on_every_step() {
+        let world = world_of("docked");
+        let vp = vp_of(&world, 0);
+        let mut sim = tetras(&world, &vp, 1);
+        sim.state.fish[0].vel = V2::ZERO;
+        for step in [0, 1, 900, 901] {
+            sim.state.local_step = step;
+            let want = fish_at_pos(&vp, &sim.state, &sim.state.fish[0], sim.state.time());
+            assert!(fish_canvas(&world, &vp, &sim.state).diff(&want).is_empty(), "step {step}");
+        }
+    }
+
+    #[test]
+    fn the_first_two_steps_of_a_scene_draw() {
+        let world = world_of("docked");
+        for i in 0..world.screens.len() {
+            let vp = vp_of(&world, i);
+            for step in [0, 1] {
+                fresh(&world, &vp, &Sim::new(world.clone(), 7, step).state, 12.0);
+            }
+        }
+    }
+
+    /// From a heart's gather through its hold to the scatter, no fish's swim clock runs backwards: the beat is slower
+    /// in the hold, so a whole step taken off it every other step would.
+    #[test]
+    fn the_swim_clock_never_goes_backwards_through_a_heart() {
+        use crate::calendar::{days_from_civil, LocalClock, MonthDay, DAY};
+        use crate::sim::HEART_GATHER_STEPS;
+        let world = world_of("docked");
+        let clock = LocalClock::at(days_from_civil(2026, 3, 14) * DAY + 12 * 3600).with_birthdays(vec![MonthDay { m: 3, d: 14 }]);
+        let (mut sim, w) = (1..20u64)
+            .find_map(|s| {
+                let w = Sim::with_clock(world.clone(), s, 0, clock.clone()).state.scene.events.heart?;
+                let sim = Sim::with_clock(world.clone(), s, w.start_step, clock.clone());
+                sim.state.heart.is_some().then_some((sim, w))
+            })
+            .expect("a heart in seeds 1..20");
+        let fish: Vec<usize> = sim.state.heart.iter().flat_map(|h| h.spots.iter().map(|s| s.0)).collect();
+        assert!(fish.iter().any(|i| i % 2 == 0) && fish.iter().any(|i| i % 2 == 1), "one parity only: {fish:?}");
+        let mut before = vec![0.0; fish.len()];
+        for step in w.start_step + HEART_GATHER_STEPS - 5..w.end_step + 5 {
+            sim.advance_to(step);
+            for (&i, before) in fish.iter().zip(&mut before) {
+                let now = fish::beat_time(&sim.state, i, fish_lag(step, i, &sim.state.fish[i]));
+                assert!(now >= *before, "step {step}, fish {i}: {before} then {now}");
+                *before = now;
+            }
+        }
     }
 
     #[test]

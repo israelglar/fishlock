@@ -1,13 +1,14 @@
 //! The animals and air of the tank, ported from the mockup's eel, crab, bubble and far-fish blocks:
 //! garden eels, the crab, rising bubbles and shoals of tiny far fish. Eels and far fish follow the
-//! 10 Hz plant clock; the crab and bubbles move at the sim's 30 Hz.
+//! 10 Hz plant clock; the crab moves at the sim's 30 Hz, bubbles at 15 Hz.
 
 use super::canvas::{round_half_up, Canvas};
 use super::frame::PX;
 use super::light::{hex, mix, mul, Rgb};
+use super::lag;
 use super::plants::Env;
 use crate::rng::{mix as mix_seed, Rng};
-use crate::sim::{Bubble, Crab, Eel, PieceKind, Scene};
+use crate::sim::{Bubble, Crab, Eel, PieceKind, Scene, DT, RISE_BASE, RISE_PER_SIZE};
 use crate::terrain::Terrain;
 
 const EEL_SINK: i32 = 1;
@@ -160,16 +161,24 @@ pub(super) fn bubble_cells(c: &mut Canvas, e: &Env, cx: i32, cy: i32, size: u8) 
     }
 }
 
+/// Which steps a bubble moves on (see `lag`): a random half of them each way.
+fn bubble_key(b: &Bubble) -> u64 {
+    u64::from(b.phase >= std::f64::consts::PI)
+}
+
 /// Bubbles: 1 cell, 2 x 2 with a highlight, or a 4 x 4 ring with a highlight, in the water colour
-/// of their row mixed with white. They wobble sideways by their phase.
-pub(super) fn bubbles(c: &mut Canvas, e: &Env, bubbles: &[Bubble], time: f64) {
+/// of their row mixed with white. They wobble sideways by their phase, and are drawn as `lag` says at `step`.
+pub(super) fn bubbles(c: &mut Canvas, e: &Env, bubbles: &[Bubble], step: u64) {
     let f = e.f;
     for b in bubbles {
         if !e.sees(b.pos.x, 8.0 * PX) {
             continue;
         }
+        let lag = lag(step, bubble_key(b));
+        let time = step.saturating_sub(lag) as f64 * DT;
+        let y = b.pos.y + (RISE_BASE + RISE_PER_SIZE * f64::from(b.size)) * (lag as f64 * DT);
         let cx = round_half_up(f.u(b.pos.x) + (time * 3.0 + b.phase).sin() * 2.0).clamp(-1.0e6, 1.0e6) as i32;
-        let cy = round_half_up((b.pos.y - f.oy) / f.ky).clamp(-1.0e6, 1.0e6) as i32;
+        let cy = round_half_up((y - f.oy) / f.ky).clamp(-1.0e6, 1.0e6) as i32;
         if cy < -4 || cy > c.h + 4 {
             continue;
         }
@@ -264,11 +273,60 @@ mod tests {
         for (size, dims, cells) in [(1u8, (1, 1), 1), (2, (2, 2), 4), (3, (4, 4), 9)] {
             let b = Bubble { pos: crate::geom::V2::new(x, y), size, phase: 0.0 };
             with_env(&sim.state, &vp, |c, e| {
-                bubbles(c, e, &[b], 0.0);
+                bubbles(c, e, &[b], 0);
                 let d = drawn(c);
                 assert_eq!((bbox(&d), d.len()), (dims, cells), "size {size}");
             });
         }
+    }
+
+    /// Cells of `b` alone at the sim's step.
+    fn bubble_at(sim: &Sim, vp: &crate::render::Viewport, b: &Bubble) -> Vec<(i32, i32)> {
+        with_env(&sim.state, vp, |c, e| {
+            bubbles(c, e, std::slice::from_ref(b), sim.state.local_step);
+            drawn(c)
+        })
+    }
+
+    /// Moved by the sim, two bubbles of different keys take turns: neither changes on a step it lags on.
+    #[test]
+    fn bubbles_move_every_other_step_and_take_turns() {
+        let world = world_of("docked");
+        let vp = vp_of(&world, 0);
+        let v = vp.screen.visible;
+        for size in 1..=3 {
+            let mut sim = Sim::new(world.clone(), 3, 0);
+            // No vents: only these two bubbles.
+            sim.state.scene = std::sync::Arc::new(Scene::default());
+            sim.state.bubbles = [1.0, 4.0].map(|phase| Bubble { pos: crate::geom::V2::new(v.x + 100.0, v.y + 200.0), size, phase }).to_vec();
+            let mut before: Vec<_> = sim.state.bubbles.iter().map(|b| bubble_at(&sim, &vp, b)).collect();
+            let mut moves = [0; 2];
+            for step in 1..=60u64 {
+                sim.advance_to(step);
+                for (k, b) in sim.state.bubbles.iter().enumerate() {
+                    let now = bubble_at(&sim, &vp, b);
+                    if now != before[k] {
+                        assert_eq!(step % 2, k as u64, "size {size}: bubble {k} changed on step {step}");
+                        moves[k] += 1;
+                    }
+                    before[k] = now;
+                }
+            }
+            assert!(moves.iter().all(|&n| n >= 20), "size {size}: {moves:?} moves in 60 steps");
+        }
+    }
+
+    #[test]
+    fn about_half_the_bubbles_of_a_scene_move_on_each_step() {
+        let world = world_of("docked");
+        let mut keys = [0usize; 2];
+        for seed in 1..=8 {
+            for b in &Sim::new(world.clone(), seed, 900).state.bubbles {
+                keys[bubble_key(b) as usize] += 1;
+            }
+        }
+        let share = keys[1] as f64 / (keys[0] + keys[1]) as f64;
+        assert!((0.4..=0.6).contains(&share), "{keys:?}");
     }
 
     #[test]
