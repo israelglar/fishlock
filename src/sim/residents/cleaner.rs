@@ -1,8 +1,7 @@
 //! Cleaner station (spec 2.7): in a visit the host swims to the station's stop and hangs there dead still while the
 //! wrasse pick at it. A visit waits up to `WAIT_STEPS` for the host to be in reach; the hold counts from its arrival.
 //! The run lives in `State::cleaning` (hashed) until the next visit's replaces it. Pure: no RNG.
-use super::super::heart::clear_line;
-use super::super::step::{confine, turn_to};
+use super::super::heart::{clear_line, gather, turn_whole, SETTLE};
 use super::super::water::Water;
 use super::{Cleaner, LAST_STEP};
 use crate::geom::V2;
@@ -20,8 +19,6 @@ const AIM_STEPS: u64 = 8 * STEP_HZ;
 const APPROACH_SPEED: f64 = 2.0; // x cruise, the approach's cap
 const REACH_SHARE: f64 = 0.7; // reach = REACH_SHARE * APPROACH_SPEED * cruise * AIM_STEPS
 const ARRIVE: f64 = 3.0; // mm
-const SETTLE: f64 = 0.5; // s: ease to a halt this long before the aim
-const TURN_MIN: f64 = 2.0; // mm/s: slower than this sideways, it does not turn
 
 /// One visit under way, or over.
 #[derive(Clone, Debug, PartialEq)]
@@ -104,30 +101,19 @@ pub(in crate::sim) fn update(s: &mut State) {
     }
 }
 
-/// Moves the host for the step at `local_step`: the heart's ease-out to the stop, then dead still, only finishing a
+/// Moves the host for the step at `local_step`: the heart's gather to the stop, then dead still, only finishing a
 /// half-done turn.
 pub(in crate::sim) fn drive(run: &CleanRun, t: &Terrain, w: &Water, fish: &mut [Fish], local_step: u64) {
     let Some(f) = fish.get_mut(run.host) else { return };
-    let whole_turn = if f.facing < 0.0 { -1.0 } else { 1.0 };
     match run.phase(local_step) {
         Phase::Approach => {
-            let prev = f.pos;
             let left = (AIM_STEPS as f64 - local_step.saturating_sub(run.start_step) as f64) * DT - SETTLE;
-            let want = (run.stop - f.pos) * if left <= 2.0 * DT { 1.0 / DT } else { 2.0 / left };
             let cap = APPROACH_SPEED * f.cruise;
-            let len = want.len();
-            f.vel = if len > cap { want * (cap / len) } else { want };
-            f.pos = f.pos + f.vel * DT;
-            confine(t, w, f, prev);
-            if f.vel.x.abs() > TURN_MIN {
-                turn_to(f, f.vel.x.signum());
-            } else if left <= 0.0 {
-                turn_to(f, whole_turn);
-            }
+            gather(f, run.stop, left, cap, t, w);
         }
         Phase::Hold(_) => {
             f.vel = V2::ZERO;
-            turn_to(f, whole_turn);
+            turn_whole(f);
         }
         Phase::Leaving(_) | Phase::Over => {}
     }

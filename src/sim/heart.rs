@@ -22,7 +22,7 @@ const GRID: (usize, usize) = (7, 5);
 const CLEAR: f64 = 6.0; // mm of open water under an outline point (Water::open_near)
 const LINE_STEP: f64 = 4.0; // mm between clear-line samples
 const LINE_GAP: f64 = 2.0; // mm kept under the line (step.rs's M)
-const SETTLE: f64 = 0.5; // s: arrive this long before the hold
+pub(super) const SETTLE: f64 = 0.5; // s: a gather arrives this long before its aim
 const WOBBLE: f64 = 0.6; // mm, vertical bob in the hold (spec: at most 1)
 const WOBBLE_PERIOD: f64 = 1.6; // s
 const TURN_MIN: f64 = 2.0; // mm/s: slower than this sideways, a gathering fish does not turn
@@ -273,6 +273,33 @@ fn bob_at(k: usize, t: f64) -> V2 {
     V2::new(0.0, WOBBLE * (TAU * t / WOBBLE_PERIOD + k as f64 * 0.9).sin())
 }
 
+/// Swims `f` for one step at `want`, capped at `cap` mm/s; rock and home still apply (`confine`).
+fn swim(f: &mut Fish, want: V2, cap: f64, t: &Terrain, w: &Water) {
+    let prev = f.pos;
+    let len = want.len();
+    f.vel = if len > cap { want * (cap / len) } else { want };
+    f.pos = f.pos + f.vel * DT;
+    confine(t, w, f, prev);
+}
+
+/// Finishes any half turn.
+pub(super) fn turn_whole(f: &mut Fish) {
+    turn_to(f, if f.facing < 0.0 { -1.0 } else { 1.0 });
+}
+
+/// One step of a gather onto `target`, also the cleaner host's approach: an ease-out, on time for a fish that can keep
+/// up and slowing as it arrives. `left` is the time to the aim less `SETTLE`, s. It turns the way it swims; once
+/// `left` is gone, a fish too slow to turn by its swim finishes any half turn.
+pub(super) fn gather(f: &mut Fish, target: V2, left: f64, cap: f64, t: &Terrain, w: &Water) {
+    let want = (target - f.pos) * if left <= 2.0 * DT { 1.0 / DT } else { 2.0 / left };
+    swim(f, want, cap, t, w);
+    if f.vel.x.abs() > TURN_MIN {
+        turn_to(f, f.vel.x.signum());
+    } else if left <= 0.0 {
+        turn_whole(f);
+    }
+}
+
 /// Moves the run's fish for the step at `local_step` (spec 3.4): in the gather an ease-out to the point, on time for a
 /// fish that can keep up and slowing as it arrives, `SETTLE` before the hold, capped at `GATHER_SPEED` x cruise; in
 /// the hold the point plus a small bob, facing kept. Rock and home still apply (`confine`). In the last `SETTLE` a fish
@@ -280,27 +307,16 @@ fn bob_at(k: usize, t: f64) -> V2 {
 pub(super) fn drive(h: &HeartRun, t: &Terrain, w: &Water, fish: &mut [Fish], local_step: u64) {
     let since = local_step.saturating_sub(h.start_step);
     let gathering = since < HEART_GATHER_STEPS;
-    let settling = gathering && (HEART_GATHER_STEPS - since) as f64 * DT <= SETTLE;
     for (k, &(i, p)) in h.spots.iter().enumerate() {
         let Some(f) = fish.get_mut(i) else { continue };
-        let prev = f.pos;
-        let want = if gathering {
+        let cap = GATHER_SPEED * f.cruise;
+        if gathering {
             let left = (HEART_GATHER_STEPS - since) as f64 * DT - SETTLE;
             // Aim at where the hold's bob starts (t = 0), so the gather ends exactly where the hold begins.
-            (p + bob_at(k, 0.0) - f.pos) * if left <= 2.0 * DT { 1.0 / DT } else { 2.0 / left }
+            gather(f, p + bob_at(k, 0.0), left, cap, t, w);
         } else {
-            let t = (since - HEART_GATHER_STEPS) as f64 * DT;
-            (p + bob_at(k, t) - f.pos) * (1.0 / DT)
-        };
-        let cap = GATHER_SPEED * f.cruise;
-        let len = want.len();
-        f.vel = if len > cap { want * (cap / len) } else { want };
-        f.pos = f.pos + f.vel * DT;
-        confine(t, w, f, prev);
-        if gathering && f.vel.x.abs() > TURN_MIN {
-            turn_to(f, f.vel.x.signum());
-        } else if settling {
-            turn_to(f, if f.facing < 0.0 { -1.0 } else { 1.0 });
+            let secs = (since - HEART_GATHER_STEPS) as f64 * DT;
+            swim(f, (p + bob_at(k, secs) - f.pos) * (1.0 / DT), cap, t, w);
         }
     }
 }
