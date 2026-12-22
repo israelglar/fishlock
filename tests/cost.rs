@@ -1,8 +1,9 @@
 use fishlock::calendar::{days_from_civil, LocalClock, DAY};
 use fishlock::fixtures;
+use fishlock::geom::RectPx;
 use fishlock::render::pixel::PixelRenderer;
 use fishlock::render::{Framebuffer, Renderer, Viewport};
-use fishlock::sim::{anchor_window, boat_at, forced_visit, Anchor, Detail, Mode, Picks, ResidentKind, Sim, Visit, VisitorKind, SEGMENT_STEPS, STEP_HZ};
+use fishlock::sim::{anchor_window, boat_at, forced_visit, Anchor, Detail, Mode, Picks, ResidentKind, Sim, State, Visit, VisitorKind, SEGMENT_STEPS, STEP_HZ};
 use std::sync::Arc;
 use fishlock::world::World;
 use std::time::Instant;
@@ -19,6 +20,10 @@ const EXTERNAL_MAX: f64 = 0.08;
 const LAPTOP_MAX: f64 = 0.14;
 const FULL_FRAME: f64 = 0.4;
 const DRAW_P99_MS: f64 = 4.0;
+/// The most a resident may add to a screen's mean changed share, on a screen where it draws. The limits above do
+/// not see an expensive resident where the quiet tank is cheap: a flounder on docked's left screen (tank 2.7%) could
+/// cost 5 points and pass. The largest measured is the flounder's, 0.26 points on the laptop.
+const ADDED_MAX: f64 = 0.005;
 
 struct Run {
     /// Mean changed share of the screen, worst frame share, most rects in a frame.
@@ -27,6 +32,17 @@ struct Run {
     rects: usize,
     /// Draw time per frame, ms, sorted.
     ms: Vec<f64>,
+}
+
+impl Run {
+    fn p99(&self) -> f64 {
+        self.ms[self.ms.len() * 99 / 100]
+    }
+}
+
+/// The share of a screen of `area` pixels that a frame's rects changed.
+fn share(rects: &[RectPx], area: f64) -> f64 {
+    rects.iter().map(|q| q.area()).sum::<i64>() as f64 / area
 }
 
 /// What crosses the tank during a run.
@@ -123,7 +139,7 @@ fn run_picked(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossin
         let t = Instant::now();
         let d = r.draw(&sim.state, hour, &mut fb);
         ms.push(t.elapsed().as_secs_f64() * 1000.0);
-        let share = d.iter().map(|q| q.area()).sum::<i64>() as f64 / area;
+        let share = share(&d, area);
         sum += share;
         worst = worst.max(share);
         rects = rects.max(d.len());
@@ -426,40 +442,205 @@ fn resident_cases(world: &World) -> Vec<(ResidentKind, f64, u64, u64)> {
     out
 }
 
-/// The residents drawn so far, each forced into its scene, stay inside the same gates as the quiet tank.
+/// A sim at `start` with no visits, as `run_picked` leaves it for `Crossing::None`.
+fn quiet_sim(world: &World, seed: u64, start: u64, picks: Picks) -> Sim {
+    let mut sim = Sim::with_residents(world.clone(), seed, start, LocalClock::none(), picks);
+    let mut scene = (*sim.state.scene).clone();
+    scene.visits.clear();
+    sim.state.scene = Arc::new(scene);
+    sim
+}
+
+/// What takes `kind` out of any state of `of`'s segment, so it is not drawn; the sim that made the state is untouched.
+fn without(of: &State, kind: ResidentKind) -> impl Fn(&mut State) {
+    let mut scene = (*of.scene).clone();
+    let r = &mut scene.residents;
+    match kind {
+        ResidentKind::Flounder => r.flounder = None,
+        ResidentKind::Octopus => r.octopus = None,
+        ResidentKind::Starfish => r.starfish = None,
+        ResidentKind::Seahorses => r.seahorses = None,
+        ResidentKind::Lid => r.lid = None,
+        ResidentKind::Hermit => r.hermit = None,
+        ResidentKind::Cleaner => r.cleaner = None,
+        ResidentKind::Baby => r.baby = None,
+        ResidentKind::Ghost => r.ghost = None,
+        ResidentKind::Ring => r.ring = None,
+    }
+    let scene = Arc::new(scene);
+    move |state| {
+        state.scene = scene.clone();
+        // The babies are drawn from the state, not from the plan.
+        if kind == ResidentKind::Baby {
+            state.babies = None;
+        }
+    }
+}
+
+/// One screen of a measured case.
+struct Measured {
+    external: bool,
+    /// The run with everything in it.
+    run: Run,
+    /// Its mean minus the mean of the run with the thing removed.
+    added: f64,
+    /// A frame differed between the two: the thing draws on this screen.
+    draws: bool,
+}
+
+/// `FRAMES` frames of every screen from `sim`, which is at step `start`, each drawn as it is and with `remove` applied
+/// to the state, after one warm-up frame. Only the first of the two is timed.
+fn measure(world: &World, mut sim: Sim, start: u64, hour: f64, remove: impl Fn(&mut State)) -> Vec<Measured> {
+    // `remove` may hold this segment's scene.
+    assert!(start % SEGMENT_STEPS + FRAMES < SEGMENT_STEPS, "the run from step {start} leaves its segment");
+    let mut gone = sim.state.clone();
+    remove(&mut gone);
+    let mut screens: Vec<_> = world
+        .screens
+        .iter()
+        .map(|s| {
+            let vp = Viewport::new(s, s.px.w, s.px.h);
+            let [with, without] = [&sim.state, &gone].map(|state| {
+                let mut r = PixelRenderer::default();
+                r.prepare(world, &vp);
+                let mut fb = Framebuffer::new(s.px.w, s.px.h);
+                r.draw(state, hour, &mut fb);
+                (r, fb)
+            });
+            let run = Run { mean: 0.0, worst: 0.0, rects: 0, ms: Vec::new() };
+            let m = Measured { external: s.px.w == 2560 && s.px.h == 1440, run, added: 0.0, draws: false };
+            ((s.px.w * s.px.h) as f64, with, without, m)
+        })
+        .collect();
+    for f in 1..=FRAMES {
+        sim.advance_to(start + f);
+        let mut gone = sim.state.clone();
+        remove(&mut gone);
+        for (area, with, without, m) in &mut screens {
+            let t = Instant::now();
+            let d = with.0.draw(&sim.state, hour, &mut with.1);
+            m.run.ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            let changed = share(&d, *area);
+            m.run.mean += changed;
+            m.run.worst = m.run.worst.max(changed);
+            m.run.rects = m.run.rects.max(d.len());
+            m.added += changed - share(&without.0.draw(&gone, hour, &mut without.1), *area);
+            // Comparing two whole frames is slow: every fifth step is enough.
+            m.draws = m.draws || (f % 5 == 0 && with.1 != without.1);
+        }
+    }
+    screens
+        .into_iter()
+        .map(|(.., mut m)| {
+            m.run.mean /= FRAMES as f64;
+            m.added /= FRAMES as f64;
+            m.run.ms.sort_by(f64::total_cmp);
+            m
+        })
+        .collect()
+}
+
+/// What one screen of a resident's case fails. The damage limits hold only where it `draws`: elsewhere the mean is the
+/// quiet tank's own.
+fn judge_screen(external: bool, draws: bool, mean: f64, added: f64, worst: f64, p99: f64) -> Vec<String> {
+    let limit = if external { EXTERNAL_MAX } else { LAPTOP_MAX };
+    let mut failures = Vec::new();
+    if draws && mean > limit {
+        failures.push(format!("mean damage {:.2}% over {:.0}%", mean * 100.0, limit * 100.0));
+    }
+    if draws && added > ADDED_MAX {
+        failures.push(format!("adds {:.3} points of mean damage, over {:.1}", added * 100.0, ADDED_MAX * 100.0));
+    }
+    if worst >= FULL_FRAME {
+        failures.push(format!("a frame changed {:.0}% (full-frame fallback)", worst * 100.0));
+    }
+    if p99 > DRAW_P99_MS {
+        failures.push(format!("draw p99 {p99:.2} ms over {DRAW_P99_MS}"));
+    }
+    failures
+}
+
+/// What a whole case fails, from where it draws: a wrong start step, or a kind that stopped drawing, must not pass.
+fn judge_case(draws: &[bool]) -> Option<&'static str> {
+    (!draws.contains(&true)).then_some("draws on no screen")
+}
+
+#[test]
+fn the_resident_judge_holds_the_damage_limits_only_where_it_draws() {
+    let passes = |external, draws, mean, added| judge_screen(external, draws, mean, added, 0.1, 1.0).is_empty();
+    assert!(passes(true, false, 0.085, 0.0), "the quiet tank's own excess");
+    assert!(!passes(true, true, 0.085, 0.0));
+    assert!(!passes(true, true, 0.04, 0.006));
+    assert!(passes(true, true, 0.04, 0.003));
+    assert!(passes(false, true, 0.13, 0.0));
+    assert!(!passes(false, true, 0.145, 0.0));
+    assert_eq!(judge_screen(true, false, 0.04, 0.0, FULL_FRAME, 1.0).len(), 1, "full frame where it does not draw");
+    assert_eq!(judge_screen(true, false, 0.04, 0.0, 0.1, DRAW_P99_MS + 1.0).len(), 1, "slow where it does not draw");
+    assert!(judge_case(&[false, false, false]).is_some());
+    assert!(judge_case(&[false, true, false]).is_none());
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing test: run with --release")]
+fn the_resident_gate_fails_something_as_expensive_as_the_fish() {
+    let (m, c) = fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    let start = 5_370;
+    let screens = measure(&world, quiet_sim(&world, 1, start, Picks::default()), start, 12.0, |s| s.fish.clear());
+    for (i, m) in screens.iter().enumerate() {
+        assert!(m.draws, "screen {i}");
+        assert!(m.run.mean < if m.external { EXTERNAL_MAX } else { LAPTOP_MAX }, "screen {i}: {}", m.run.mean);
+        assert!(m.added > 0.01, "screen {i}: {}", m.added);
+        let failures = judge_screen(m.external, m.draws, m.run.mean, m.added, m.run.worst, 0.0);
+        assert!(failures.len() == 1 && failures[0].starts_with("adds"), "screen {i}: {failures:?}");
+    }
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing test: run with --release")]
+fn a_resident_that_is_not_in_the_scene_adds_nothing_and_draws_nowhere() {
+    let (m, c) = fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    let start = 3_000;
+    let sim = quiet_sim(&world, 1, start, Picks::default());
+    let kind = ResidentKind::ALL.into_iter().find(|&k| !sim.state.scene.residents.has(k)).expect("no scene holds all ten");
+    let remove = without(&sim.state, kind);
+    for (i, m) in measure(&world, sim, start, 12.0, remove).iter().enumerate() {
+        assert!(!m.draws && m.added == 0.0, "{kind:?} screen {i}: added {}", m.added);
+    }
+}
+
+/// The residents drawn so far, each forced into its scene: every screen stays inside the frame and time gates, and a
+/// screen where the resident draws inside the damage limits too, its own share included (`judge_screen`).
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing test: run with --release")]
 fn drawn_residents_stay_inside_the_cost_gates() {
     let (m, c) = fixtures::by_name("docked").unwrap();
     let world = World::build(&m, &c);
-    println!("kind       hour seed screen |  mean%  worst%  rects | median ms   p99 ms");
+    println!("kind       hour seed screen |  mean%  added  own  worst%  rects | median ms   p99 ms");
     let mut failures = Vec::new();
     for (kind, hour, seed, start) in resident_cases(&world) {
         let picks = Picks { force: vec![kind], ..Picks::default() };
-        for (i, s) in world.screens.iter().enumerate() {
-            let external = s.px.w == 2560 && s.px.h == 1440;
-            let limit = if external { EXTERNAL_MAX } else { LAPTOP_MAX };
-            let mut best: Option<Run> = None;
-            for _ in 0..REPEATS {
-                let r = run_picked(&world, i, seed, start, hour, Crossing::None, LocalClock::none(), picks.clone());
-                let p99 = |r: &Run| r.ms[r.ms.len() * 99 / 100];
-                if best.as_ref().is_none_or(|b| p99(&r) < p99(b)) {
-                    best = Some(r);
+        let sim = quiet_sim(&world, seed, start, picks.clone());
+        let remove = without(&sim.state, kind);
+        let screens = measure(&world, sim, start, hour, remove);
+        for (i, m) in screens.iter().enumerate() {
+            let r = &m.run;
+            // Damage repeats exactly, so only a slow p99 gets another try: one of `REPEATS` runs within the limit will do.
+            let mut p99 = r.p99();
+            for _ in 1..REPEATS {
+                if p99 <= DRAW_P99_MS {
+                    break;
                 }
+                p99 = p99.min(run_picked(&world, i, seed, start, hour, Crossing::None, LocalClock::none(), picks.clone()).p99());
             }
-            let r = best.unwrap();
-            let (med, p99) = (r.ms[r.ms.len() / 2], r.ms[r.ms.len() * 99 / 100]);
-            println!("{:10} {hour:4} {seed:4} {i:6} | {:6.2} {:7.1} {:6} | {med:9.2} {p99:8.2}", kind.name(), r.mean * 100.0, r.worst * 100.0, r.rects);
-            if r.mean > limit {
-                failures.push(format!("{kind:?} hour {hour} seed {seed} screen {i}: mean damage {:.2}% over {:.0}%", r.mean * 100.0, limit * 100.0));
-            }
-            if r.worst >= FULL_FRAME {
-                failures.push(format!("{kind:?} hour {hour} seed {seed} screen {i}: a frame changed {:.0}% (full-frame fallback)", r.worst * 100.0));
-            }
-            if p99 > DRAW_P99_MS {
-                failures.push(format!("{kind:?} hour {hour} seed {seed} screen {i}: draw p99 {p99:.2} ms over {DRAW_P99_MS}"));
-            }
+            let (med, own) = (r.ms[r.ms.len() / 2], if m.draws { "*" } else { "" });
+            println!("{:10} {hour:4} {seed:4} {i:6} | {:6.2} {:6.3} {own:>4} {:7.1} {:6} | {med:9.2} {p99:8.2}", kind.name(), r.mean * 100.0, m.added * 100.0, r.worst * 100.0, r.rects);
+            let screen = judge_screen(m.external, m.draws, r.mean, m.added, r.worst, p99);
+            failures.extend(screen.into_iter().map(|f| format!("{kind:?} hour {hour} seed {seed} screen {i}: {f}")));
         }
+        let draws: Vec<bool> = screens.iter().map(|m| m.draws).collect();
+        failures.extend(judge_case(&draws).map(|f| format!("{kind:?} hour {hour} seed {seed}: {f}")));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
