@@ -2,7 +2,7 @@
 
 | phase | file | status | commit | notes |
 |---|---|---|---|---|
-| 00 | 00-spec.md | in-progress |  | orchestrator opus |
+| 00 | 00-spec.md | done | 54d6fff | orchestrator opus |
 | 01 | 01-scheme-manta-swordfish-bottle.md | todo |  |  |
 | 02 | 02-boat-dolphins.md | todo |  |  |
 | 03 | 03-shark-diver.md | todo |  |  |
