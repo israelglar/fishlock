@@ -245,14 +245,55 @@ impl Sprite {
     }
 }
 
-/// The mockup's `mk`: four frames of one species.
-fn build(sp: Species) -> [Sprite; 4] {
-    let (spec, look) = (sp.spec(), look(sp));
-    let (l, hh) = (spec.body, spec.height);
-    let h = (hh + look.fin as f64 * 2.0 + 2.0) as usize;
-    let w = (l + spec.tail).ceil() as usize + 2;
+/// Shade of an adult's edge cells.
+const RIM: f32 = 0.62;
+/// A baby's size, as a share of its parent's.
+const BABY_SCALE: f64 = 0.45;
+/// Its rim, softer than an adult's: at a few rows high the full shade would swallow the body.
+const BABY_RIM: f32 = 0.8;
+
+/// A species as a baby: the pectoral fin would cover it and the fine markings turn to noise, so only the broad ones stay.
+fn baby_look(sp: Species) -> Look {
+    let grown = Look { pec: None, ..look(sp) };
+    match sp {
+        Species::Tang => Look {
+            col: |u, v| hex(if u > 0.36 && u < 0.9 && (v + 0.15).abs() < 0.45 { K } else { IND }),
+            ..grown
+        },
+        // Snout, one dark bar through the eye, plain yellow.
+        Species::Butterfly => Look {
+            eu: 0.35,
+            prof: |u| if u < 0.14 { 0.2 + u * 0.9 } else { el(0.85, 0.7)(u) },
+            col: |u, _| hex(if (u - 0.24).abs() < 0.05 { K } else { Y }),
+            ..grown
+        },
+        // The streamer is a short pennant, wide enough that its cells stay joined.
+        Species::Idol => Look {
+            fork: 0.0,
+            finf: Some(|u, v, p| {
+                if v < 0.0 && v > -1.9 && (u - 0.4 + (v + 0.9) * 0.35).abs() < 0.1 {
+                    return Some(hex(W));
+                }
+                (v > 0.0 && v < p + 0.35 && u > 0.5 && u < 0.85).then(|| hex(K))
+            }),
+            ..grown
+        },
+        Species::Parrot => Look {
+            col: |u, v| hex(if u < 0.06 { SIL } else if v > 0.5 || (u < 0.26 && v > 0.0) { P } else { T }),
+            ..grown
+        },
+        _ => grown,
+    }
+}
+
+/// The mockup's `mk`: four frames of one species, `scale` times its size, its edge shaded `rim`.
+fn build(sp: Species, look: Look, scale: f64, rim: f32) -> [Sprite; 4] {
+    let spec = sp.spec();
+    let [l, tail, hh] = [spec.body, spec.tail, spec.height].map(|v| round_half_up(v * scale));
+    let h = (hh + round_half_up(look.fin as f64 * scale) * 2.0 + 2.0) as usize;
+    let w = (l + tail).ceil() as usize + 2;
     std::array::from_fn(|f| {
-        let tl = spec.tail * TAIL_SPREAD[f];
+        let tl = tail * TAIL_SPREAD[f];
         let mut s = Sprite { w, h, cells: vec![None; w * h] };
         for y in 0..h {
             for x in 0..w {
@@ -265,7 +306,7 @@ fn build(sp: Species) -> [Sprite; 4] {
                         let col = (look.col)(u, v);
                         let edge = v.abs() + 2.0 / hh > p || u < 0.8 / l;
                         c = Some(if edge {
-                            mul(col, 0.62)
+                            mul(col, rim)
                         } else if v < -0.30 * p {
                             mix(col, [255.0; 3], 0.2)
                         } else if v > 0.45 * p {
@@ -282,7 +323,9 @@ fn build(sp: Species) -> [Sprite; 4] {
                     if tu > 0.0 && tu <= 1.0 {
                         let hw = look.th * (0.22 + 0.78 * tu);
                         let notch = look.fork * tu * tu;
-                        if v.abs() < hw && v.abs() > if tu > 0.55 { notch * hw } else { 0.0 } {
+                        let gap = if tu > 0.55 { notch * hw } else { 0.0 };
+                        // A baby's tail is a few rows high: without its middle one it would fall apart.
+                        if v.abs() < hw && (v.abs() > gap || (scale < 1.0 && v.abs() == gap)) {
                             c = Some(if v.abs() > hw - 0.2 {
                                 mul(look.tc, 0.7)
                             } else if y & 1 == 1 && tu > 0.4 {
@@ -326,11 +369,21 @@ fn build(sp: Species) -> [Sprite; 4] {
 /// Every species' four frames, built on first use.
 fn atlas() -> &'static [[Sprite; 4]] {
     static ATLAS: OnceLock<Vec<[Sprite; 4]>> = OnceLock::new();
-    ATLAS.get_or_init(|| Species::ALL.iter().map(|&s| build(s)).collect())
+    ATLAS.get_or_init(|| Species::ALL.iter().map(|&s| build(s, look(s), 1.0, RIM)).collect())
+}
+
+/// The same frames for every species' young.
+fn baby_atlas() -> &'static [[Sprite; 4]] {
+    static ATLAS: OnceLock<Vec<[Sprite; 4]>> = OnceLock::new();
+    ATLAS.get_or_init(|| Species::ALL.iter().map(|&s| build(s, baby_look(s), BABY_SCALE, BABY_RIM)).collect())
 }
 
 pub fn frames(sp: Species) -> &'static [Sprite; 4] {
     &atlas()[sp as usize]
+}
+
+pub(super) fn baby_frames(sp: Species) -> &'static [Sprite; 4] {
+    &baby_atlas()[sp as usize]
 }
 
 /// Tail beat of a heart's fish while they hold their points, as a share of the usual (spec 3.4: tails beat slowly).
@@ -382,7 +435,17 @@ fn blit(s: &Sprite, k: f64, mirror: bool, x0: i32, y0: i32, mut put: impl FnMut(
 /// Draws `f` into `c` with its centre at cell (`cx`, `cy`), in front of everything. `depth(row)` is
 /// the water depth 0..1 a cell row sits at.
 pub fn draw(c: &mut Canvas, f: &Fish, time: f64, cx: f64, cy: f64, light: &Light, depth: &dyn Fn(i32) -> f64) {
-    let s = &frames(f.species)[frame_no(f, time)];
+    stamp(c, frames(f.species), f, time, cx, cy, light, depth);
+}
+
+/// `draw` for a baby: `f` holds its species, facing and phase.
+pub(super) fn draw_baby(c: &mut Canvas, f: &Fish, time: f64, cx: f64, cy: f64, light: &Light, depth: &dyn Fn(i32) -> f64) {
+    stamp(c, baby_frames(f.species), f, time, cx, cy, light, depth);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stamp(c: &mut Canvas, frames: &[Sprite; 4], f: &Fish, time: f64, cx: f64, cy: f64, light: &Light, depth: &dyn Fn(i32) -> f64) {
+    let s = &frames[frame_no(f, time)];
     let k = f.facing.abs().min(1.0).max(MIN_SQUASH);
     let w = round_half_up(s.w as f64 * k);
     // Clamped so a stray position cannot overflow the cell arithmetic.
@@ -458,6 +521,21 @@ mod tests {
                 let cells: Vec<Rgb> = (0..s.h).flat_map(|y| (0..s.w).map(move |x| (x, y))).filter_map(|(x, y)| s.at(x, y)).collect();
                 assert!(cells.contains(&EYE), "{sp:?} frame {i}: no eye");
                 assert!(cells.len() > 20, "{sp:?} frame {i}: only {} cells", cells.len());
+            }
+        }
+    }
+
+    #[test]
+    fn babies_are_at_least_seven_cells_long_and_smaller_than_their_parents() {
+        for sp in [Species::Tang, Species::Butterfly, Species::Idol, Species::Parrot, Species::Puffer] {
+            for (i, (baby, grown)) in baby_frames(sp).iter().zip(frames(sp)).enumerate() {
+                let size = |s: &Sprite| {
+                    let cells: Vec<(usize, usize)> = (0..s.h).flat_map(|y| (0..s.w).map(move |x| (x, y))).filter(|&(x, y)| s.at(x, y).is_some()).collect();
+                    let span = |v: Vec<usize>| v.iter().max().unwrap() - v.iter().min().unwrap() + 1;
+                    (span(cells.iter().map(|c| c.0).collect()), span(cells.iter().map(|c| c.1).collect()))
+                };
+                let ((w, h), (pw, ph)) = (size(baby), size(grown));
+                assert!(w >= 7 && w * 10 <= pw * 6 && h * 10 <= ph * 6, "{sp:?} frame {i}: {w} x {h} against {pw} x {ph}");
             }
         }
     }
