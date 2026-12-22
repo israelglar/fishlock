@@ -23,6 +23,8 @@ pub fn art_px(vp: &Viewport) -> i32 {
 const LEVELS: usize = 26;
 /// Shaft count follows the tank width: one per this many mm (mockup: 15 over 1222 mm).
 const SHAFT_EVERY_MM: f64 = 81.5;
+/// The shafts lean right by this many mm per mm of depth.
+pub const SHAFT_LEAN: f64 = 0.42;
 /// One far kelp strand per this many mm of tank width (mockup: 34).
 const KELP_EVERY_MM: f64 = 36.0;
 const MAX_STRANDS: usize = 4000;
@@ -135,7 +137,7 @@ fn water(canvas: &mut Canvas, f: &Frame, light: &Light, scene_seed: u64, paint: 
         accum.fill(0.0);
         for r in &rays {
             let w = r.w * (1.0 + ry / (220.0 * PX));
-            let lead = r.x0 + ry * 0.42 + f.x_min; // left edge of the shaft in mm
+            let lead = r.x0 + ry * SHAFT_LEAN + f.x_min; // left edge of the shaft in mm
             let (c0, c1) = (f.u(lead) - 1.0, f.u(lead + w) + 1.0);
             let fade = (1.0 - ry / r.len).clamp(0.0, 1.0);
             if fade <= 0.0 || c1 < 0.0 || c0 >= f64::from(f.w) {

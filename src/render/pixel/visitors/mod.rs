@@ -4,12 +4,25 @@ mod boat;
 mod bottle;
 mod dolphins;
 mod manta;
+mod shade;
 mod swordfish;
 
 use super::canvas::Canvas;
 use super::plants::Env;
 use super::{turtle, whale};
-use crate::sim::{bottle_at, visitor_at, State, VisitorKind, DT};
+use crate::sim::{boat_at, bottle_at, visitor_at, State, VisitorKind, DT};
+
+/// Is a boat on its run? Only then does `under_boat` need the backdrop without shafts.
+pub(super) fn boat_out(state: &State) -> bool {
+    state.scene.visits.iter().any(|v| boat_at(v, &state.terrain, state.local_step).is_some())
+}
+
+/// The boat's shade on the bare backdrop; `plain` is that backdrop without its shafts.
+pub(super) fn under_boat(c: &mut Canvas, e: &Env, state: &State, plain: &Canvas) {
+    for v in &state.scene.visits {
+        shade::draw(c, e, v, state.local_step, plain);
+    }
+}
 
 /// The whale: the furthest thing there is.
 pub(super) fn behind_rocks(c: &mut Canvas, e: &Env, state: &State) {

@@ -6,7 +6,7 @@
 
 use crate::geom::RectPx;
 use crate::noise::bayer;
-use crate::render::pixel::light::{hex, mix, pack, Rgb};
+use crate::render::pixel::light::{hex, mix, mul, pack, Rgb};
 use crate::render::Framebuffer;
 
 /// Edge of a diff tile, art px.
@@ -90,6 +90,19 @@ impl Canvas {
             return;
         }
         self.px[i] = pack(mix(hex(self.px[i]), c, f64::from(a.clamp(0.0, 1.0))));
+    }
+
+    /// Where the near mask is clear: lerp by `a` (0..1) towards the same cell of `other`, then darken by the share
+    /// `dark`. Does nothing if `other` has another size.
+    pub fn shade_far(&mut self, x: i32, y: i32, other: &Canvas, a: f64, dark: f64) {
+        if (self.w, self.h) != (other.w, other.h) {
+            return;
+        }
+        if let Some(i) = self.idx(x, y) {
+            if !self.near[i] {
+                self.px[i] = pack(mul(mix(hex(self.px[i]), hex(other.px[i]), a), (1.0 - dark) as f32));
+            }
+        }
     }
 
     /// Soft round light, the mockup's `glow`: quadratic falloff, quantised to sixths with a

@@ -22,7 +22,7 @@ mod whale;
 #[cfg(test)]
 mod testrig;
 
-use self::backdrop::{art_px, build};
+use self::backdrop::{art_px, build, build_with, Paint};
 use self::canvas::Canvas;
 use self::light::Light;
 use crate::geom::RectPx;
@@ -38,6 +38,8 @@ pub struct PixelRenderer {
     vp: Option<Viewport>,
     art: i32,
     backdrop: Option<Canvas>,
+    /// The same without its light shafts, for the shade of a boat: built on the first frame one is out.
+    unlit: Option<Canvas>,
     /// Frame being composed, and the one on screen; swapped after every draw.
     cur: Option<Canvas>,
     prev: Option<Canvas>,
@@ -77,6 +79,7 @@ impl Renderer for PixelRenderer {
         self.vp = Some(vp.clone());
         // The terrain lives in the State, which `prepare` does not see: `draw` builds the backdrop.
         self.backdrop = None;
+        self.unlit = None;
         self.cur = None;
         self.prev = None;
         self.last_scene = None;
@@ -122,9 +125,13 @@ impl PixelRenderer {
         let art = self.art.max(1);
         if rebuild {
             self.backdrop = Some(build(&state.terrain, &state.scene, state.scene_seed, vp, art, light));
+            self.unlit = None;
             self.shoals = creatures::shoals(&state.terrain, state.scene_seed);
             self.specks = plankton::build(&self.views, &state.terrain, state.scene_seed);
             self.last_scene = Some((state.segment, state.scene_seed));
+        }
+        if self.unlit.is_none() && visitors::boat_out(state) {
+            self.unlit = Some(build_with(&state.terrain, &state.scene, state.scene_seed, vp, art, light, Paint { shafts: false, ..Paint::ALL }));
         }
         let Some(backdrop) = self.backdrop.as_ref() else { return Vec::new() };
         let mut cur = self.cur.take().unwrap_or_else(|| Canvas::new(0, 0));
@@ -132,6 +139,9 @@ impl PixelRenderer {
         // Cell -> depth for the dynamic things: same mapping as the backdrop.
         if let Some(frame) = frame::Frame::new(&state.terrain, state.scene_seed, vp, art) {
             let env = plants::Env { f: &frame, light, terrain: &state.terrain, t: state.plant_time() };
+            if let Some(unlit) = &self.unlit {
+                visitors::under_boat(&mut cur, &env, state, unlit);
+            }
             visitors::behind_rocks(&mut cur, &env, state);
             creatures::far_fish(&mut cur, &env, &self.shoals);
             elevens::details(&mut cur, &env, state);
@@ -325,6 +335,69 @@ mod tests {
         let lands = sim.state.scene.visits[0].moving_steps(&sim.state.terrain);
         for hour in [12.0, 23.0] {
             incremental_during_visit(Bottle, true, hour, lands - 60..lands + 61, 10, lands, 3);
+        }
+    }
+
+    /// A boat with its shade in the middle of docked's first external, and a renderer of that screen.
+    fn boat_over_the_first_external(left_to_right: bool) -> (World, Viewport, Sim, PixelRenderer) {
+        let world = world_of("docked");
+        let vp = vp_of(&world, 0);
+        let mut sim = with_visit(&world, 3, 0, crate::sim::VisitorKind::Boat, left_to_right);
+        let mut scene = (*sim.state.scene).clone();
+        // One that passes, so that it moves in every frame.
+        scene.visits[0].detail = crate::sim::Detail::Boat { anchor: None };
+        let mid = vp.screen.visible.x + vp.screen.visible.w / 2.0;
+        let x_at = |k: u64| crate::sim::boat_at(&scene.visits[0], &sim.state.terrain, k).map(|b| b.x);
+        let step = (0..SEGMENT_STEPS).find(|&k| x_at(k).is_some_and(|x| (x - mid).abs() < 2.0)).expect("the boat passes");
+        sim.state.scene = std::sync::Arc::new(scene);
+        sim.advance_to(step);
+        let mut r = PixelRenderer::default();
+        r.prepare(&world, &vp);
+        (world, vp, sim, r)
+    }
+
+    #[test]
+    fn the_shade_backdrop_is_built_once_per_light_and_only_for_a_boat() {
+        let (world, vp, mut sim, mut r) = boat_over_the_first_external(true);
+        let mut fb = Framebuffer::new(vp.w, vp.h);
+        let mut none = sim.state.clone();
+        none.scene = std::sync::Arc::new(crate::sim::Scene { visits: Vec::new(), ..(*none.scene).clone() });
+        r.draw(&none, 17.0, &mut fb);
+        assert!(r.unlit.is_none(), "built without a boat");
+        r.draw(&sim.state, 17.0, &mut fb);
+        // A mark in a corner lasts exactly as long as this backdrop does.
+        const MARK: u32 = 0x123456;
+        let unlit = r.unlit.as_mut().expect("not built under a boat");
+        let corner = (unlit.w - 1, unlit.h - 1);
+        assert_ne!(unlit.get(corner.0, corner.1), MARK);
+        unlit.put(corner.0, corner.1, light::hex(MARK));
+        let marked = |r: &PixelRenderer| r.unlit.as_ref().map(|c| c.get(corner.0, corner.1) == MARK);
+        sim.advance_to(sim.state.local_step + 1);
+        r.draw(&sim.state, 17.0, &mut fb);
+        assert_eq!(marked(&r), Some(true), "built again for the next frame");
+        r.draw(&sim.state, 17.05, &mut fb);
+        assert_eq!(marked(&r), Some(false), "kept across a light change");
+        r.draw(&none, 17.1, &mut fb);
+        assert!(r.unlit.is_none(), "kept across a light change after the boat");
+        r.draw(&sim.state, 17.1, &mut fb);
+        r.prepare(&world, &vp);
+        assert!(r.unlit.is_none(), "kept by prepare");
+    }
+
+    #[test]
+    fn the_shade_drawn_incrementally_equals_a_fresh_draw_across_a_light_change() {
+        for ltr in [true, false] {
+            let (world, vp, mut sim, mut inc) = boat_over_the_first_external(ltr);
+            let mut fb = Framebuffer::new(vp.w, vp.h);
+            let from = sim.state.local_step;
+            for k in 0..40u64 {
+                sim.advance_to(from + k);
+                let hour = if k < 20 { 17.0 } else { 17.05 };
+                inc.draw(&sim.state, hour, &mut fb);
+                if k % 5 == 0 || k.abs_diff(20) <= 1 || k == 39 {
+                    assert!(fb == fresh(&world, &vp, &sim.state, hour), "ltr {ltr} frame {k}: incremental != full");
+                }
+            }
         }
     }
 
