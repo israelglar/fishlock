@@ -85,6 +85,14 @@ Background: FACTS "The quiet tank alone passes the 8% limit". Limits stay 8% on 
 - `visitor_at` is None for bottle, boat and dolphins; the tests' `crosses` helper means "swims straight across".
 - `flounder::puff` is the shared sand puff. `Canvas::shade_far` and `PixelRenderer::unlit` are the boat's shade.
 
+## From phase 04 (phase 05 needs this)
+
+- The resident gate runs all ten kinds, the first three of seeds 1..=20 that hold each, with start steps derived from the
+  plans. A resident is held to 8% / 14% and `ADDED_MAX` (0.5 points) only on a screen where its pixels differ.
+- `the_resident_gate_fails_something_as_expensive_as_the_fish` needs the fish to add over 1 point on every screen and
+  docked seed 1 (noon, step 5370) to stay under the mean limits; today they add 2.35-3.63.
+- The whole `cost` binary took 125 s at a load of about 4.8. That is the speed phase 05 is to keep.
+
 ## Ground rules (every task)
 
 - **Displays:** free to run: `cargo build|test`, `render-png`, `state-hash`, `monitors`, `smoke`. **Never** run

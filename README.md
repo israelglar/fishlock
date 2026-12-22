@@ -225,7 +225,8 @@ cp -p ~/.cargo/bin/fishlock.prev ~/.cargo/bin/.fishlock.new && mv -f ~/.cargo/bi
   segment with 67 fish under 0.5 s (`budget`), backdrop build under 100 ms per screen (`backdrop_budget`),
   and the damage gates (`cost`).
 - Cost numbers: `cargo test --release --test cost -- --nocapture`. Gates: changed area at most 8% on
-  externals and 14% on the laptop (docked, no visitor).
+  externals and 14% on the laptop (docked, no visitor). Each of the ten residents is also forced into its scene: on a
+  screen where it draws it must stay inside those limits and add at most 0.5 points to the mean.
 - Snapshots (`tests/snapshots/pixel.txt`): after a change you meant to make, look at
   `render-png --fixture docked --seed 7 --secs 30 --hour 12`, then re-bless with
   `UPDATE_SNAPSHOTS=1 cargo test --test snapshot`.

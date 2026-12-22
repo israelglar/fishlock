@@ -11,6 +11,18 @@
 
 ## Handover (newest first)
 
+### Phase 04 → phase 03
+
+- What exists now: the resident cost gate (`drawn_residents_stay_inside_the_cost_gates`, `tests/cost.rs`) covers all ten
+  residents. The mean limits (8% / 14%) and a new one, at most 0.5 points added by the resident (`ADDED_MAX`), hold only on
+  screens where it draws; full-frame and draw time hold everywhere. A case that draws on no screen fails.
+- Only tests changed: nothing Israel can see on screen differs, and no limit, pinned hash or snapshot moved.
+- Deviations: none from the phase file.
+- Open points: the quiet tank's own excess is still there (phase 05). The whole `cost` binary took 125 s at a load of
+  about 4.8, a little over the plan's 2 minutes. `record_resident_cost` was compiled, not run.
+- Where to look: `cargo test --release --test cost -- drawn_residents --nocapture` prints the table; `*` marks the screen
+  a resident draws on, `added` is in points of the screen.
+
 ### Phase 02 → phase 03
 
 - What exists now: a boat (hull, propeller, foam, shade that puts out the light shafts, sometimes an anchor on a chain with a
