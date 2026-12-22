@@ -5,7 +5,7 @@
 | 00 | 00-spec.md | done | | spec review approved after 2 rounds; no code |
 | 01 | 01-core-still.md | done | a4297e0 | installed 2026-12-19; plan bb5a430, code 315b511..a4297e0; gate review approved |
 | 02 | 02-lid-ring.md | done | 38ba8f6 | installed 2026-12-19; plan 5c18019, code a32de25..38ba8f6; gate review approved |
-| 03 | 03-floor-walkers.md | todo | | |
+| 03 | 03-floor-walkers.md | in-progress | | |
 | 04 | 04-fish.md | todo | | |
 
 ## Handover (newest first)
