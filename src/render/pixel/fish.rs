@@ -60,6 +60,8 @@ struct Look {
     col: fn(f64, f64) -> Rgb,
     /// Dorsal / ventral fin colour at (`u`, `v`) outside the body, whose profile there is `p`.
     finf: Option<fn(f64, f64, f64) -> Option<Rgb>>,
+    /// Spines, one cell long, all round the body but at the tail.
+    spines: usize,
 }
 
 /// The mockup's `el`: a rounded profile that is 0 at both ends.
@@ -73,7 +75,7 @@ fn band(u: f64, v: f64, c: f64, w: f64) -> bool {
 }
 
 fn look(sp: Species) -> Look {
-    let base = Look { th: 0.8, fork: 0.6, tc: hex(R), fin: 0, big: false, eu: 0.15, ev: -0.15, pec: None, prof: |u| el(0.75, 0.6)(u), col: |_, _| hex(W), finf: None };
+    let base = Look { th: 0.8, fork: 0.6, tc: hex(R), fin: 0, big: false, eu: 0.15, ev: -0.15, pec: None, prof: |u| el(0.75, 0.6)(u), col: |_, _| hex(W), finf: None, spines: 0 };
     match sp {
         Species::Tetra => Look {
             col: |u, v| hex(if v < -0.45 { BL } else if v < 0.05 { NB } else if u > 0.45 { R } else { SIL }),
@@ -108,6 +110,7 @@ fn look(sp: Species) -> Look {
                 let reach = 0.32 * if v < 0.0 || u > 0.55 { 1.0 } else { 0.0 };
                 (u > 0.3 && u < 0.85 && v.abs() < p + reach).then(|| hex(if v.abs() > p + 0.16 { K } else { O }))
             }),
+            ..base
         },
         Species::Tang => Look {
             th: 0.62,
@@ -124,6 +127,7 @@ fn look(sp: Species) -> Look {
                 hex(if (a < 1.0 && a > 0.55) || (u > 0.5 && u < 0.9 && (v + 0.2).abs() < 0.26) { K } else { IND })
             },
             finf: Some(|u, v, p| (u > 0.22 && u < 0.92 && v.abs() < p + 0.22).then(|| hex(if v.abs() > p + 0.12 { K } else { IND }))),
+            ..base
         },
         Species::Butterfly => Look {
             th: 0.5,
@@ -192,6 +196,7 @@ fn look(sp: Species) -> Look {
                 })
             },
             finf: Some(|u, v, p| (u > 0.25 && u < 0.9 && v.abs() < p + 0.28).then(|| hex(if v.abs() > p + 0.14 { BL } else { P }))),
+            ..base
         },
         Species::Puffer => Look {
             th: 0.35,
@@ -223,6 +228,7 @@ fn look(sp: Species) -> Look {
                 hex(if h2(u * 9.0, v * 5.0) > 0.75 { 0x6b4a72 } else { 0x4a3454 })
             },
             finf: Some(|u, v, p| (u > 0.5 && u < 0.9 && v.abs() < p + 0.25).then(|| hex(0x5a3f62))),
+            ..base
         },
     }
 }
@@ -286,18 +292,54 @@ fn baby_look(sp: Species) -> Look {
     }
 }
 
-/// The mockup's `mk`: four frames of one species, `scale` times its size, its edge shaded `rim`.
-fn build(sp: Species, look: Look, scale: f64, rim: f32) -> [Sprite; 4] {
+/// Body length and height of a species and its tail, art px: `build`'s measures.
+fn measures(sp: Species) -> [f64; 3] {
     let spec = sp.spec();
-    let [l, tail, hh] = [spec.body, spec.tail, spec.height].map(|v| round_half_up(v * scale));
-    let h = (hh + round_half_up(look.fin as f64 * scale) * 2.0 + 2.0) as usize;
-    let w = (l + tail).ceil() as usize + 2;
+    [spec.body, spec.tail, spec.height]
+}
+
+/// The pufferfish's puffed sizes, half and round, as `measures`. Each is an even number of rows higher than the one
+/// before, so the fish swells evenly about its middle row.
+const PUFFED: [[f64; 3]; 2] = [[18.0, 4.0, 17.0], [20.0, 4.0, 21.0]];
+/// A ball stays wider than this while it turns, by puffed size.
+const PUFFED_SQUASH: [f64; 2] = [0.6, 0.8];
+
+/// The pufferfish at `PUFFED[i]`: the belly swells out white under a brown back; tail, fin and eye stay as small as they are.
+fn puffed_look(i: usize) -> Look {
+    let normal = look(Species::Puffer);
+    let th = normal.th * Species::Puffer.spec().height / PUFFED[i][2];
+    match i {
+        0 => Look {
+            th,
+            prof: |u| el(0.8, 0.5)(u),
+            col: |u, v| hex(if v > 0.14 { W } else if h2(u * 8.0, v * 5.0 + 9.0) > 0.68 { BR } else { TAN }),
+            ..normal
+        },
+        _ => Look {
+            th,
+            prof: |u| (1.0 - ((2.0 * u - 1.0) * 0.96).powi(2)).max(0.0).sqrt(),
+            col: |u, v| hex(if v > 0.0 { W } else if h2(u * 9.0, v * 6.0 + 9.0) > 0.68 { BR } else { TAN }),
+            spines: 16,
+            ..normal
+        },
+    }
+}
+
+/// The mockup's `mk`: four frames of a fish of these `measures`, `scale` times its size, its edge shaded `rim`.
+fn build(measures: [f64; 3], look: Look, scale: f64, rim: f32) -> [Sprite; 4] {
+    let [l, tail, hh] = measures.map(|v| round_half_up(v * scale));
+    // Room for the spines, the same on every side.
+    let room = usize::from(look.spines > 0);
+    let h = (hh + round_half_up(look.fin as f64 * scale) * 2.0 + 2.0) as usize + 2 * room;
+    let w = (l + tail).ceil() as usize + 2 + 2 * room;
+    // The column of the nose.
+    let nose = w - 1 - room;
     std::array::from_fn(|f| {
         let tl = tail * TAIL_SPREAD[f];
         let mut s = Sprite { w, h, cells: vec![None; w * h] };
         for y in 0..h {
             for x in 0..w {
-                let u = (w as f64 - 1.0 - x as f64) / l;
+                let u = (nose as f64 - x as f64) / l;
                 let v = (y as f64 - h as f64 / 2.0 + 0.5) / (hh / 2.0);
                 let mut c = None;
                 if (0.0..=1.0).contains(&u) {
@@ -339,7 +381,8 @@ fn build(sp: Species, look: Look, scale: f64, rim: f32) -> [Sprite; 4] {
                 s.cells[y * w + x] = c;
             }
         }
-        let ex = w as i64 - 1 - round_half_up(l * look.eu) as i64;
+        add_spines(&mut s, look.spines, nose as f64 - l / 2.0);
+        let ex = nose as i64 - round_half_up(l * look.eu) as i64;
         let ey = round_half_up(h as f64 / 2.0 - 0.5 + look.ev * hh / 2.0) as i64;
         if look.big {
             for (a, b) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
@@ -351,7 +394,7 @@ fn build(sp: Species, look: Look, scale: f64, rim: f32) -> [Sprite; 4] {
             s.set(ex, ey, EYE);
         }
         if let Some(pec) = look.pec {
-            let px = w as i64 - 1 - round_half_up(l * 0.36) as i64;
+            let px = nose as i64 - round_half_up(l * 0.36) as i64;
             let py = round_half_up(h as f64 / 2.0 + hh * 0.08) as i64;
             for i in 0..PEC_LEN[f] as i64 {
                 for j in 0..=i {
@@ -366,16 +409,47 @@ fn build(sp: Species, look: Look, scale: f64, rim: f32) -> [Sprite; 4] {
     })
 }
 
+/// Sets `n` spines around the body, whose middle is at column `cx` of `s`: each a cell straight or diagonally outward
+/// of the last body cell on its ray.
+fn add_spines(s: &mut Sprite, n: usize, cx: f64) {
+    let cy = (s.h as f64 - 1.0) / 2.0;
+    let mut tips = Vec::with_capacity(n);
+    for i in 0..n {
+        let (dy, dx) = ((i as f64 + 0.5) / n as f64 * std::f64::consts::TAU).sin_cos();
+        // None in the way of the tail.
+        if dx < -0.9 {
+            continue;
+        }
+        let on_ray = |k: usize| (round_half_up(cx + dx * k as f64 * 0.5) as i64, round_half_up(cy + dy * k as f64 * 0.5) as i64);
+        let body = |&(x, y): &(i64, i64)| x >= 0 && y >= 0 && s.at(x as usize, y as usize).is_some();
+        if let Some((x, y)) = (0..2 * s.w).map(on_ray).take_while(body).last() {
+            let tip = (x + round_half_up(dx) as i64, y + round_half_up(dy) as i64);
+            if !body(&tip) {
+                tips.push((tip, if dy > 0.1 { hex(TAN) } else { hex(BR) }));
+            }
+        }
+    }
+    for ((x, y), col) in tips {
+        s.set(x, y, col);
+    }
+}
+
 /// Every species' four frames, built on first use.
 fn atlas() -> &'static [[Sprite; 4]] {
     static ATLAS: OnceLock<Vec<[Sprite; 4]>> = OnceLock::new();
-    ATLAS.get_or_init(|| Species::ALL.iter().map(|&s| build(s, look(s), 1.0, RIM)).collect())
+    ATLAS.get_or_init(|| Species::ALL.iter().map(|&s| build(measures(s), look(s), 1.0, RIM)).collect())
 }
 
 /// The same frames for every species' young.
 fn baby_atlas() -> &'static [[Sprite; 4]] {
     static ATLAS: OnceLock<Vec<[Sprite; 4]>> = OnceLock::new();
-    ATLAS.get_or_init(|| Species::ALL.iter().map(|&s| build(s, baby_look(s), BABY_SCALE, BABY_RIM)).collect())
+    ATLAS.get_or_init(|| Species::ALL.iter().map(|&s| build(measures(s), baby_look(s), BABY_SCALE, BABY_RIM)).collect())
+}
+
+/// The pufferfish's frames at each of the `PUFFED` sizes.
+fn puffed_atlas() -> &'static [[Sprite; 4]; 2] {
+    static ATLAS: OnceLock<[[Sprite; 4]; 2]> = OnceLock::new();
+    ATLAS.get_or_init(|| std::array::from_fn(|i| build(PUFFED[i], puffed_look(i), 1.0, RIM)))
 }
 
 pub fn frames(sp: Species) -> &'static [Sprite; 4] {
@@ -432,21 +506,31 @@ fn blit(s: &Sprite, k: f64, mirror: bool, x0: i32, y0: i32, mut put: impl FnMut(
     }
 }
 
-/// Draws `f` into `c` with its centre at cell (`cx`, `cy`), in front of everything. `depth(row)` is
-/// the water depth 0..1 a cell row sits at.
-pub fn draw(c: &mut Canvas, f: &Fish, time: f64, cx: f64, cy: f64, light: &Light, depth: &dyn Fn(i32) -> f64) {
-    stamp(c, frames(f.species), f, time, cx, cy, light, depth);
+/// The frames of `f` while it is `fear` (0..=1) afraid, and how thin they may squash: a pufferfish puffs up in two
+/// steps, everything else stays as it is.
+fn sized(f: &Fish, fear: f64) -> (&'static [Sprite; 4], f64) {
+    match ((fear * 2.0).round() as usize).min(PUFFED.len()).checked_sub(1) {
+        Some(i) if f.species == Species::Puffer => (&puffed_atlas()[i], PUFFED_SQUASH[i]),
+        _ => (frames(f.species), MIN_SQUASH),
+    }
+}
+
+/// Draws `f`, `fear` (0..=1) afraid, into `c` with its centre at cell (`cx`, `cy`), in front of everything.
+/// `depth(row)` is the water depth 0..1 a cell row sits at.
+#[allow(clippy::too_many_arguments)]
+pub fn draw(c: &mut Canvas, f: &Fish, fear: f64, time: f64, cx: f64, cy: f64, light: &Light, depth: &dyn Fn(i32) -> f64) {
+    stamp(c, sized(f, fear), f, time, cx, cy, light, depth);
 }
 
 /// `draw` for a baby: `f` holds its species, facing and phase.
 pub(super) fn draw_baby(c: &mut Canvas, f: &Fish, time: f64, cx: f64, cy: f64, light: &Light, depth: &dyn Fn(i32) -> f64) {
-    stamp(c, baby_frames(f.species), f, time, cx, cy, light, depth);
+    stamp(c, (baby_frames(f.species), MIN_SQUASH), f, time, cx, cy, light, depth);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn stamp(c: &mut Canvas, frames: &[Sprite; 4], f: &Fish, time: f64, cx: f64, cy: f64, light: &Light, depth: &dyn Fn(i32) -> f64) {
+fn stamp(c: &mut Canvas, (frames, thinnest): (&[Sprite; 4], f64), f: &Fish, time: f64, cx: f64, cy: f64, light: &Light, depth: &dyn Fn(i32) -> f64) {
     let s = &frames[frame_no(f, time)];
-    let k = f.facing.abs().min(1.0).max(MIN_SQUASH);
+    let k = f.facing.abs().min(1.0).max(thinnest);
     let w = round_half_up(s.w as f64 * k);
     // Clamped so a stray position cannot overflow the cell arithmetic.
     let cell = |v: f64| v.clamp(-1.0e6, 1.0e6) as i32;
@@ -460,21 +544,23 @@ const SHEET_FACINGS: [f64; 3] = [1.0, 0.45, -1.0];
 const SHEET_SCALE: i32 = 8;
 const SHEET_WATER: u32 = 0x2596bd;
 
-/// Contact sheet: a row per species, four swim frames at each of three facings, 8x, on mid-water
+/// Contact sheet: a row per species and one per puffed size of the pufferfish, four swim frames at each of three facings, 8x, on mid-water
 /// blue and without the light, so the colours are the sprites' own.
 pub fn sheet() -> Framebuffer {
-    let (cols, rows) = (4 * SHEET_FACINGS.len() as i32, Species::ALL.len() as i32);
+    let puffed = puffed_atlas().iter().zip(PUFFED_SQUASH);
+    let lines: Vec<(&[Sprite; 4], f64)> = Species::ALL.iter().map(|&sp| (frames(sp), MIN_SQUASH)).chain(puffed).collect();
+    let (cols, rows) = (4 * SHEET_FACINGS.len() as i32, lines.len() as i32);
     let mut c = Canvas::new(cols * SHEET_CELL, rows * SHEET_CELL);
     for y in 0..c.h {
         for x in 0..c.w {
             c.put(x, y, hex(SHEET_WATER));
         }
     }
-    for (r, &sp) in Species::ALL.iter().enumerate() {
+    for (r, &(frames, thinnest)) in lines.iter().enumerate() {
         for (j, &facing) in SHEET_FACINGS.iter().enumerate() {
-            for (i, s) in frames(sp).iter().enumerate() {
+            for (i, s) in frames.iter().enumerate() {
                 let col = (j * 4 + i) as i32;
-                let k = f64::max(facing.abs(), MIN_SQUASH);
+                let k = f64::max(facing.abs(), thinnest);
                 blit(s, k, facing < 0.0, col * SHEET_CELL + 2, r as i32 * SHEET_CELL + 4, |x, y, rgb| c.put(x, y, rgb));
             }
         }
@@ -552,7 +638,7 @@ mod tests {
     /// Draws species `sp` at facing `fc` centred on (cx, cy) of a w x h canvas.
     fn render(sp: Species, fc: f64, (w, h): (i32, i32), (cx, cy): (f64, f64)) -> Canvas {
         let mut c = Canvas::new(w, h);
-        draw(&mut c, &fish(sp, fc), 0.0, cx, cy, &light(), &|_| 0.5);
+        draw(&mut c, &fish(sp, fc), 0.0, 0.0, cx, cy, &light(), &|_| 0.5);
         c
     }
 
@@ -622,7 +708,7 @@ mod tests {
             }
         }
         let before = c.clone();
-        draw(&mut c, &fish(Species::Idol, 1.0), 0.0, 30.0, 30.0, &light(), &|_| 0.5);
+        draw(&mut c, &fish(Species::Idol, 1.0), 0.0, 0.0, 30.0, 30.0, &light(), &|_| 0.5);
         let over = (0..60).flat_map(|y| (0..60).map(move |x| (x, y))).filter(|&(x, y)| c.get(x, y) != before.get(x, y)).count();
         assert!(over > 100, "{over}");
     }
@@ -643,11 +729,41 @@ mod tests {
     }
 
     #[test]
-    fn the_sheet_has_a_row_per_species_and_a_column_per_frame_and_facing() {
+    fn the_sheet_has_a_row_per_species_and_puffed_size_and_a_column_per_frame_and_facing() {
         let fb = sheet();
-        assert_eq!((fb.w, fb.h), (12 * 40 * 8, 9 * 40 * 8));
+        assert_eq!((fb.w, fb.h), (12 * 40 * 8, 11 * 40 * 8));
         assert_eq!(fb.get(0, 0), SHEET_WATER);
         assert!(fb.px.iter().any(|&p| p != SHEET_WATER));
+    }
+
+    #[test]
+    fn puffing_leaves_every_species_and_the_normal_puffer_as_they_were() {
+        let mut fb = sheet();
+        fb.h = Species::ALL.len() as i32 * SHEET_CELL * SHEET_SCALE;
+        fb.px.truncate((fb.w * fb.h) as usize);
+        assert_eq!(fb.hash(), 0x7060_dc18_cefa_ba25, "{:#x}", fb.hash());
+    }
+
+    #[test]
+    fn each_puffed_size_is_larger_than_the_one_before_and_in_one_piece() {
+        for i in 0..4 {
+            let mut before = (0, 0, 0);
+            for s in [&frames(Species::Puffer)[i], &puffed_atlas()[0][i], &puffed_atlas()[1][i]] {
+                let mut left: Vec<(usize, usize)> = (0..s.h).flat_map(|y| (0..s.w).map(move |x| (x, y))).filter(|&(x, y)| s.at(x, y).is_some()).collect();
+                let span = |v: Vec<usize>| v.iter().max().unwrap() - v.iter().min().unwrap() + 1;
+                let size = (span(left.iter().map(|c| c.0).collect()), span(left.iter().map(|c| c.1).collect()), left.len());
+                assert!(size.0 > before.0 && size.1 > before.1 && size.2 > before.2, "frame {i}: {size:?} after {before:?}");
+                before = size;
+                // Spines touch the body at a corner at least.
+                let mut joined = vec![left.swap_remove(0)];
+                while let Some((x, y)) = joined.pop() {
+                    let (near, far) = left.into_iter().partition(|c| c.0.abs_diff(x) <= 1 && c.1.abs_diff(y) <= 1);
+                    left = far;
+                    joined.extend::<Vec<_>>(near);
+                }
+                assert!(left.is_empty(), "frame {i}, {size:?}: {left:?} loose");
+            }
+        }
     }
 
     #[test]

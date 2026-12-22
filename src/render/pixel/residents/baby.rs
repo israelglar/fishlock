@@ -68,6 +68,30 @@ mod tests {
     }
 
     #[test]
+    fn a_puffer_baby_never_puffs_up_near_the_shark() {
+        use crate::sim::{fear, forced_visit, shark_at, Species, VisitorKind};
+        let world = world_of("docked");
+        let mut st = sim_at(&world, 900).state;
+        let (visit, step) = forced_visit(&world, &st.terrain, &st.scene, VisitorKind::Shark, 0.3, 900).expect("a shark");
+        st.local_step = step;
+        let shark = shark_at(std::slice::from_ref(&visit), &st.terrain, step).expect("crossing");
+        // Babies of a pufferfish 100 mm under the shark; the parent itself is far off.
+        let b = st.babies.as_mut().expect("babies");
+        b.species = Species::Puffer;
+        b.trail.iter_mut().for_each(|t| *t = (shark + V2::new(0.0, 100.0), 1.0));
+        let parent = b.parent;
+        st.fish[parent] = Fish::new(Species::Puffer, V2::new(st.terrain.x_max, shark.y), V2::ZERO);
+        let near = super::super::tests::edited(&st, |s| s.visits = vec![visit]);
+        let none = super::super::tests::edited(&st, |s| s.visits.clear());
+        let (pos, _) = near.babies.as_ref().and_then(|b| b.pose(0, &near.terrain, step)).expect("a pose");
+        assert_eq!(fear(shark_at(&near.scene.visits, &near.terrain, step), pos), 1.0);
+        let screen = world.screens.iter().position(|s| s.visible.contains(pos)).expect("on a screen");
+        let cells = changed(&world, screen, &none);
+        assert!(cells.len() >= 30, "{} cells of babies", cells.len());
+        assert_eq!(changed(&world, screen, &near), cells);
+    }
+
+    #[test]
     fn incremental_equals_full_while_the_parent_turns_round() {
         let world = world_of("docked");
         let mut sim = sim_at(&world, 900);

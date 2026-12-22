@@ -27,7 +27,7 @@ use self::canvas::Canvas;
 use self::light::Light;
 use crate::geom::RectPx;
 use crate::render::{Framebuffer, Renderer, Viewport};
-use crate::sim::State;
+use crate::sim::{fear, shark_at, State};
 use crate::world::World;
 
 /// Above this share of the screen, push the whole frame instead of rects.
@@ -61,10 +61,11 @@ impl PixelRenderer {
     fn fish(&self, c: &mut Canvas, state: &State, vp: &Viewport, env: &plants::Env) -> Vec<(i32, i32)> {
         let art = f64::from(self.art);
         let depth = |cy: i32| env.f.t(env.f.row_y(cy));
+        let shark = shark_at(&state.scene.visits, &state.terrain, state.local_step);
         let mut spots = Vec::new();
         for (i, f) in state.fish.iter().enumerate() {
             let (x, y) = vp.to_px(f.pos);
-            fish::draw(c, f, fish::beat_time(state, i), x / art, y / art, env.light, &depth);
+            fish::draw(c, f, fear(shark, f.pos), fish::beat_time(state, i), x / art, y / art, env.light, &depth);
             glow::stalk(c, env, f, x / art, y / art);
             spots.extend(glow::lure(f, x / art, y / art, env.t));
         }
@@ -626,6 +627,39 @@ mod tests {
             }
         }
         assert!(shared, "no column is shared by two screens");
+    }
+
+    /// The puffer swells 234 and 182 mm from the shark, and only for a shark.
+    #[test]
+    fn a_pufferfish_puffs_up_by_its_distance_from_the_shark() {
+        use super::events::tests::{canvas, differing};
+        let world = world_of("docked");
+        let mut st = Sim::new(world.clone(), 3, 0).state;
+        let (visit, step) = crate::sim::forced_visit(&world, &st.terrain, &st.scene, VisitorKind::Shark, 0.3, 0).unwrap();
+        st.local_step = step;
+        st.plants.clear();
+        st.jellies.clear();
+        st.bubbles.clear();
+        let shark = shark_at(std::slice::from_ref(&visit), &st.terrain, step).expect("crossing");
+        // Rows of a puffer `d` mm beside the shark, on whichever side is further from the screen's edge.
+        let view = world.screens[0].visible;
+        assert!(view.contains(shark), "the shark at {shark:?} is not on the first external");
+        let side = if shark.x < middle_of(&world, 0) { 1.0 } else { -1.0 };
+        let rows = |d: f64, kind: Option<VisitorKind>| {
+            let mut st = st.clone();
+            let mut scene = (*st.scene).clone();
+            scene.visits = kind.map(|kind| Visit { kind, ..visit.clone() }).into_iter().collect();
+            st.scene = std::sync::Arc::new(scene);
+            st.fish.clear();
+            let without = canvas(&world, 0, &st, 12.0);
+            st.fish = vec![Fish::new(Species::Puffer, shark + V2::new(side * d, 0.0), V2::new(1.0, 0.0))];
+            let ys: Vec<i32> = differing(&canvas(&world, 0, &st, 12.0), &without).iter().map(|c| c.1).collect();
+            ys.iter().max().expect("a puffer") - ys.iter().min().expect("a puffer") + 1
+        };
+        let sizes = [235.0, 233.0, 183.0, 181.0].map(|d| rows(d, Some(VisitorKind::Shark)));
+        // The round one is 21 rows and a spine above and below.
+        assert_eq!(sizes, [13, 17, 17, 23]);
+        assert_eq!([rows(181.0, None), rows(181.0, Some(VisitorKind::Whale))], [13, 13], "puffed without a shark");
     }
 
     /// The whale is the furthest thing there is: a jelly at the same place is seen in front of it.
