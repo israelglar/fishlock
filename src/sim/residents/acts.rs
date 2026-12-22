@@ -63,7 +63,7 @@ const SWAP_OUT: u64 = STEP_HZ;
 const SWAP_IN: u64 = 3 * STEP_HZ;
 const SWAP_BACK: u64 = 4 * STEP_HZ;
 pub(crate) const SWAP_END: u64 = (SWAP_SECS * STEP_HZ as f64) as u64;
-pub const SPARE_SIDE: f64 = 7.5;
+pub const SPARE_SIDE: f64 = 11.8;
 
 /// Where the hermit crab is: `wears` shell 0 or 1, or None while it is out; `lying` are the empty shells (x, kind).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,9 +76,14 @@ pub struct HermitAt {
 }
 
 impl Hermit {
+    /// From its walking zone to the spare shell: -1 or 1. It faces this way when it leaves one shell and takes the other.
+    pub fn away(&self) -> f64 {
+        if self.spare_x < (self.x0 + self.x1) / 2.0 { -1.0 } else { 1.0 }
+    }
+
     pub fn at(&self, step: u64) -> Option<HermitAt> {
         let Walk { pos, dir, walking } = walk_at(&self.legs, step)?;
-        let away = if self.spare_x < (self.x0 + self.x1) / 2.0 { -1.0 } else { 1.0 };
+        let away = self.away();
         let (here, beside) = (self.spare_x, self.spare_x + away * SPARE_SIDE);
         let (old, new) = (Some((here, 0)), Some((beside, 1)));
         let at = |x, dir, walking, wears, lying| Some(HermitAt { x, dir, walking, wears, lying });

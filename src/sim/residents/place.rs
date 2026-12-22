@@ -54,7 +54,7 @@ const HERMIT_UP: f64 = 15.0;
 const HERMIT_SPEED: f64 = 3.0;
 const HERMIT_PAUSE: (f64, f64) = (5.0, 25.0);
 /// The spare shell's middle from the range's end: room for the shell the crab takes, `acts::SPARE_SIDE` beyond it.
-pub(super) const SPARE_INSET: f64 = 12.0;
+pub(super) const SPARE_INSET: f64 = 17.5;
 /// The walking zone's other end from the range's end.
 const END_INSET: f64 = 8.0;
 pub(super) const SPARE_ROOM: f64 = 16.0;

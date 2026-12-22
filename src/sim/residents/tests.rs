@@ -521,8 +521,8 @@ fn the_hermit_walks_continuously_and_swaps_at_the_spare_shell() {
     assert!(swaps > 0, "no hermit swapped");
 }
 
-/// Half the width of the hermit's 6-cell shell, mm (1.5 mm cells).
-const SHELL_HALF: f64 = 4.5;
+/// Half the width of the hermit's 7-cell shells, mm (1.5 mm cells).
+const SHELL_HALF: f64 = 5.25;
 
 #[test]
 fn the_hermits_new_shell_lies_inside_its_range() {
