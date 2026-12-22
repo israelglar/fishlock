@@ -4,6 +4,7 @@ use fishlock::geom::RectPx;
 use fishlock::render::pixel::PixelRenderer;
 use fishlock::render::{Framebuffer, Renderer, Viewport};
 use fishlock::sim::{anchor_window, boat_at, forced_visit, lid_window, Anchor, Detail, Mode, Picks, ResidentKind, Sim, State, Visit, VisitorKind, SEGMENT_STEPS, STEP_HZ};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use fishlock::world::World;
 use std::time::Instant;
@@ -24,6 +25,19 @@ const DRAW_P99_MS: f64 = 4.0;
 /// not see an expensive resident where the quiet tank is cheap: a flounder on docked's left screen (tank 2.7%) could
 /// cost 5 points and pass. The largest measured is the flounder's, 0.26 points on the laptop.
 const ADDED_MAX: f64 = 0.005;
+/// The quiet tank's worst ten seconds found on docked's right external at 23:00 with no resident: (seed, start step).
+/// Fixed `STARTS` miss them: they are where 30-45 fish happen to be on the screen at once. The number on each row is
+/// its mean changed share with fish and bubbles drawn at 30 Hz, over the 8% limit in every one.
+const WORST_QUIET: [(u64, u64); 8] = [
+    (16, 21_244), // 9.51%
+    (13, 22_190), // 9.25%
+    (11, 36_883), // 9.22%
+    (31, 47_558), // 8.99%
+    (10, 17_320), // 8.53%
+    (23, 3_000),  // 8.52%
+    (20, 9_001),  // 8.25%
+    (8, 9_001),   // 8.16%
+];
 
 struct Run {
     /// Mean changed share of the screen, worst frame share, most rects in a frame.
@@ -164,38 +178,115 @@ fn run_picked(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossin
 fn damage_and_draw_time_stay_inside_the_cost_gates() {
     let (m, c) = fixtures::by_name("docked").unwrap();
     let world = World::build(&m, &c);
-    println!("hour seed screen |  mean%  worst%  rects | median ms   p99 ms");
-    let mut failures = Vec::new();
+    let mut cases: Vec<(f64, u64, u64, usize, Picks)> = Vec::new();
     for hour in [12.0, 23.0] {
         for (k, &start) in STARTS.iter().enumerate() {
-            let seed = k as u64 + 1;
-            for (i, s) in world.screens.iter().enumerate() {
-                let external = s.px.w == 2560 && s.px.h == 1440;
-                let limit = if external { EXTERNAL_MAX } else { LAPTOP_MAX };
-                let mut best: Option<Run> = None;
-                for _ in 0..REPEATS {
-                    let r = run(&world, i, seed, start, hour, Crossing::None);
-                    let p99 = |r: &Run| r.ms[r.ms.len() * 99 / 100];
-                    if best.as_ref().is_none_or(|b| p99(&r) < p99(b)) {
-                        best = Some(r);
-                    }
-                }
-                let r = best.unwrap();
-                let (med, p99) = (r.ms[r.ms.len() / 2], r.ms[r.ms.len() * 99 / 100]);
-                println!("{hour:4} {seed:4} {i:6} {}| {:6.2} {:7.1} {:6} | {med:9.2} {p99:8.2}", if external { "ext " } else { "lap " }, r.mean * 100.0, r.worst * 100.0, r.rects);
-                if r.mean > limit {
-                    failures.push(format!("hour {hour} seed {seed} screen {i}: mean damage {:.2}% over {:.0}%", r.mean * 100.0, limit * 100.0));
-                }
-                if r.worst >= FULL_FRAME {
-                    failures.push(format!("hour {hour} seed {seed} screen {i}: a frame changed {:.0}% (full-frame fallback)", r.worst * 100.0));
-                }
-                if p99 > DRAW_P99_MS {
-                    failures.push(format!("hour {hour} seed {seed} screen {i}: draw p99 {p99:.2} ms over {DRAW_P99_MS}"));
-                }
-            }
+            cases.extend((0..world.screens.len()).map(|i| (hour, k as u64 + 1, start, i, Picks::default())));
+        }
+    }
+    // Screen 1 is the right external.
+    cases.extend(WORST_QUIET.map(|(seed, start)| (23.0, seed, start, 1, Picks { mode: Mode::Off, force: Vec::new() })));
+    println!("hour seed start screen |  mean%  worst%  rects | median ms   p99 ms");
+    let mut failures = Vec::new();
+    for (hour, seed, start, i, picks) in cases {
+        let s = &world.screens[i];
+        let external = s.px.w == 2560 && s.px.h == 1440;
+        let limit = if external { EXTERNAL_MAX } else { LAPTOP_MAX };
+        let go = || run_picked(&world, i, seed, start, hour, Crossing::None, LocalClock::none(), picks.clone());
+        let r = go();
+        let (med, p99) = (r.ms[r.ms.len() / 2], retried_p99(r.p99(), || go().p99()));
+        println!("{hour:4} {seed:4} {start:5} {i:6} {}| {:6.2} {:7.1} {:6} | {med:9.2} {p99:8.2}", if external { "ext " } else { "lap " }, r.mean * 100.0, r.worst * 100.0, r.rects);
+        let case = format!("hour {hour} seed {seed} start {start} screen {i}");
+        if r.mean > limit {
+            failures.push(format!("{case}: mean damage {:.2}% over {:.0}%", r.mean * 100.0, limit * 100.0));
+        }
+        if r.worst >= FULL_FRAME {
+            failures.push(format!("{case}: a frame changed {:.0}% (full-frame fallback)", r.worst * 100.0));
+        }
+        if p99 > DRAW_P99_MS {
+            failures.push(format!("{case}: draw p99 {p99:.2} ms over {DRAW_P99_MS}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The p99 that judges a case whose first run measured `p99`. Damage repeats exactly, so only a slow p99 gets another
+/// try: one of `REPEATS` runs within the limit will do.
+fn retried_p99(mut p99: f64, again: impl Fn() -> f64) -> f64 {
+    for _ in 1..REPEATS {
+        if p99 <= DRAW_P99_MS {
+            break;
+        }
+        p99 = p99.min(again());
+    }
+    p99
+}
+
+/// Records (does not gate) the worst ten seconds of every docked seed 1-40 on the right external at 23:00, no resident
+/// and no visit: every frame of segment 0, the worst mean of any `FRAMES` in a row and the step it starts at, worst
+/// seed first. It is where `WORST_QUIET` comes from. About an hour of CPU (4.5 to 7 minutes on 11 threads); it
+/// takes half the cores. The worst found, with fish and bubbles at 15 Hz: 7.63% (seed 16, start 21247).
+/// `cargo test --release --test cost -- --ignored --nocapture record_quiet_tank_sweep`
+#[test]
+#[ignore = "records numbers, gates nothing"]
+fn record_quiet_tank_sweep() {
+    const SEEDS: u64 = 40;
+    const PARTS: u64 = 4;
+    let (m, c) = fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    let s = &world.screens[1];
+    let vp = Viewport::new(s, s.px.w, s.px.h);
+    let area = (s.px.w * s.px.h) as f64;
+    // Window starts, so that the last frame is still in segment 0, where `unvisited` cleared the visits.
+    let starts = SEGMENT_STEPS - FRAMES;
+    // The worst window that starts in part `part` of `seed`: (mean, start). It draws `FRAMES` frames into the next part.
+    let worst_of = |seed: u64, part: u64| {
+        let (lo, hi) = (starts * part / PARTS, starts * (part + 1) / PARTS);
+        let mut sim = quiet_sim(&world, seed, lo, Picks { mode: Mode::Off, force: Vec::new() });
+        let mut r = PixelRenderer::default();
+        r.prepare(&world, &vp);
+        let mut fb = Framebuffer::new(s.px.w, s.px.h);
+        r.draw(&sim.state, 23.0, &mut fb);
+        let shares: Vec<f64> = (lo + 1..hi + FRAMES)
+            .map(|step| {
+                sim.advance_to(step);
+                share(&r.draw(&sim.state, 23.0, &mut fb), area)
+            })
+            .collect();
+        let windows = shares.windows(FRAMES as usize).map(|w| w.iter().sum::<f64>() / FRAMES as f64);
+        windows.zip(lo..).max_by(|a, b| a.0.total_cmp(&b.0)).expect("a part holds a window")
+    };
+    let next = AtomicU64::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1));
+    let found: Vec<(u64, (f64, u64))> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let job = next.fetch_add(1, Ordering::Relaxed);
+                        if job >= SEEDS * PARTS {
+                            return mine;
+                        }
+                        let seed = 1 + job / PARTS;
+                        mine.push((seed, worst_of(seed, job % PARTS)));
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().expect("a sweep thread")).collect()
+    });
+    let mut seeds: Vec<(u64, f64, u64)> = (1..=SEEDS)
+        .map(|seed| {
+            let (mean, start) = found.iter().filter(|f| f.0 == seed).map(|f| f.1).max_by(|a, b| a.0.total_cmp(&b.0)).expect("every seed was swept");
+            (seed, mean, start)
+        })
+        .collect();
+    seeds.sort_by(|a, b| b.1.total_cmp(&a.1));
+    println!("seed  start |  mean%");
+    for (seed, mean, start) in seeds {
+        println!("{seed:4} {start:6} | {:6.2}", mean * 100.0);
+    }
 }
 
 /// A visitor on the docked externals (and the laptop) costs more than the quiet tank,
@@ -647,14 +738,7 @@ fn drawn_residents_stay_inside_the_cost_gates() {
         let screens = measure(&world, sim, start, hour, remove);
         for (i, m) in screens.iter().enumerate() {
             let r = &m.run;
-            // Damage repeats exactly, so only a slow p99 gets another try: one of `REPEATS` runs within the limit will do.
-            let mut p99 = r.p99();
-            for _ in 1..REPEATS {
-                if p99 <= DRAW_P99_MS {
-                    break;
-                }
-                p99 = p99.min(run_picked(&world, i, seed, start, hour, Crossing::None, LocalClock::none(), picks.clone()).p99());
-            }
+            let p99 = retried_p99(r.p99(), || run_picked(&world, i, seed, start, hour, Crossing::None, LocalClock::none(), picks.clone()).p99());
             let (med, own) = (r.ms[r.ms.len() / 2], if m.draws { "*" } else { "" });
             println!("{:10} {hour:4} {seed:4} {i:6} | {:6.2} {:6.3} {own:>4} {:7.1} {:6} | {med:9.2} {p99:8.2}", kind.name(), r.mean * 100.0, m.added * 100.0, r.worst * 100.0, r.rects);
             let screen = judge_screen(m.external, m.draws, r.mean, m.added, r.worst, p99);
