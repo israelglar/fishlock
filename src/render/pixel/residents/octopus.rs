@@ -7,6 +7,7 @@ use crate::render::pixel::elevens::chest_lid;
 use crate::render::pixel::ground::{ROCK, SAND};
 use crate::render::pixel::light::{mix as blend, Rgb};
 use crate::render::pixel::props::{anchor, chest, place, wreck};
+use crate::render::pixel::visitors::window_on;
 use crate::rng::mix;
 use crate::sim::residents::acts::Coat;
 use crate::sim::residents::Den;
@@ -81,13 +82,28 @@ fn den_piece<'a>(c: &Canvas, e: &Env, state: &'a State, den: Den) -> Option<(&'a
     (e.sees(p.x, p.footprint().0 / 2.0 + 10.0) && (0..c.h).contains(&ay)).then_some((p, ax, ay))
 }
 
-/// Its head in the den while it peeks. In the chest the calendar's lid wins during 11:11.
+/// Steps from the nearer end of the peek `w`, or from the nearer end of `held`, the first and last step at which a diver
+/// holds the lid: it ducks before him and comes up after him. None while he does.
+pub(super) fn from_end(w: &Window, held: Option<(u64, u64)>, step: u64) -> Option<u64> {
+    let k = (step - w.start_step).min(w.end_step - 1 - step);
+    match held {
+        Some((from, _)) if step < from => Some(k.min(from - 1 - step)),
+        Some((_, to)) if step > to => Some(k.min(step - to - 1)),
+        Some(_) => None,
+        None => Some(k),
+    }
+}
+
+/// Its head in the den while it peeks. In the chest the calendar's lid wins during 11:11, and a diver's always.
 pub(super) fn peek(c: &mut Canvas, e: &Env, state: &State) {
     let Some(o) = state.scene.residents.octopus.as_ref() else { return };
     let Some(w) = o.peeks.iter().find(|w| w.contains(state.local_step)) else { return };
     let Some((p, ax, ay)) = den_piece(c, e, state, o.den) else { return };
-    // Steps from the nearer end of the peek.
-    let k = (state.local_step - w.start_step).min(w.end_step - 1 - state.local_step);
+    let held = match o.den {
+        Den::Wreck(_) => None,
+        Den::Chest(i) => window_on(state, i),
+    };
+    let Some(k) = from_end(w, held, state.local_step) else { return };
     let opened;
     let (mouth, head) = match o.den {
         Den::Wreck(_) => (wreck::hole(), HOLE_HEAD),

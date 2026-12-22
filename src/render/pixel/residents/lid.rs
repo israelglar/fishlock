@@ -8,6 +8,7 @@ use crate::render::pixel::creatures::bubble_cells;
 use crate::render::pixel::elevens::{chest_lid, crack};
 use crate::render::pixel::light::hex;
 use crate::render::pixel::props::anchor;
+use crate::render::pixel::visitors::has_lid;
 use crate::sim::{Piece, PieceKind, DT, POP_DEPTH, RISE_BASE, RISE_PER_SIZE};
 
 /// The crack's dark and its strength.
@@ -59,11 +60,12 @@ fn chest<'a>(e: &Env, h: i32, state: &'a State) -> Option<(&'a Piece, &'a [Windo
     Some((p, lid.burps.as_slice()))
 }
 
-/// The raised lid and its dark crack, right after `elevens::details` (fish pass in front).
+/// The raised lid and its dark crack, right after `elevens::details` (fish pass in front). A diver who holds the lid
+/// open wins; the bubble goes on, or it would vanish half way up.
 pub(super) fn draw(c: &mut Canvas, e: &Env, state: &State) {
     let Some((p, burps)) = chest(e, c.h, state) else { return };
     let o = open(burps, state.local_step);
-    if o > 0 {
+    if o > 0 && !state.scene.residents.lid.as_ref().is_some_and(|l| has_lid(state, l.piece)) {
         chest_lid(c, e, p, o, (hex(CRACK_DARK), CRACK_A));
     }
 }

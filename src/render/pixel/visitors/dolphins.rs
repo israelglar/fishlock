@@ -148,7 +148,7 @@ const FOAM: (f64, f64) = (8.0, 22.0);
 const NOISE: i32 = 7401;
 
 /// How white something is at `age` (0..1), in whole levels.
-fn fading(age: f64) -> f32 {
+pub(super) fn fading(age: f64) -> f32 {
     (WHITE * ((1.0 - age * age) * LEVELS).ceil() / LEVELS) as f32
 }
 

@@ -9,6 +9,8 @@ mod shade;
 mod shark;
 mod swordfish;
 
+pub(super) use diver::{has_lid, window_on};
+
 use super::canvas::Canvas;
 use super::plants::Env;
 use super::{turtle, whale};

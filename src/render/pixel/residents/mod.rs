@@ -35,10 +35,10 @@ pub(super) fn after_bubbles(c: &mut Canvas, e: &Env, state: &State) {
     ring::draw(c, e, state);
 }
 
-/// The bubble ring's sideways sway, which the lid's bubble shares: a cell either way at `SWAY_HZ`, `t` seconds after
+/// The bubble ring's sideways sway, which the lid's bubble and the diver's breath share: a cell either way at `SWAY_HZ`, `t` seconds after
 /// it set off.
 const SWAY_HZ: f64 = 0.7;
-fn sway(t: f64) -> i32 {
+pub(super) fn sway(t: f64) -> i32 {
     round_half_up((std::f64::consts::TAU * SWAY_HZ * t).sin()) as i32
 }
 
@@ -109,7 +109,7 @@ fn elevens_on(state: &State) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 #[cfg(test)]
 mod floor_tests;
 #[cfg(test)]

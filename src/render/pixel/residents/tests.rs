@@ -33,7 +33,7 @@ pub(super) fn forced_sim(world: &World, seed: u64, step: u64, kinds: &[ResidentK
 }
 
 /// `state` with its scene edited.
-pub(super) fn edited(state: &State, edit: impl FnOnce(&mut Scene)) -> State {
+pub(in crate::render::pixel) fn edited(state: &State, edit: impl FnOnce(&mut Scene)) -> State {
     let mut s = state.clone();
     let mut scene = (*s.scene).clone();
     edit(&mut scene);

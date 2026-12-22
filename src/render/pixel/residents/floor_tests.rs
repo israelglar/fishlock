@@ -862,3 +862,13 @@ fn no_part_of_the_octopus_shows_on_a_screen_that_ends_above_its_floor() {
         }
     }
 }
+
+#[test]
+fn the_octopus_ducks_before_a_diver_opens_the_chest_and_comes_up_after() {
+    let w = Window { start_step: 1000, end_step: 1900 };
+    let at = |step| super::octopus::from_end(&w, Some((1300, 1480)), step);
+    let steps = [1000, 1010, 1290, 1299, 1300, 1480, 1481, 1491, 1899];
+    assert_eq!(steps.map(at), [Some(0), Some(10), Some(9), Some(0), None, None, Some(0), Some(10), Some(0)]);
+    // Without a diver only its own ends count.
+    assert_eq!([1000, 1300, 1899].map(|s| super::octopus::from_end(&w, None, s)), [Some(0), Some(300), Some(0)]);
+}

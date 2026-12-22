@@ -5,6 +5,7 @@ use super::canvas::Canvas;
 use super::glow::glint_at;
 use super::light::{hex, Rgb};
 use super::plants::Env;
+use super::visitors::has_lid;
 use super::props::{arch, chest, place, temple, wreck, anchor};
 use crate::rng::mix;
 use crate::sim::{Piece, PieceKind, State};
@@ -21,8 +22,8 @@ const DOOR_DAY: f64 = 0.3;
 const PORTHOLE: u32 = 0xffd66b;
 const PORTHOLE_HALO: (i32, u32, f64) = (5, 0xffc861, 0.5);
 /// Light in the chest's crack, how many rows the lid is raised, and the glint's cycle: on for `GLINT_ON` of `GLINT_EVERY` steps.
-const CRACK: u32 = 0xffe9a0;
-const CRACK_A: f32 = 0.8;
+pub(super) const CRACK: u32 = 0xffe9a0;
+pub(super) const CRACK_A: f32 = 0.8;
 const LID_OPEN: i32 = 2;
 const GLINT_EVERY: u64 = 30;
 const GLINT_ON: u64 = 12;
@@ -33,10 +34,11 @@ const SPARKLE_ARM: f32 = 0.35;
 const SPARKLES: u64 = 5;
 const SPARKLE_STEPS: u64 = 24;
 
-/// Is the minute on, and which pieces does this screen see? Computing anything per piece only when it is.
+/// Is the minute on, and which pieces does this screen see? Not the chest a diver holds open. Computing anything per piece only when it is.
 fn pieces<'a>(e: &'a Env, state: &'a State) -> impl Iterator<Item = &'a Piece> {
     let on = state.scene.events.elevens.iter().any(|w| w.contains(state.local_step));
-    state.scene.pieces.iter().filter(move |p| on && e.sees(p.x, p.footprint().0 / 2.0 + 10.0))
+    let seen = move |(i, p): &(usize, &Piece)| on && e.sees(p.x, p.footprint().0 / 2.0 + 10.0) && !has_lid(state, *i);
+    state.scene.pieces.iter().enumerate().filter(seen).map(|(_, p)| p)
 }
 
 /// The wreck's lit porthole: the one of `seed % 4`, else the next ones in order that have cells.
@@ -79,7 +81,7 @@ pub(super) fn crack(ax: i32, ay: i32, flip: bool, open: i32) -> Vec<(i32, i32)> 
 }
 
 /// The chest's lid raised by `open` rows, lit like the pen (the cell's own depth, no extra haze), with `light`'s colour
-/// blended into the crack it leaves: 11:11's warm light, or a hidden resident's dark. Shared, so both draw one lid.
+/// blended into the crack it leaves: 11:11's warm light, the diver's, or a hidden resident's dark. Shared, so all draw one lid.
 pub(super) fn chest_lid(c: &mut Canvas, e: &Env, p: &Piece, open: i32, light: (Rgb, f32)) {
     let (ax, ay) = anchor(e.f, e.terrain, p);
     chest::lid(open, &mut |x, y, col| {
