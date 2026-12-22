@@ -63,7 +63,8 @@ fn run_picked(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossin
         let t = &sim.state.terrain;
         let x0 = s.visible.x + 0.1 * s.visible.w;
         let p = (x0 - (t.x_min - half)) / (t.x_max - t.x_min + 2.0 * half);
-        scene.visits.push(forced_visit(world, t, kind, p, start).0);
+        let (visit, _) = forced_visit(world, t, &scene, kind, p, start).expect("a whale or a turtle always fits");
+        scene.visits.push(visit);
     }
     sim.state.scene = Arc::new(scene);
     let mut r = PixelRenderer::default();

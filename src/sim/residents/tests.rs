@@ -1,5 +1,6 @@
 //! Picker, placement, timeline and hash tests (spec 7).
-use super::place::{self, distinct, Ctx, CRAWL_MAX_SECS, CRAWL_REACH, ROOT_CLEAR, SPARE_INSET, SPARE_ROOM, SPOT, SPOT_FAR, SPOT_NEAR, SPOT_VAR, STERN, VENT_CLEAR};
+use crate::sim::floor_plan::distinct;
+use super::place::{self, Ctx, CRAWL_MAX_SECS, CRAWL_REACH, ROOT_CLEAR, SPARE_INSET, SPARE_ROOM, SPOT, SPOT_FAR, SPOT_NEAR, SPOT_VAR, STERN, VENT_CLEAR};
 use super::acts::Coat;
 use super::*;
 use crate::calendar::{days_from_civil, LocalClock, MonthDay, DAY};

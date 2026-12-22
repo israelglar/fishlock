@@ -1,7 +1,7 @@
 //! Seeded placement of the tank's set pieces (spec section 3, step 1), and the floor plan the
 //! later steps (animals, reef, plants) reserve their room from.
 use super::floor_plan::FloorPlan;
-use super::visitors::Visit;
+use super::visitors::{Detail, Visit};
 use super::{fnv, shuffle};
 use super::reef::{build_reef, Boulder, Coral, CoralKind};
 use crate::rng::{mix, Rng};
@@ -581,6 +581,14 @@ impl Scene {
             f(h, v.y);
             fnv(h, u64::from(v.left_to_right));
             f(h, v.bob);
+            // Nothing for `None`, so a scene of common visits hashes as before there were details.
+            match v.detail {
+                Detail::None => {}
+                Detail::Bottle { x } => {
+                    fnv(h, 1);
+                    f(h, x);
+                }
+            }
         }
         self.residents.hash_into(h);
         self.events.hash_into(h);
@@ -1331,7 +1339,7 @@ mod tests {
         let w = world_of("row3");
         let base = new_scene(&w, 5, 0);
         assert!(!base.scene.corals.is_empty() && !base.scene.boulders.is_empty() && !base.scene.anemones.is_empty() && !base.scene.eels.is_empty() && base.scene.crab.is_some() && !base.scene.visits.is_empty());
-        let edits: [(&str, fn(&mut Scene)); 17] = [
+        let edits: [(&str, fn(&mut Scene)); 18] = [
             ("piece scale", |s| s.pieces[0].scale += 0.1),
             ("piece seed", |s| s.pieces[0].seed ^= 1),
             ("piece flip", |s| s.pieces[0].flip = !s.pieces[0].flip),
@@ -1349,6 +1357,7 @@ mod tests {
             ("visit y", |s| s.visits[0].y += 1.0),
             ("visit direction", |s| s.visits[0].left_to_right ^= true),
             ("visit bob", |s| s.visits[0].bob += 1.0),
+            ("visit detail", |s| s.visits[0].detail = crate::sim::Detail::Bottle { x: 100.0 }),
         ];
         for (what, edit) in edits {
             let mut st = new_scene(&w, 5, 0);
@@ -1357,5 +1366,13 @@ mod tests {
             st.scene = Arc::new(sc);
             assert_ne!(base.hash(), st.hash(), "hash ignores {what}");
         }
+        let with_bottle_at = |x: f64| {
+            let mut st = base.clone();
+            let mut sc = (*st.scene).clone();
+            sc.visits[0].detail = crate::sim::Detail::Bottle { x };
+            st.scene = Arc::new(sc);
+            st.hash()
+        };
+        assert_ne!(with_bottle_at(100.0), with_bottle_at(101.0), "hash ignores the bottle's x");
     }
 }

@@ -15,6 +15,7 @@ pub mod plankton;
 pub mod plants;
 pub mod props;
 mod residents;
+mod visitors;
 pub mod ridges;
 mod turtle;
 mod whale;
@@ -26,7 +27,7 @@ use self::canvas::Canvas;
 use self::light::Light;
 use crate::geom::RectPx;
 use crate::render::{Framebuffer, Renderer, Viewport};
-use crate::sim::{visitor_at, State, VisitorKind, DT};
+use crate::sim::State;
 use crate::world::World;
 
 /// Above this share of the screen, push the whole frame instead of rects.
@@ -66,19 +67,6 @@ impl PixelRenderer {
             spots.extend(glow::lure(f, x / art, y / art, env.t));
         }
         spots
-    }
-}
-
-/// Draws the visitors of `kind` that are crossing the tank at this step, on the 30 Hz clock.
-fn visit(c: &mut Canvas, env: &plants::Env, state: &State, kind: VisitorKind) {
-    for v in state.scene.visits.iter().filter(|v| v.kind == kind) {
-        if let Some(pos) = visitor_at(v, &state.terrain, state.local_step) {
-            let t = (state.local_step - v.start_step) as f64 * DT;
-            match kind {
-                VisitorKind::Whale => whale::draw(c, env, pos, t, v.left_to_right),
-                VisitorKind::Turtle => turtle::draw(c, env, pos, t, v.left_to_right),
-            }
-        }
     }
 }
 
@@ -144,7 +132,7 @@ impl PixelRenderer {
         // Cell -> depth for the dynamic things: same mapping as the backdrop.
         if let Some(frame) = frame::Frame::new(&state.terrain, state.scene_seed, vp, art) {
             let env = plants::Env { f: &frame, light, terrain: &state.terrain, t: state.plant_time() };
-            visit(&mut cur, &env, state, VisitorKind::Whale);
+            visitors::behind_rocks(&mut cur, &env, state);
             creatures::far_fish(&mut cur, &env, &self.shoals);
             elevens::details(&mut cur, &env, state);
             residents::after_details(&mut cur, &env, state);
@@ -156,7 +144,7 @@ impl PixelRenderer {
             creatures::eels(&mut cur, &env, &state.eels);
             residents::after_eels(&mut cur, &env, state);
             plants::anemones(&mut cur, &env, &state.scene.anemones);
-            visit(&mut cur, &env, state, VisitorKind::Turtle);
+            visitors::behind_fish(&mut cur, &env, state);
             let lures = self.fish(&mut cur, state, vp, &env);
             residents::after_fish(&mut cur, &env, state);
             if let Some(crab) = &state.crab {
@@ -166,6 +154,7 @@ impl PixelRenderer {
             plants::tufts(&mut cur, &env, &state.plants);
             creatures::bubbles(&mut cur, &env, &state.bubbles, state.time());
             residents::after_bubbles(&mut cur, &env, state);
+            visitors::after_bubbles(&mut cur, &env, state);
             plankton::draw(&mut cur, &env, &self.specks);
             spawning::eggs(&mut cur, &env, state);
             fireworks::fireworks(&mut cur, &env, state);
@@ -266,7 +255,7 @@ mod tests {
     /// `sim` with one visitor crossing from its start step 0, on the depth rule's line.
     fn with_visit(world: &World, seed: u64, step: u64, kind: crate::sim::VisitorKind, left_to_right: bool) -> Sim {
         let mut sim = Sim::new(world.clone(), seed, 0);
-        let (mut v, _) = crate::sim::forced_visit(world, &sim.state.terrain, kind, 0.0, 0);
+        let (mut v, _) = crate::sim::forced_visit(world, &sim.state.terrain, &sim.state.scene, kind, 0.0, 0).unwrap();
         v.left_to_right = left_to_right;
         let mut scene = (*sim.state.scene).clone();
         scene.visits = vec![v];
@@ -310,7 +299,7 @@ mod tests {
                 let mut most = 0usize;
                 for k in 0..=40 {
                     let mut sim = Sim::new(world.clone(), 3, 0);
-                    let (v, step) = crate::sim::forced_visit(&world, &sim.state.terrain, kind, f64::from(k) / 40.0, 0);
+                    let (v, step) = crate::sim::forced_visit(&world, &sim.state.terrain, &sim.state.scene, kind, f64::from(k) / 40.0, 0).unwrap();
                     let mut empty = (*sim.state.scene).clone();
                     empty.visits.clear();
                     let mut with = empty.clone();
@@ -337,7 +326,7 @@ mod tests {
         let world = world_of("docked");
         let vp = vp_of(&world, 0);
         let mut sim = Sim::new(world.clone(), 3, 0);
-        let (v, step) = crate::sim::forced_visit(&world, &sim.state.terrain, Whale, 0.3, 0);
+        let (v, step) = crate::sim::forced_visit(&world, &sim.state.terrain, &sim.state.scene, Whale, 0.3, 0).unwrap();
         sim.advance_to(step);
         let mut st = sim.state.clone();
         let mut scene = (*st.scene).clone();

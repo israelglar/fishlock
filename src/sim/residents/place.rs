@@ -6,7 +6,7 @@ use super::{BabyPlan, Cleaner, Crawl, Den, Flounder, Ghost, Hermit, Lid, Move, O
 use crate::calendar::Window;
 use crate::geom::{RectMm, V2};
 use crate::rng::{mix, Rng};
-use crate::sim::floor_plan::FloorPlan;
+use crate::sim::floor_plan::{distinct, FloorPlan};
 use crate::sim::place::{open_ground, BOW};
 use crate::sim::reef::SAND_SKIRT;
 use crate::sim::{Boulder, Fish, Piece, PieceKind, Plant, PlantKind, Scene, Species, SEGMENT_STEPS};
@@ -27,11 +27,6 @@ const HERMIT_LANE: u64 = 0xF15B_000D;
 /// Floor residents keep this far from a cliff, mm (a wall never reaches further, `WALL_MAX`).
 const CLIFF_CLEAR: f64 = 45.0;
 const _: () = assert!(CLIFF_CLEAR >= crate::terrain::WALL_MAX);
-/// Floor the scene's things already stand on, grown a little: anemones are 25 mm wide; the eel colony's outer eels
-/// lean out a few mm.
-const ANEMONE_HALF: f64 = 12.5;
-const EEL_PAD: f64 = 4.0;
-
 /// Flounder (spec 2.1, tuned in phase 01: the spec's 36 mm / 4 mm / 50-150 mm fitted 1.5% of docked scenes): a
 /// spot's width (the body is 22 cells, 31-33 mm), how even its ground is, how much open water it needs above, how
 /// far a vent keeps from the spot and a kelp root from its middle (the eyes), and how far apart spots are (centre to
@@ -118,22 +113,7 @@ impl<'a> Ctx<'a> {
     pub fn new(world: &'a World, terrain: &'a Terrain, scene: &'a Scene, plants: &'a [Plant], fish: &'a [Fish], seed: u64) -> Ctx<'a> {
         let fresh = FloorPlan::new(world, terrain);
         let mut floor = fresh.clone();
-        for p in &scene.pieces {
-            let (a, b) = p.span();
-            floor.reserve(a, b);
-        }
-        for &(a, b) in &scene.clusters {
-            floor.reserve(a, b);
-        }
-        for &a in &scene.anemones {
-            floor.reserve(a - ANEMONE_HALF, a + ANEMONE_HALF);
-        }
-        if let (Some(lo), Some(hi)) = (scene.eels.iter().copied().reduce(f64::min), scene.eels.iter().copied().reduce(f64::max)) {
-            floor.reserve(lo - EEL_PAD, hi + EEL_PAD);
-        }
-        if let Some((a, b)) = scene.crab {
-            floor.reserve(a, b);
-        }
+        floor.reserve_scene(scene);
         Ctx { world, terrain, scene, plants, fish, seed, fresh, floor }
     }
 
@@ -309,18 +289,6 @@ fn clear_of_cliffs(t: &Terrain, x0: f64, x1: f64) -> bool {
 /// A point on the ground at `x`.
 fn on_ground(t: &Terrain, x: f64) -> V2 {
     V2::new(x, t.ground(x))
-}
-
-/// Slots nearer than this are one place, mm.
-const SAME_X: f64 = 1e-6;
-
-/// `FloorPlan::slots` without its repeats, left to right: it offers a position once from its scan and again when that
-/// position is flush against something, which would weigh the draw. Done here, not in `slots`: the pieces and the reef
-/// draw from it too, and their draws are the old tank.
-pub(super) fn distinct(mut xs: Vec<f64>) -> Vec<f64> {
-    xs.sort_by(f64::total_cmp);
-    xs.dedup_by(|b, a| (*a - *b).abs() < SAME_X);
-    xs
 }
 
 fn flounder(cx: &Ctx, claims: &Claims) -> Option<(Placed, Claims)> {

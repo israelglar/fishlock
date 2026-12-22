@@ -60,7 +60,7 @@ pub fn new_scene_picked(world: &World, seed: u64, segment: u64, population: Opti
     // Before anything stands on the ground: pieces flatten it under themselves.
     let mut scene = build_scene(world, &mut terrain, scene_seed);
     let terrain = Arc::new(terrain);
-    scene.visits = visitors::schedule(world, &terrain, scene_seed);
+    scene.visits = visitors::schedule(world, &terrain, &scene, scene_seed);
     let fish = population::spawn(world, &terrain, &scene, scene_seed, population);
     let plants = plants::place_plants(world, &terrain, &scene, scene_seed);
     let (eels, crab) = bottom::spawn(&terrain, &scene.eels, scene.crab, scene_seed);
@@ -92,7 +92,7 @@ mod tests {
         for seed in 0..5u64 {
             let s = new_scene(&world, seed, 0);
             assert!(!s.scene.visits.is_empty());
-            assert_eq!(s.scene.visits, visitors::schedule(&world, &s.terrain, s.scene_seed));
+            assert_eq!(s.scene.visits, visitors::schedule(&world, &s.terrain, &s.scene, s.scene_seed));
         }
     }
 

@@ -1,5 +1,6 @@
 //! The floor the scene's things stand on: shown stretches per screen minus what was reserved.
 //! Pieces, bottom animals, anemones and the reef all draw from one plan so they never collide.
+use super::place::Scene;
 use crate::rng::Rng;
 use crate::terrain::Terrain;
 use crate::world::World;
@@ -12,6 +13,22 @@ const CLUSTER_ROOM: f64 = 78.0;
 const SCAN_STEP: f64 = 3.0;
 /// Stretches wider than this are a broken world.
 const MAX_SCAN: f64 = 50_000.0;
+
+/// Floor the scene's things already stand on, grown a little: anemones are 25 mm wide; the eel colony's outer eels
+/// lean out a few mm.
+const ANEMONE_HALF: f64 = 12.5;
+const EEL_PAD: f64 = 4.0;
+/// Slots this close are one place.
+const SAME_X: f64 = 1e-6;
+
+/// `FloorPlan::slots` without its repeats, left to right: it offers a position once from its scan and again when that
+/// position is flush against something, which would weigh the draw. Done here, not in `slots`: the pieces and the reef
+/// draw from it too, and their draws are the old tank.
+pub(super) fn distinct(mut xs: Vec<f64>) -> Vec<f64> {
+    xs.sort_by(f64::total_cmp);
+    xs.dedup_by(|b, a| (*a - *b).abs() < SAME_X);
+    xs
+}
 
 /// A run of floor that one screen both owns and shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +98,26 @@ impl FloorPlan {
     pub fn reserve(&mut self, x0: f64, x1: f64) {
         if x0.is_finite() && x1.is_finite() && x1 > x0 {
             self.reserved.push((x0, x1));
+        }
+    }
+
+    /// Reserves what the scene already stands on: pieces, reef clusters, anemones, eel colony and crab path.
+    pub(super) fn reserve_scene(&mut self, scene: &Scene) {
+        for p in &scene.pieces {
+            let (a, b) = p.span();
+            self.reserve(a, b);
+        }
+        for &(a, b) in &scene.clusters {
+            self.reserve(a, b);
+        }
+        for &a in &scene.anemones {
+            self.reserve(a - ANEMONE_HALF, a + ANEMONE_HALF);
+        }
+        if let (Some(lo), Some(hi)) = (scene.eels.iter().copied().reduce(f64::min), scene.eels.iter().copied().reduce(f64::max)) {
+            self.reserve(lo - EEL_PAD, hi + EEL_PAD);
+        }
+        if let Some((a, b)) = scene.crab {
+            self.reserve(a, b);
         }
     }
 

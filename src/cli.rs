@@ -13,7 +13,7 @@ use x11rb::connection::Connection as _;
 pub const USAGE: &str = "usage:
   fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
   fishlock monitors             print monitors, EDID keys and a layout.toml profile draft
-  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents] [--renderer pixel|calibrate] [--visitor whale|turtle [--progress P]] [--out DIR]
+  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents] [--renderer pixel|calibrate] [--visitor whale|turtle|manta|swordfish|bottle [--progress P]] [--out DIR]
       --now sets the local time at step 0: calendar events follow it, and the light unless --hour is given
       --dates reads birthdays from PATH (dates.toml format); without it no dates file is read
       --resident puts a hidden resident in the scene when it can hold one (repeatable): flounder, octopus, starfish,
@@ -107,7 +107,7 @@ fn parse_clock(args: &[String]) -> Result<Option<LocalClock>> {
     Ok(Some(clock.with_birthdays(crate::daylight::load_birthdays(file))))
 }
 
-/// `--visitor whale|turtle` with its `--progress P` (finite, 0..=1, default 0.5, only with a visitor).
+/// `--visitor NAME` with its `--progress P` (finite, 0..=1, default 0.5, only with a visitor).
 fn parse_visitor(args: &[String]) -> Result<Option<(VisitorKind, f64)>> {
     let progress = parse_opt::<f64>(args, "--progress")?;
     let Some(name) = opt(args, "--visitor")? else {
@@ -116,11 +116,7 @@ fn parse_visitor(args: &[String]) -> Result<Option<(VisitorKind, f64)>> {
             None => Ok(None),
         };
     };
-    let kind = match name.as_str() {
-        "whale" => VisitorKind::Whale,
-        "turtle" => VisitorKind::Turtle,
-        other => return Err(anyhow!("--visitor {other}: must be whale or turtle")),
-    };
+    let kind = VisitorKind::parse(&name).ok_or_else(|| anyhow!("--visitor {name}: must be one of {}", VisitorKind::ALL.map(|k| k.name()).join(", ")))?;
     let p = progress.unwrap_or(0.5);
     if !p.is_finite() || !(0.0..=1.0).contains(&p) {
         return Err(anyhow!("--progress {p}: must be a finite number from 0 to 1"));
@@ -186,7 +182,7 @@ pub fn render_png(args: &[String]) -> Result<()> {
     let (monitors, cfg) = layout(args)?;
     let world = World::build(&monitors, &cfg);
     let sim = match visitor {
-        Some((kind, p)) => Sim::with_forced_visit(world.clone(), seed, step, kind, p),
+        Some((kind, p)) => Sim::with_forced_visit(world.clone(), seed, step, kind, p).ok_or_else(|| anyhow!("--visitor {}: this tank cannot hold it", kind.name()))?,
         None => Sim::with_residents(world.clone(), seed, step, clock.unwrap_or_default(), picks.clone()),
     };
     warn_unplaced(&picks, &sim.state);
@@ -949,13 +945,20 @@ mod tests {
             v.extend_from_slice(extra);
             render_png(&a(&v))
         };
-        for ok in [&["--visitor", "whale"][..], &["--visitor", "turtle", "--progress", "0"], &["--visitor", "whale", "--progress", "1"], &["--visitor", "turtle", "--progress", "0.25"]] {
+        for ok in [&["--visitor", "whale"][..], &["--visitor", "turtle", "--progress", "0"], &["--visitor", "whale", "--progress", "1"], &["--visitor", "turtle", "--progress", "0.25"], &["--visitor", "bottle"]] {
             assert!(run(ok).is_ok(), "{ok:?}");
         }
         for bad in [&["--visitor", "shark"][..], &["--visitor"], &["--progress", "0.5"], &["--visitor", "whale", "--progress", "1.5"], &["--visitor", "whale", "--progress", "-0.1"], &["--visitor", "whale", "--progress", "NaN"], &["--visitor", "whale", "--progress", "inf"], &["--visitor", "whale", "--progress", "x"], &["--visitor", "whale", "--progress"]] {
             assert!(run(bad).is_err(), "{bad:?}");
         }
-        assert!(USAGE.contains("--visitor whale|turtle [--progress P]"));
+        assert!(USAGE.contains("--visitor whale|turtle|manta|swordfish|bottle [--progress P]"));
+        let e = run(&["--visitor", "shark"]).unwrap_err().to_string();
+        assert!(VisitorKind::ALL.iter().all(|k| e.contains(k.name())), "{e}");
+        // A tank that cannot hold the kind: it says which, and writes nothing.
+        let none = std::env::temp_dir().join(format!("fishlock-cli-no-manta-{}", std::process::id()));
+        let e = render_png(&a(&["--fixture", "small", "--secs", "0", "--visitor", "manta", "--out", &none.display().to_string()])).unwrap_err();
+        assert!(e.to_string().contains("manta"), "{e}");
+        assert!(!none.exists(), "a refused render left {}", none.display());
     }
 
     #[test]

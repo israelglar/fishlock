@@ -30,7 +30,7 @@ use scene::new_scene_picked;
 use scene::new_scene_with;
 pub use species::Species;
 pub(crate) use step::{POP_DEPTH, RISE_BASE, RISE_PER_SIZE};
-pub use visitors::{forced as forced_visit, visitor_at, VisitorKind};
+pub use visitors::{bottle_at, forced as forced_visit, visitor_at, BottleAt, Detail, Visit, VisitorKind};
 
 use crate::calendar::LocalClock;
 use crate::geom::{RectMm, V2};
@@ -290,16 +290,18 @@ impl Sim {
         sim
     }
 
-    /// A sim at the step where a visitor of `kind` is at `progress` (0..=1) of its crossing, the
-    /// segment's own schedule replaced by that one visit; `min_step` or later. For `render-png --visitor`.
-    pub fn with_forced_visit(world: World, seed: u64, min_step: u64, kind: VisitorKind, progress: f64) -> Sim {
+    /// A sim at the step where a visitor of `kind` is at `progress` (0..=1) of its visit (see `forced_visit`),
+    /// the segment's own schedule replaced by that one visit; `min_step` or later. None when the tank cannot
+    /// hold the kind. For `render-png --visitor`.
+    pub fn with_forced_visit(world: World, seed: u64, min_step: u64, kind: VisitorKind, progress: f64) -> Option<Sim> {
         let mut sim = Sim::new(world.clone(), seed, 0);
-        let (visit, step) = forced_visit(&world, &sim.state.terrain, kind, progress, min_step.min(SEGMENT_STEPS - 1));
-        sim.advance_to(step);
+        let (visit, step) = forced_visit(&world, &sim.state.terrain, &sim.state.scene, kind, progress, min_step)?;
+        // Before advancing, so the tank lives through the visit.
         let mut scene = (*sim.state.scene).clone();
         scene.visits = vec![visit];
         sim.state.scene = Arc::new(scene);
-        sim
+        sim.advance_to(step);
+        Some(sim)
     }
 
     /// Move to global `step`. Returns true if the scene was replaced (caller must redraw fully).
