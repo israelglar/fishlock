@@ -4,7 +4,7 @@ use crate::fixtures;
 use crate::monitors::MonitorInfo;
 use crate::png_out::{overview, write_png};
 use crate::render::{self, Framebuffer, Viewport};
-use crate::sim::{Mode, Picks, ResidentKind, Sim, State, VisitorKind, SEGMENT_STEPS, STEP_HZ};
+use crate::sim::{Detail, Mode, Picks, ResidentKind, Sim, State, VisitorKind, SEGMENT_STEPS, STEP_HZ};
 use crate::world::World;
 use anyhow::{anyhow, Context, Result};
 use std::path::PathBuf;
@@ -18,10 +18,10 @@ pub const USAGE: &str = "usage:
       --dates reads birthdays from PATH (dates.toml format); without it no dates file is read
       --resident puts a hidden resident in the scene when it can hold one (repeatable): flounder, octopus, starfish,
         seahorses, lid, hermit, cleaner, baby, ghost, ring; --no-residents draws the tank without any
-      --visitor forces a whale or a turtle across the tank, at P (0..1, default 0.5) of its crossing
+      --visitor forces a visitor into the tank, at P (0..1, default 0.5) of its visit (the bottle: of its sinking and 10 s more)
   fishlock render-png --sheet [--out DIR]   fish contact sheet (every species, frame and facing) as sheet.png
   fishlock state-hash --fixture NAME --seed N --step S [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents]
-  fishlock residents [--fixture NAME] [--seed N] [--segment K] [--resident NAME]...   a scene's hidden residents and when each acts (safe to run)
+  fishlock residents [--fixture NAME] [--seed N] [--segment K] [--resident NAME]...   a scene's hidden residents and visitors and when each acts (safe to run)
   fishlock preview [--secs N]   fullscreen windows on every monitor (takes over displays)
   fishlock calibrate [--secs N] alignment grid on every monitor (takes over displays)
   fishlock smoke [--secs N]     savers on invisible windows, prints CPU and memory use (invisible; safe to run)
@@ -257,7 +257,7 @@ fn cleaner_stops(sim: &mut Sim, segment: u64) -> Option<String> {
     Some(line)
 }
 
-/// The `residents` report: one line per resident, times in seconds from the segment's start.
+/// The `residents` report: one line per resident, then one per visit; times in seconds from the segment's start.
 fn residents_text(state: &State, seed: u64, segment: u64) -> String {
     use crate::calendar::Window;
     use crate::sim::residents::{acts::{glide_steps, SWAP_END}, Den, Move};
@@ -311,6 +311,14 @@ fn residents_text(state: &State, seed: u64, segment: u64) -> String {
     }
     if let Some(g) = &r.ring {
         let _ = writeln!(o, "ring vent {} rings {}", g.vent, spans(&g.rings));
+    }
+    for v in &state.scene.visits {
+        let end = v.start_step + v.steps(&state.terrain);
+        let rest = match v.detail {
+            Detail::Bottle { x } => format!("lands {:.1} at x {x:.1}", secs(v.start_step.saturating_add(v.moving_steps(&state.terrain)))),
+            Detail::None => (if v.left_to_right { "left to right" } else { "right to left" }).to_string(),
+        };
+        let _ = writeln!(o, "visit {} {:.1}-{:.1} {rest}", v.kind.name(), secs(v.start_step), secs(end));
     }
     o
 }
@@ -1018,6 +1026,40 @@ mod tests {
         }
         let empty = Sim::with_residents(world, 1, 0, crate::calendar::LocalClock::none(), Picks { mode: Mode::Off, force: Vec::new() });
         assert!(residents_text(&empty.state, 1, 0).contains("picked: (none)"));
+    }
+
+    #[test]
+    fn the_residents_report_lists_the_visits() {
+        use crate::sim::{bottle_at, VisitorKind};
+        let (m, c) = fixtures::by_name("docked").unwrap();
+        let world = World::build(&m, &c);
+        let mut kinds = Vec::new();
+        // Seeds with a bottle, a manta and a swordfish in segment 0; segment 1 for times from its own start.
+        for (seed, segment) in [(11u64, 0u64), (17, 0), (12, 0), (11, 1)] {
+            let sim = Sim::with_residents(world.clone(), seed, segment * SEGMENT_STEPS, crate::calendar::LocalClock::none(), Picks::default());
+            let (t, visits) = (&sim.state.terrain, &sim.state.scene.visits);
+            let text = residents_text(&sim.state, seed, segment);
+            let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("visit ")).collect();
+            let want: Vec<String> = visits
+                .iter()
+                .map(|v| {
+                    let secs = |step: u64| format!("{:.1}", step as f64 / 30.0);
+                    let span = format!("visit {} {}-{}", v.kind.name(), secs(v.start_step), secs(v.start_step + v.steps(t)));
+                    match bottle_at(v, t, SEGMENT_STEPS - 1) {
+                        Some(end) => {
+                            let lands = (v.start_step..SEGMENT_STEPS).find(|&k| bottle_at(v, t, k).is_some_and(|b| b.lying)).expect("it lands");
+                            format!("{span} lands {} at x {:.1}", secs(lands), end.pos.x)
+                        }
+                        None => format!("{span} {}", if v.left_to_right { "left to right" } else { "right to left" }),
+                    }
+                })
+                .collect();
+            assert_eq!(lines, want, "seed {seed} segment {segment}: {text}");
+            kinds.extend(visits.iter().map(|v| v.kind));
+        }
+        for k in VisitorKind::ALL {
+            assert!(kinds.contains(&k), "no {k:?} among the seeds");
+        }
     }
 
     #[test]

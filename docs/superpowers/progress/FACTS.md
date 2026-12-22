@@ -86,3 +86,6 @@
 - Rare-visitor roll with lane `0xF15B_0015` and weights 9/9/9/4/4/1/1%, 3,000 docked seeds: a scene has a manta 37.7%, dolphins 37.8%, boat 38.5%, shark 19.7%, bottle 18.5%, diver 4.4%, swordfish 4.2%, none of them 9.7%.
 - Only some screens show the surface: automatic placement aligns bottoms, so in `row3`, `wide-left` and `wide-right` the laptop's top is 126-129 mm under it.
 - Bait-ball prototype (docked, row3, wide-right, mobile, seeds 1-8; a point crossing at 45 mm/s, y 150): mean distance from the school's centre 17 mm at rest; near the shark 25 mm with no reaction, 11.6 mm with cohesion x4 and `APART` x0.5; 5-8 mm with cohesion x8 or higher climb and speed limits (too tight). `hidden_steps` stayed at most 159 in every variant.
+- Manta cost, `docked` seeds 1-3 at 12 and 23 h, 10 s from 10% inside each screen (mean / worst %), screens 0/1/2: 4.69/10.9, 6.93/15.1, 7.67/20.4; draw p99 at most 1.28 ms.
+- Swordfish cost, same runs, the whole visit in the 10 s: 4.08/11.2, 6.29/14.7, 7.67/20.4; draw p99 at most 0.87 ms.
+- Bottle cost, same runs, sinking down the middle of each screen from its top: 4.04/10.2, 6.26/14.7, 7.85/20.4; draw p99 at most 0.83 ms.

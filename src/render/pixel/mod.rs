@@ -264,59 +264,139 @@ mod tests {
         sim
     }
 
-    /// While a whale or a turtle crosses, the incremental renderer still equals a fresh full draw.
-    #[test]
-    fn incremental_frames_equal_full_redraws_during_a_visit() {
-        use crate::sim::VisitorKind::{Turtle, Whale};
-        for (kind, ltr, hour) in [(Whale, true, 12.0), (Whale, false, 23.0), (Turtle, true, 12.0), (Turtle, false, 23.0)] {
-            let world = world_of("docked");
-            for i in 0..world.screens.len() {
-                let vp = vp_of(&world, i);
-                let mut inc = PixelRenderer::default();
-                inc.prepare(&world, &vp);
-                let mut fb = Framebuffer::new(vp.w, vp.h);
-                let mut sim = with_visit(&world, 3, 0, kind, ltr);
-                for step in 600..900u64 {
-                    sim.advance_to(step);
-                    inc.draw(&sim.state, hour, &mut fb);
-                    if step % 10 == 0 || step % 3 == 0 && step > 880 {
-                        assert!(fb == fresh(&world, &vp, &sim.state, hour), "{kind:?} ltr {ltr} screen {i} step {step} hour {hour}: incremental != full");
-                    }
+    /// On every docked screen, the incremental renderer equals a fresh full draw through `steps` of a visit of
+    /// `kind` that starts at step 0: checked every `stride` steps and at each of the steps `close` to `near`.
+    fn incremental_during_visit(kind: crate::sim::VisitorKind, left_to_right: bool, hour: f64, steps: std::ops::Range<u64>, stride: u64, near: u64, close: u64) {
+        let world = world_of("docked");
+        for i in 0..world.screens.len() {
+            let vp = vp_of(&world, i);
+            let mut inc = PixelRenderer::default();
+            inc.prepare(&world, &vp);
+            let mut fb = Framebuffer::new(vp.w, vp.h);
+            // Seed 3 has no free floor for a bottle.
+            let seed = if kind == crate::sim::VisitorKind::Bottle { 11 } else { 3 };
+            let mut sim = with_visit(&world, seed, 0, kind, left_to_right);
+            for step in steps.clone() {
+                sim.advance_to(step);
+                inc.draw(&sim.state, hour, &mut fb);
+                if step % stride == 0 || step.abs_diff(near) <= close {
+                    assert!(fb == fresh(&world, &vp, &sim.state, hour), "{kind:?} ltr {left_to_right} screen {i} step {step} hour {hour}: incremental != full");
                 }
             }
         }
     }
 
-    /// The whale is on screen on both docked externals, and so is a turtle, at some point of a crossing;
-    /// and a crossing only changes what is drawn while it is on a screen.
+    /// While a whale or a turtle crosses, the incremental renderer still equals a fresh full draw.
+    #[test]
+    fn incremental_frames_equal_full_redraws_during_a_visit() {
+        use crate::sim::VisitorKind::{Turtle, Whale};
+        for (kind, ltr, hour) in [(Whale, true, 12.0), (Whale, false, 23.0), (Turtle, true, 12.0), (Turtle, false, 23.0)] {
+            incremental_during_visit(kind, ltr, hour, 600..900, 10, 890, 9);
+        }
+    }
+
+    #[test]
+    fn incremental_frames_equal_full_redraws_during_a_manta_left_to_right() {
+        for hour in [12.0, 23.0] {
+            incremental_during_visit(crate::sim::VisitorKind::Manta, true, hour, 600..900, 10, 890, 9);
+        }
+    }
+
+    #[test]
+    fn incremental_frames_equal_full_redraws_during_a_manta_right_to_left() {
+        for hour in [12.0, 23.0] {
+            incremental_during_visit(crate::sim::VisitorKind::Manta, false, hour, 600..900, 10, 890, 9);
+        }
+    }
+
+    /// The whole crossing and the line of bubbles until it has faded, 72 steps.
+    #[test]
+    fn incremental_frames_equal_full_redraws_during_a_swordfish() {
+        for (ltr, hour) in [(true, 12.0), (false, 23.0)] {
+            incremental_during_visit(crate::sim::VisitorKind::Swordfish, ltr, hour, 0..80, 3, 72, 2);
+        }
+    }
+
+    #[test]
+    fn incremental_frames_equal_full_redraws_as_the_bottle_lands() {
+        use crate::sim::VisitorKind::Bottle;
+        let world = world_of("docked");
+        let sim = with_visit(&world, 11, 0, Bottle, true);
+        let lands = sim.state.scene.visits[0].moving_steps(&sim.state.terrain);
+        for hour in [12.0, 23.0] {
+            incremental_during_visit(Bottle, true, hour, lands - 60..lands + 61, 10, lands, 3);
+        }
+    }
+
+    /// How many device pixels of `vp` differ between `state` with no visit and with `visit` alone.
+    fn visit_pixels(world: &World, vp: &Viewport, state: &State, visit: &crate::sim::Visit) -> usize {
+        let (mut a, mut b) = (state.clone(), state.clone());
+        let mut scene = (*state.scene).clone();
+        scene.visits.clear();
+        a.scene = std::sync::Arc::new(scene.clone());
+        scene.visits = vec![visit.clone()];
+        b.scene = std::sync::Arc::new(scene);
+        let (fa, fb) = (fresh(world, vp, &a, 12.0), fresh(world, vp, &b, 12.0));
+        (0..fa.h).flat_map(|y| (0..fa.w).map(move |x| (x, y))).filter(|&(x, y)| fa.get(x, y) != fb.get(x, y)).count()
+    }
+
+    /// Every kind that crosses is seen whole on both docked externals at some point of its crossing.
     #[test]
     fn visitors_appear_on_both_docked_externals() {
-        use crate::sim::VisitorKind::{Turtle, Whale};
+        use crate::sim::VisitorKind::{Manta, Swordfish, Turtle, Whale};
         let world = world_of("docked");
-        for kind in [Whale, Turtle] {
+        for kind in [Whale, Turtle, Manta, Swordfish] {
             for i in [0usize, 1] {
                 let vp = vp_of(&world, i);
                 let mut most = 0usize;
                 for k in 0..=40 {
                     let mut sim = Sim::new(world.clone(), 3, 0);
                     let (v, step) = crate::sim::forced_visit(&world, &sim.state.terrain, &sim.state.scene, kind, f64::from(k) / 40.0, 0).unwrap();
-                    let mut empty = (*sim.state.scene).clone();
-                    empty.visits.clear();
-                    let mut with = empty.clone();
-                    with.visits = vec![v];
                     sim.advance_to(step);
-                    let (mut a, mut b) = (sim.state.clone(), sim.state.clone());
-                    a.scene = std::sync::Arc::new(empty);
-                    b.scene = std::sync::Arc::new(with);
-                    let (fa, fb) = (fresh(&world, &vp, &a, 12.0), fresh(&world, &vp, &b, 12.0));
-                    let differ = (0..fa.h).flat_map(|y| (0..fa.w).map(move |x| (x, y))).filter(|&(x, y)| fa.get(x, y) != fb.get(x, y)).count();
+                    let differ = visit_pixels(&world, &vp, &sim.state, &v);
                     most = most.max(differ);
                 }
-                // A whole whale is about 190 000 device pixels on an external, a turtle about 20 000.
-                let need = if kind == Whale { 150_000 } else { 12_000 };
+                // A whole whale is about 210 000 device pixels on an external, a turtle 30 000, a manta 28 000, a
+                // swordfish 22 000.
+                let need = match kind {
+                    Whale => 150_000,
+                    Turtle => 12_000,
+                    Manta => 21_000,
+                    _ => 16_000,
+                };
                 assert!(most > need, "{kind:?} on external {i}: at most {most} device pixels differ");
             }
         }
+    }
+
+    /// A bottle over the middle of each docked screen is seen, once it lies, on the screen its floor is on and on
+    /// no other: the external above the laptop shares its columns.
+    #[test]
+    fn a_lying_bottle_is_seen_on_the_screen_of_its_floor_only() {
+        use crate::sim::{bottle_at, Detail, VisitorKind::Bottle};
+        let world = world_of("docked");
+        let mut sim = Sim::new(world.clone(), 11, 0);
+        let (mut visit, _) = crate::sim::forced_visit(&world, &sim.state.terrain, &sim.state.scene, Bottle, 0.0, 0).unwrap();
+        sim.advance_to(3000);
+        let mut shared = false;
+        for s in &world.screens {
+            let x = s.visible.x + s.visible.w / 2.0;
+            visit.detail = Detail::Bottle { x };
+            let at = bottle_at(&visit, &sim.state.terrain, sim.state.local_step).unwrap();
+            assert!(at.lying, "still sinking at column {x}");
+            shared |= world.screens.iter().filter(|o| (o.visible.x..o.visible.right()).contains(&x)).count() > 1;
+            for (i, o) in world.screens.iter().enumerate() {
+                let own = o.visible.contains(V2::new(x, at.pos.y - 1.0));
+                let differ = visit_pixels(&world, &vp_of(&world, i), &sim.state, &visit);
+                if own {
+                    // 16 x 6 cells are over 3 000 device pixels on an external; tufts may stand in front of some.
+                    assert!(differ > 1_500, "column {x}: the bottle is not seen on screen {i}: {differ}");
+                } else {
+                    assert_eq!(differ, 0, "column {x}: the bottle shows on screen {i}");
+                }
+            }
+        }
+        assert!(shared, "no column is shared by two screens");
     }
 
     /// The whale is the furthest thing there is: a jelly at the same place is seen in front of it.

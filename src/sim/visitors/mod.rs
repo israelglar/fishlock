@@ -137,7 +137,7 @@ impl Visit {
     }
 
     /// `steps` without the bottle's lying still.
-    fn moving_steps(&self, terrain: &Terrain) -> u64 {
+    pub(crate) fn moving_steps(&self, terrain: &Terrain) -> u64 {
         match self.detail {
             Detail::Bottle { x } => acts::sink_steps(terrain, x).unwrap_or(u64::MAX),
             Detail::None => self.steps(terrain),

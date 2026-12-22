@@ -2,7 +2,7 @@ use fishlock::calendar::{days_from_civil, LocalClock, DAY};
 use fishlock::fixtures;
 use fishlock::render::pixel::PixelRenderer;
 use fishlock::render::{Framebuffer, Renderer, Viewport};
-use fishlock::sim::{forced_visit, Mode, Picks, ResidentKind, Sim, VisitorKind, SEGMENT_STEPS, STEP_HZ};
+use fishlock::sim::{forced_visit, Detail, Mode, Picks, ResidentKind, Sim, Visit, VisitorKind, SEGMENT_STEPS, STEP_HZ};
 use std::sync::Arc;
 use fishlock::world::World;
 use std::time::Instant;
@@ -34,7 +34,9 @@ struct Run {
 enum Crossing {
     /// Nothing: the limits are defined for frames without a visitor, so the scene's own visits are cleared.
     None,
-    /// One whale or turtle, 10% of the screen's width inside its left edge when the run starts.
+    /// One visitor. A whale, turtle or manta is 10% of the screen's width inside its left edge when the run starts;
+    /// a swordfish starts with the run, so the whole visit is in it; a bottle, over the middle of the screen, enters
+    /// its top as the run starts.
     Visitor(VisitorKind),
 }
 
@@ -62,8 +64,17 @@ fn run_picked(world: &World, i: usize, seed: u64, start: u64, hour: f64, crossin
         let half = kind.extent().half_w;
         let t = &sim.state.terrain;
         let x0 = s.visible.x + 0.1 * s.visible.w;
-        let p = (x0 - (t.x_min - half)) / (t.x_max - t.x_min + 2.0 * half);
-        let (visit, _) = forced_visit(world, t, &scene, kind, p, start).expect("a whale or a turtle always fits");
+        let visit = if kind == VisitorKind::Bottle {
+            // Made here: not every scene has free floor for one (docked seed 3 has none). It leaves the surface this
+            // many steps before it reaches the screen's top row, at 14 mm/s.
+            let fall = ((s.visible.y - t.surface).max(0.0) / 14.0 * STEP_HZ as f64).round() as u64;
+            let start_step = start.checked_sub(fall).expect("the run starts late enough");
+            let detail = Detail::Bottle { x: s.visible.x + s.visible.w / 2.0 };
+            Visit { kind, start_step, y: t.surface, left_to_right: true, bob: 0.0, detail }
+        } else {
+            let p = if kind == VisitorKind::Swordfish { 0.0 } else { (x0 - (t.x_min - half)) / (t.x_max - t.x_min + 2.0 * half) };
+            forced_visit(world, t, &scene, kind, p, start).expect("docked seeds 1-3 hold every crossing kind").0
+        };
         scene.visits.push(visit);
     }
     sim.state.scene = Arc::new(scene);
@@ -125,7 +136,7 @@ fn damage_and_draw_time_stay_inside_the_cost_gates() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// A whale and a turtle crossing the docked externals (and the laptop) cost more than the quiet tank,
+/// A visitor on the docked externals (and the laptop) costs more than the quiet tank,
 /// by design: no mean limit, but a visitor must never push a frame to the full-frame fallback and
 /// drawing must stay fast.
 #[test]
@@ -135,7 +146,8 @@ fn a_visitor_crossing_stays_inside_the_frame_and_time_gates() {
     let world = World::build(&m, &c);
     println!("visitor hour seed screen |  mean%  worst%  rects | median ms   p99 ms");
     let mut failures = Vec::new();
-    for (name, kind) in [("whale ", VisitorKind::Whale), ("turtle", VisitorKind::Turtle)] {
+    for kind in VisitorKind::ALL {
+        let name = format!("{:9}", kind.name());
         for hour in [12.0, 23.0] {
             for (k, &start) in STARTS.iter().enumerate().take(3) {
                 let seed = k as u64 + 1;

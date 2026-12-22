@@ -176,3 +176,18 @@ fn a_cleaning_and_baby_fish_are_the_same_in_two_processes() {
     assert_eq!(a, hash_with(&seed, &step, &forced));
     assert_ne!(a, hash_with(&seed, &step, &["--no-residents"]));
 }
+
+#[test]
+fn rare_visitors_are_the_same_in_two_processes() {
+    use fishlock::sim::{Sim, VisitorKind};
+    use fishlock::world::World;
+    let (m, c) = fishlock::fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    for (seed, kind) in [(17u64, VisitorKind::Manta), (12, VisitorKind::Swordfish), (11, VisitorKind::Bottle)] {
+        let sim = Sim::new(world.clone(), seed, 0);
+        let visit = sim.state.scene.visits.iter().find(|v| v.kind == kind).unwrap_or_else(|| panic!("seed {seed} holds no {kind:?}"));
+        // Half a second in: the swordfish is still crossing.
+        let (seed, step) = (seed.to_string(), (visit.start_step + 15).to_string());
+        assert_eq!(hash(&seed, &step), hash(&seed, &step), "{kind:?}");
+    }
+}
