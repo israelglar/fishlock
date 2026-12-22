@@ -1,0 +1,11 @@
+{
+  "areas": [
+    "sim",
+    "render",
+    "cli",
+    "install",
+    "tests",
+    "process"
+  ],
+  "classes": []
+}
