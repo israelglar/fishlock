@@ -1,15 +1,15 @@
 //! Visitors: now and then a whale or a turtle crosses the whole tank at 33 mm/s, and a slot sometimes holds a
-//! rare kind instead: a manta ray, a swordfish, a message in a bottle, a boat or a pod of dolphins. The schedule of a
-//! segment is fixed when its scene is built (`Scene::visits`), and where a visitor is at a step is a
+//! rare kind instead: a manta ray, a swordfish, a message in a bottle, a boat, a pod of dolphins, a shark or a tiny
+//! diver. The schedule of a segment is fixed when its scene is built (`Scene::visits`), and where a visitor is at a step is a
 //! pure function of that schedule, so there is no sim state, nothing to hash twice and a saver started
 //! half way through a crossing draws the same picture as one that watched it from the start.
 //! The renderer animates the body by the seconds since the start (`visitor_at` gives the position of a
-//! straight crossing; `bottle_at`, `boat_at` and `dolphin_at` the others).
+//! straight crossing; `bottle_at`, `boat_at`, `dolphin_at` and `diver_at` the others).
 
 mod acts;
 mod place;
 
-pub use acts::{anchor_window, boat_at, bottle_at, dive_starts, dolphin_at, BoatAt, BottleAt, DolphinAt};
+pub use acts::{anchor_window, boat_at, bottle_at, dive_starts, diver_at, dolphin_at, lid_window, BoatAt, BottleAt, DiverAt, DolphinAt};
 
 use super::{Scene, DT, SEGMENT_STEPS, STEP_HZ};
 use crate::geom::V2;
@@ -26,6 +26,12 @@ const DETAIL_LANE: u64 = 0xF15B_0016;
 /// Crossing speed of the whale and the turtle, mm/s.
 pub const SPEED: f64 = 33.0;
 const MANTA_SPEED: f64 = 26.0;
+const SHARK_SPEED: f64 = 45.0;
+/// A narrower tank holds no shark, mm.
+const SHARK_MIN_WIDTH: f64 = 500.0;
+/// The fish feel the shark from this far, mm, and are wholly afraid this much nearer than that.
+const FEAR_REACH: f64 = 260.0;
+const FEAR_FADE: f64 = 104.0;
 /// The swordfish crosses any tank in this many steps.
 const SWORDFISH_STEPS: u64 = 27;
 /// Steps its line of bubbles stays after it has left.
@@ -58,6 +64,8 @@ pub enum VisitorKind {
     Bottle,
     Boat,
     Dolphins,
+    Shark,
+    Diver,
 }
 
 /// Where a boat drops its anchor.
@@ -79,6 +87,9 @@ pub enum Detail {
     Boat { anchor: Option<Anchor> },
     /// The centres of the three dives, mm, in the order they are dived.
     Dolphins { cx: [f64; 3] },
+    /// The chest he comes to (`Scene::pieces`), where he enters the surface, where he hovers beside the chest and where
+    /// he leaves the surface, mm.
+    Diver { piece: usize, enter: V2, hover: V2, leave: V2 },
 }
 
 /// How far a visitor reaches round its swim line, mm: sideways each way (tail, flippers and head
@@ -91,7 +102,7 @@ pub struct Extent {
 }
 
 impl VisitorKind {
-    pub const ALL: [VisitorKind; 7] = [
+    pub const ALL: [VisitorKind; 9] = [
         VisitorKind::Whale,
         VisitorKind::Turtle,
         VisitorKind::Manta,
@@ -99,6 +110,8 @@ impl VisitorKind {
         VisitorKind::Bottle,
         VisitorKind::Boat,
         VisitorKind::Dolphins,
+        VisitorKind::Shark,
+        VisitorKind::Diver,
     ];
 
     /// The CLI name.
@@ -111,6 +124,8 @@ impl VisitorKind {
             VisitorKind::Bottle => "bottle",
             VisitorKind::Boat => "boat",
             VisitorKind::Dolphins => "dolphins",
+            VisitorKind::Shark => "shark",
+            VisitorKind::Diver => "diver",
         }
     }
 
@@ -130,6 +145,9 @@ impl VisitorKind {
             VisitorKind::Boat => Extent { half_w: 80.0, up: 0.0, down: 45.0 },
             // One body, round its centre.
             VisitorKind::Dolphins => Extent { half_w: 38.0, up: 38.0, down: 38.0 },
+            VisitorKind::Shark => Extent { half_w: 95.0, up: 34.0, down: 26.0 },
+            // Round the middle of the body.
+            VisitorKind::Diver => Extent { half_w: 16.0, up: 16.0, down: 16.0 },
         }
     }
 
@@ -139,7 +157,8 @@ impl VisitorKind {
             VisitorKind::Whale => (8.0 * ART_MM, 0.35),
             VisitorKind::Turtle => (22.0 * ART_MM, 0.5),
             VisitorKind::Manta => (10.0, 0.4),
-            VisitorKind::Swordfish | VisitorKind::Bottle | VisitorKind::Boat | VisitorKind::Dolphins => (0.0, 0.0),
+            VisitorKind::Shark => (6.0, 0.3),
+            VisitorKind::Swordfish | VisitorKind::Bottle | VisitorKind::Boat | VisitorKind::Dolphins | VisitorKind::Diver => (0.0, 0.0),
         }
     }
 }
@@ -166,6 +185,7 @@ impl Visit {
             VisitorKind::Swordfish => SWORDFISH_STEPS + SWORDFISH_LINE_STEPS,
             VisitorKind::Boat => acts::boat_steps(self, terrain),
             VisitorKind::Dolphins => acts::DOLPHIN_VISIT_STEPS,
+            VisitorKind::Diver => acts::diver_steps(self),
             kind => crossing_steps(kind, terrain),
         }
     }
@@ -174,7 +194,7 @@ impl Visit {
     pub(crate) fn moving_steps(&self, terrain: &Terrain) -> u64 {
         match self.detail {
             Detail::Bottle { x } => acts::sink_steps(terrain, x).unwrap_or(u64::MAX),
-            Detail::None | Detail::Boat { .. } | Detail::Dolphins { .. } => self.steps(terrain),
+            Detail::None | Detail::Boat { .. } | Detail::Dolphins { .. } | Detail::Diver { .. } => self.steps(terrain),
         }
     }
 }
@@ -191,6 +211,7 @@ pub fn crossing_steps(kind: VisitorKind, terrain: &Terrain) -> u64 {
         // A constant: going through a speed and `ceil` could give one step more.
         VisitorKind::Swordfish => return SWORDFISH_STEPS,
         VisitorKind::Manta => MANTA_SPEED,
+        VisitorKind::Shark => SHARK_SPEED,
         _ => SPEED,
     };
     let n = (travel(kind, terrain) / (speed * DT)).ceil();
@@ -258,14 +279,15 @@ fn place(world: &World, t: &Terrain, kind: VisitorKind, roll: f64) -> Option<(f6
     }
 }
 
-/// The rare kind a roll in 0..1 asks for. The cuts are final: the gaps between them are kinds not drawn yet,
-/// which leave the common visit.
+/// The rare kind a roll in 0..1 asks for; the rest of the rolls leave the common visit.
 fn rare_kind(roll: f64) -> Option<VisitorKind> {
     match roll {
         r if (0.0..0.09).contains(&r) => Some(VisitorKind::Manta),
         r if (0.09..0.18).contains(&r) => Some(VisitorKind::Dolphins),
         r if (0.18..0.27).contains(&r) => Some(VisitorKind::Boat),
+        r if (0.27..0.31).contains(&r) => Some(VisitorKind::Shark),
         r if (0.31..0.35).contains(&r) => Some(VisitorKind::Bottle),
+        r if (0.35..0.36).contains(&r) => Some(VisitorKind::Diver),
         r if (0.36..0.37).contains(&r) => Some(VisitorKind::Swordfish),
         _ => None,
     }
@@ -282,17 +304,20 @@ fn rare_visit(world: &World, terrain: &Terrain, scene: &Scene, earlier: &[Visit]
             let x = place::bottle_column(world, terrain, scene, rolls[0])?;
             (terrain.surface, 0.0, Detail::Bottle { x })
         }
-        VisitorKind::Manta | VisitorKind::Swordfish => {
+        VisitorKind::Manta | VisitorKind::Swordfish | VisitorKind::Shark => {
             let max = if kind == VisitorKind::Swordfish { SWORDFISH_MAX_WIDTH } else { f64::INFINITY };
+            let min = if kind == VisitorKind::Shark { SHARK_MIN_WIDTH } else { RARE_MIN_WIDTH };
             let screens = rule_screens(world, terrain);
-            if !(RARE_MIN_WIDTH..=max).contains(&width) || screens.is_empty() {
+            if !(min..=max).contains(&width) || screens.is_empty() {
                 return None;
             }
             let (lo, hi) = band(kind, terrain, &screens, true);
             if !(lo <= hi) {
                 return None;
             }
-            let (y, bob) = line_in(kind, (lo, hi), y_roll);
+            // The shark is seen behind the reef, high up like the whale.
+            let roll = if kind == VisitorKind::Shark { y_roll * 0.5 } else { y_roll };
+            let (y, bob) = line_in(kind, (lo, hi), roll);
             (y, bob, Detail::None)
         }
         VisitorKind::Boat => {
@@ -314,6 +339,12 @@ fn rare_visit(world: &World, terrain: &Terrain, scene: &Scene, earlier: &[Visit]
         VisitorKind::Dolphins => {
             let cx = place::dive_centres(world, terrain, left_to_right, rolls)?;
             (terrain.surface, 0.0, Detail::Dolphins { cx })
+        }
+        VisitorKind::Diver => {
+            let (from_left, detail) = place::diver_way(terrain, scene, left_to_right)?;
+            // His side may be blocked: then he comes from the other.
+            let v = Visit { kind, start_step: 0, y: terrain.surface, left_to_right: from_left, bob: 0.0, detail };
+            return (v.moving_steps(terrain) <= MAX_RARE_STEPS).then_some(v);
         }
         VisitorKind::Whale | VisitorKind::Turtle => return None,
     };
@@ -368,23 +399,42 @@ pub fn schedule(world: &World, terrain: &Terrain, scene: &Scene, scene_seed: u64
     out
 }
 
-/// Where the visit's body centre is at `local_step`, bob included; None outside the crossing and for a
-/// visitor that does not just cross the tank (bottle, boat, dolphins).
-pub fn visitor_at(visit: &Visit, terrain: &Terrain, local_step: u64) -> Option<V2> {
-    let k = local_step.checked_sub(visit.start_step)?;
-    if matches!(visit.kind, VisitorKind::Bottle | VisitorKind::Boat | VisitorKind::Dolphins) || k > crossing_steps(visit.kind, terrain) {
-        return None;
-    }
-    let t = k as f64 * DT;
+/// The point of a straight crossing's line `k` steps after its start, bob included; `k` may be before it or past its end.
+fn line_at(visit: &Visit, terrain: &Terrain, k: f64) -> V2 {
+    let t = k * DT;
     let half = visit.kind.extent().half_w;
     let d = match visit.kind {
-        VisitorKind::Swordfish => travel(visit.kind, terrain) * k as f64 / SWORDFISH_STEPS as f64,
+        VisitorKind::Swordfish => travel(visit.kind, terrain) * k / SWORDFISH_STEPS as f64,
         VisitorKind::Manta => MANTA_SPEED * t,
+        VisitorKind::Shark => SHARK_SPEED * t,
         _ => SPEED * t,
     };
     let x = if visit.left_to_right { terrain.x_min - half + d } else { terrain.x_max + half - d };
     let (_, omega) = visit.kind.bob();
-    Some(V2::new(x, visit.y + visit.bob * (omega * t).sin()))
+    V2::new(x, visit.y + visit.bob * (omega * t).sin())
+}
+
+/// Where the visit's body centre is at `local_step`, bob included; None outside the crossing and for a
+/// visitor that does not just cross the tank (bottle, boat, dolphins, diver).
+pub fn visitor_at(visit: &Visit, terrain: &Terrain, local_step: u64) -> Option<V2> {
+    let k = local_step.checked_sub(visit.start_step)?;
+    if matches!(visit.kind, VisitorKind::Bottle | VisitorKind::Boat | VisitorKind::Dolphins | VisitorKind::Diver) || k > crossing_steps(visit.kind, terrain) {
+        return None;
+    }
+    Some(line_at(visit, terrain, k as f64))
+}
+
+/// Where the shark is for the fish: on its line, also before and after the visit while its centre is less than the
+/// fear's reach outside the tank, so that nothing is frightened from one step to the next.
+pub fn shark_at(visits: &[Visit], terrain: &Terrain, local_step: u64) -> Option<V2> {
+    let v = visits.iter().find(|v| v.kind == VisitorKind::Shark)?;
+    let p = line_at(v, terrain, local_step as f64 - v.start_step as f64);
+    (terrain.x_min - FEAR_REACH..=terrain.x_max + FEAR_REACH).contains(&p.x).then_some(p)
+}
+
+/// How afraid something at `p` is of the shark, 0..=1.
+pub fn fear(shark: Option<V2>, p: V2) -> f64 {
+    shark.map_or(0.0, |s| ((FEAR_REACH - (s - p).len()) / FEAR_FADE).clamp(0.0, 1.0))
 }
 
 /// A visit that is at `progress` (0..=1) of its `steps` (the bottle: of its sinking and 10 s more) at the
@@ -405,7 +455,7 @@ pub fn forced(world: &World, terrain: &Terrain, scene: &Scene, kind: VisitorKind
     };
     let span = match visit.detail {
         Detail::Bottle { .. } => visit.moving_steps(terrain).saturating_add(10 * STEP_HZ),
-        Detail::None | Detail::Boat { .. } | Detail::Dolphins { .. } => visit.steps(terrain),
+        Detail::None | Detail::Boat { .. } | Detail::Dolphins { .. } | Detail::Diver { .. } => visit.steps(terrain),
     };
     let last = SEGMENT_STEPS - 1;
     let offset = (p * span.min(last) as f64).round() as u64;

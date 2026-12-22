@@ -221,3 +221,129 @@ pub fn dolphin_at(visit: &Visit, terrain: &Terrain, local_step: u64, i: usize) -
     let x = if visit.left_to_right { cx + ahead } else { cx - ahead };
     Some(DolphinAt { pos: V2::new(x, terrain.surface + depth), heading })
 }
+
+/// The diver swims at this speed, mm/s, braking to stand or getting up to speed over `DIVER_RAMP` s, in which he covers
+/// `DIVER_RAMP_MM`; his run starts and ends this far along his line above the surface, mm.
+const DIVER_SPEED: f64 = 45.0;
+const DIVER_RAMP: f64 = 1.0;
+const DIVER_RAMP_MM: f64 = DIVER_SPEED * DIVER_RAMP / 2.0;
+const DIVER_ABOVE: f64 = 20.0;
+/// What he does where he hovers, in steps from his arrival: turns upright within `UPRIGHT`, is steady at `STEADY`, has
+/// the lid up at `OPENED`, starts to close it at `CLOSING`, has it shut at `SHUT` and has turned to his way out at
+/// `TURNED`.
+const UPRIGHT: u64 = 36;
+const STEADY: u64 = 45;
+const LID_MOVE: u64 = 18;
+const OPENED: u64 = STEADY + LID_MOVE;
+const CLOSING: u64 = OPENED + 150;
+const SHUT: u64 = CLOSING + LID_MOVE;
+const TURNED: u64 = SHUT + 15;
+/// The lid's rows when open.
+const LID_ROWS: u64 = 4;
+/// Steps his last bubbles stay after he is gone.
+const DIVER_TRAIL: u64 = 60;
+
+/// The diver at a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DiverAt {
+    /// The middle of the body.
+    pub pos: V2,
+    /// Radians from level the way he faces, positive nose down.
+    pub heading: f64,
+    pub faces_right: bool,
+    /// He stands at the chest.
+    pub working: bool,
+    /// Rows the lid is raised, 0..=4.
+    pub lid: i32,
+    pub glint: bool,
+}
+
+/// The diver's run: his two lines and when they happen.
+struct Run {
+    enter: V2,
+    hover: V2,
+    leave: V2,
+    /// Length of the way in and of the way out, mm, the part above the surface included.
+    in_mm: f64,
+    out_mm: f64,
+    /// Step of the visit at which he stands, and steps from leaving the chest to the end of his way out.
+    stands: u64,
+    out_steps: u64,
+}
+
+fn run_of(visit: &Visit) -> Option<Run> {
+    let Detail::Diver { enter, hover, leave, .. } = visit.detail else { return None };
+    let in_mm = (hover - enter).len() + DIVER_ABOVE;
+    let out_mm = (leave - hover).len() + DIVER_ABOVE;
+    // One ramp and the rest at full speed, either way.
+    let steps = |mm: f64| (((mm - DIVER_RAMP_MM).max(0.0) / DIVER_SPEED + DIVER_RAMP) / DT).ceil() as u64;
+    Some(Run { enter, hover, leave, in_mm, out_mm, stands: steps(in_mm), out_steps: steps(out_mm) })
+}
+
+impl Run {
+    /// Steps from the start of the visit to the last one at which he is there.
+    fn last(&self) -> u64 {
+        self.stands.saturating_add(TURNED).saturating_add(self.out_steps)
+    }
+}
+
+/// Steps of the diver's visit, his last bubbles included.
+pub(super) fn diver_steps(visit: &Visit) -> u64 {
+    run_of(visit).map_or(0, |r| r.last().saturating_add(DIVER_TRAIL))
+}
+
+/// Radians from level of the way `v` goes, whichever side it is to; positive down.
+fn pitch(v: V2) -> f64 {
+    v.y.atan2(v.x.abs())
+}
+
+/// Where the visit's diver is at `local_step`; None outside his run and for other kinds.
+pub fn diver_at(visit: &Visit, _terrain: &Terrain, local_step: u64) -> Option<DiverAt> {
+    let r = run_of(visit)?;
+    let k = local_step.checked_sub(visit.start_step)?;
+    if k > r.last() {
+        return None;
+    }
+    let along = |from: V2, to: V2| (to - from) * (1.0 / (to - from).len());
+    let (way_in, way_out) = (along(r.enter, r.hover), along(r.hover, r.leave));
+    let at = |pos: V2, heading: f64, faces_right: bool| DiverAt { pos, heading, faces_right, working: false, lid: 0, glint: false };
+    let Some(w) = k.checked_sub(r.stands) else {
+        let t = k as f64 * DT;
+        let cruise = (r.in_mm - DIVER_RAMP_MM) / DIVER_SPEED;
+        let b = (t - cruise).clamp(0.0, DIVER_RAMP);
+        let way = DIVER_SPEED * t.min(cruise + b) - DIVER_RAMP_MM * (b / DIVER_RAMP) * (b / DIVER_RAMP);
+        return Some(at(r.hover - way_in * (r.in_mm - way), pitch(way_in), visit.left_to_right));
+    };
+    // He goes back the way he came when his way out leads to the side he entered from.
+    let back = (r.leave.x - r.hover.x) * if visit.left_to_right { 1.0 } else { -1.0 } < 0.0;
+    let faces_out = visit.left_to_right != back;
+    let upright = -PI / 2.0;
+    let turn = |from: f64, to: f64, k: u64, of: u64| from + (to - from) * (k.min(of) as f64 / of as f64);
+    if w <= SHUT {
+        let rows = |k: u64| (LID_ROWS * k).div_ceil(LID_MOVE) as i32;
+        let lid = if w <= STEADY {
+            0
+        } else if w <= OPENED {
+            rows(w - STEADY)
+        } else if w <= CLOSING {
+            LID_ROWS as i32
+        } else {
+            rows(SHUT - w)
+        };
+        let heading = turn(pitch(way_in), upright, w, UPRIGHT);
+        return Some(DiverAt { working: true, lid, glint: w > OPENED && w <= CLOSING, ..at(r.hover, heading, visit.left_to_right) });
+    }
+    if w <= TURNED {
+        return Some(at(r.hover, turn(upright, pitch(way_out), w - SHUT, TURNED - SHUT), faces_out));
+    }
+    let t = (w - TURNED) as f64 * DT;
+    let b = t.min(DIVER_RAMP);
+    let way = DIVER_RAMP_MM * (b / DIVER_RAMP) * (b / DIVER_RAMP) + DIVER_SPEED * (t - b);
+    Some(at(r.hover + way_out * way.min(r.out_mm), pitch(way_out), faces_out))
+}
+
+/// First and last step of the segment at which the diver holds the lid open (`lid` > 0).
+pub fn lid_window(visit: &Visit, _terrain: &Terrain) -> Option<(u64, u64)> {
+    let stands = visit.start_step.saturating_add(run_of(visit)?.stands);
+    Some((stands.saturating_add(STEADY + 1), stands.saturating_add(SHUT - 1)))
+}

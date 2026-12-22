@@ -146,6 +146,7 @@ impl PixelRenderer {
             creatures::far_fish(&mut cur, &env, &self.shoals);
             elevens::details(&mut cur, &env, state);
             residents::after_details(&mut cur, &env, state);
+            visitors::after_details(&mut cur, &env, state);
             jelly::jellies(&mut cur, &env, &state.jellies);
             plants::broad_leaves(&mut cur, &env, &state.plants);
             plants::kelps(&mut cur, &env, &state.plants);
@@ -161,6 +162,7 @@ impl PixelRenderer {
                 creatures::crab(&mut cur, &env, crab, &state.scene, state.time(), state.scene.events.hat);
             }
             residents::after_crab(&mut cur, &env, state);
+            visitors::after_crab(&mut cur, &env, state);
             plants::tufts(&mut cur, &env, &state.plants);
             creatures::bubbles(&mut cur, &env, &state.bubbles, state.time());
             residents::after_bubbles(&mut cur, &env, state);
@@ -171,6 +173,7 @@ impl PixelRenderer {
             glow::glows(&mut cur, &env, &state.scene, &lures);
             events::advent_glows(&mut cur, &env, state);
             elevens::halos(&mut cur, &env, state);
+            visitors::halos(&mut cur, &env, state);
             residents::after_halos(&mut cur, &env, state);
         }
         let bounds = fb.bounds();

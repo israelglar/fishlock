@@ -602,6 +602,14 @@ impl Scene {
                         f(h, x);
                     }
                 }
+                Detail::Diver { piece, enter, hover, leave } => {
+                    fnv(h, 4);
+                    fnv(h, piece as u64);
+                    for p in [enter, hover, leave] {
+                        f(h, p.x);
+                        f(h, p.y);
+                    }
+                }
             }
         }
         self.residents.hash_into(h);
@@ -1406,6 +1414,18 @@ mod tests {
             let mut moved = dives;
             moved[k] += 1.0;
             assert_ne!(with(Detail::Dolphins { cx: dives }), with(Detail::Dolphins { cx: moved }), "hash ignores dive {k}");
+        }
+        use crate::geom::V2;
+        let diver = |piece: usize, at: [f64; 6]| {
+            let [a, b, c, d, e, f] = at;
+            with(Detail::Diver { piece, enter: V2::new(a, b), hover: V2::new(c, d), leave: V2::new(e, f) })
+        };
+        let at = [100.0, -8.0, 200.0, 150.0, 300.0, -8.0];
+        assert_ne!(diver(0, at), diver(1, at), "hash ignores the diver's chest");
+        for k in 0..6 {
+            let mut moved = at;
+            moved[k] += 1.0;
+            assert_ne!(diver(0, at), diver(0, moved), "hash ignores coordinate {k} of the diver's way");
         }
     }
 }

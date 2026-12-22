@@ -2,11 +2,11 @@ use super::*;
 use crate::fixtures;
 use crate::sim::testkit::{first_steps, shown_floor, sized_world, world_of};
 use crate::sim::{new_scene, Sim};
-use VisitorKind::{Boat, Bottle, Dolphins, Manta, Swordfish, Turtle, Whale};
+use VisitorKind::{Boat, Bottle, Diver, Dolphins, Manta, Shark, Swordfish, Turtle, Whale};
 
 /// The kinds that cross the whole tank on a line (`visitor_at`).
 fn crosses(v: &&Visit) -> bool {
-    matches!(v.kind, Whale | Turtle | Manta | Swordfish)
+    matches!(v.kind, Whale | Turtle | Manta | Swordfish | Shark)
 }
 
 /// The real scene of `seed`: (terrain, scene with its visits).
@@ -173,6 +173,7 @@ fn x_moves_one_way_at_its_speed() {
             let n = crossing_steps(v.kind, &t);
             let per_step = match v.kind {
                 Manta => 26.0 * DT,
+                Shark => 45.0 * DT,
                 // Wholly out to wholly out in 0.9 s.
                 Swordfish => (width(&t) + 150.0) / 27.0,
                 _ => SPEED * DT,
@@ -188,7 +189,7 @@ fn x_moves_one_way_at_its_speed() {
             }
         }
     }
-    assert!([Whale, Turtle, Manta, Swordfish].iter().all(|k| seen.contains(k)), "{seen:?}");
+    assert!([Whale, Turtle, Manta, Swordfish, Shark].iter().all(|k| seen.contains(k)), "{seen:?}");
 }
 
 #[test]
@@ -203,7 +204,7 @@ fn the_body_stays_inside_the_visible_rows_of_every_shallow_screen() {
             let highest = (0..width(&t) as i32).map(|i| t.ground(t.x_min + f64::from(i) + 0.5)).fold(f64::INFINITY, f64::min);
             for v in scene.visits.iter().filter(crosses) {
                 let ext = v.kind.extent();
-                rare += usize::from(matches!(v.kind, Manta | Swordfish));
+                rare += usize::from(matches!(v.kind, Manta | Swordfish | Shark));
                 for k in (0..=crossing_steps(v.kind, &t)).step_by(5) {
                     let p = visitor_at(v, &t, v.start_step + k).unwrap();
                     seen += 1;
@@ -303,16 +304,23 @@ fn common_slots(world: &World, t: &Terrain, scene_seed: u64) -> Vec<(u64, Option
     out
 }
 
-/// A manta or swordfish meets its row of the fit table: the width, and a real band round its line and bob.
+/// A manta, swordfish or shark meets its row of the fit table: the width, and a real band round its line and bob.
 fn assert_crossing_fits(world: &World, t: &Terrain, v: &Visit, at: &str) {
     let w = width(t);
-    assert!(w >= 320.0 && (v.kind != Swordfish || w <= 2500.0), "{at}: {:?} in {w} mm", v.kind);
+    let least = if v.kind == Shark { 500.0 } else { 320.0 };
+    assert!(w >= least && (v.kind != Swordfish || w <= 2500.0), "{at}: {:?} in {w} mm", v.kind);
     let e = v.kind.extent();
     let screens = test_rule_screens(world, t);
     let top = screens.iter().map(|s| s.visible.y).fold(t.surface, f64::max);
     let bottom = screens.iter().map(|s| s.visible.bottom()).fold(highest(t), f64::min);
     let room = bottom - top - e.up - e.down;
-    let most = if v.kind == Manta { 10.0 } else { 0.0 };
+    let most = match v.kind {
+        Manta => 10.0,
+        Shark => 6.0,
+        _ => 0.0,
+    };
+    // The shark keeps to the upper half of its band.
+    assert!(v.kind != Shark || v.y <= (top + e.up + bottom - e.down) / 2.0 + 1e-6, "{at}: {v:?} low in {top} .. {bottom}");
     assert!(room >= -1e-6 && (v.bob - f64::min(most, room / 3.0)).abs() < 1e-6, "{at}: {v:?}, room {room}");
     assert!(v.y - v.bob - e.up >= top - 1e-6 && v.y + v.bob + e.down <= bottom + 1e-6, "{at}: {v:?} outside {top} .. {bottom}");
     assert!(v.moving_steps(t) <= 200 * 30, "{at}: takes {} steps", v.moving_steps(t));
@@ -409,7 +417,8 @@ fn a_rare_kind_replaces_only_its_own_slot_and_only_where_it_fits() {
                     kinds.push(v.kind);
                 }
                 match v.kind {
-                    Manta | Swordfish => assert_crossing_fits(&world, t, v, &at),
+                    Manta | Swordfish | Shark => assert_crossing_fits(&world, t, v, &at),
+                    Diver => assert_diver_fits(t, &s.scene, v, &at),
                     Bottle => assert_bottle_fits(&world, t, &s.scene, v, &at),
                     Boat => {
                         assert_boat_fits(&world, t, &s.scene, v, &at);
@@ -421,13 +430,13 @@ fn a_rare_kind_replaces_only_its_own_slot_and_only_where_it_fits() {
             }
         }
         let must: &[VisitorKind] = match name {
-            "docked" | "row3" | "wide-right" => &[Manta, Swordfish, Bottle, Boat, Dolphins],
-            "mobile" => &[Bottle, Boat, Dolphins],
+            "docked" | "row3" | "wide-right" => &[Manta, Swordfish, Bottle, Boat, Dolphins, Shark, Diver],
+            "mobile" => &[Bottle, Boat, Dolphins, Diver],
             _ => &[],
         };
         assert!(must.iter().all(|k| kinds.contains(k)), "{name}: only {kinds:?}");
         if name == "small" {
-            assert!(!kinds.contains(&Manta) && !kinds.contains(&Swordfish) && !kinds.contains(&Boat), "{name}: {kinds:?}");
+            assert!([Manta, Swordfish, Boat, Shark, Diver].iter().all(|k| !kinds.contains(k)), "{name}: {kinds:?}");
         }
         assert_eq!(kinds.contains(&Boat), name != "small", "{name}: {kinds:?}");
         assert_eq!(kinds.contains(&Dolphins), !["tiny", "small", "lowres"].contains(&name), "{name}: {kinds:?}");
@@ -448,7 +457,7 @@ fn seed_7_has_no_rare_visit_on_any_fixture() {
 
 #[test]
 fn the_cuts_and_their_shares_are_the_spec_s() {
-    let cuts = [(0.0, Some(Manta)), (0.0899, Some(Manta)), (0.09, Some(Dolphins)), (0.1799, Some(Dolphins)), (0.18, Some(Boat)), (0.2699, Some(Boat)), (0.27, None), (0.3099, None), (0.31, Some(Bottle)), (0.3499, Some(Bottle)), (0.35, None), (0.36, Some(Swordfish)), (0.3699, Some(Swordfish)), (0.37, None), (0.999, None)];
+    let cuts = [(0.0, Some(Manta)), (0.0899, Some(Manta)), (0.09, Some(Dolphins)), (0.1799, Some(Dolphins)), (0.18, Some(Boat)), (0.2699, Some(Boat)), (0.27, Some(Shark)), (0.3099, Some(Shark)), (0.31, Some(Bottle)), (0.3499, Some(Bottle)), (0.35, Some(Diver)), (0.3599, Some(Diver)), (0.36, Some(Swordfish)), (0.3699, Some(Swordfish)), (0.37, None), (0.999, None)];
     for (roll, kind) in cuts {
         assert_eq!(rare_kind(roll), kind, "roll {roll}");
     }
@@ -459,7 +468,7 @@ fn the_cuts_and_their_shares_are_the_spec_s() {
             std::array::from_fn::<f64, 5, _>(|_| rng.f64())
         })
         .collect();
-    for (kind, weight, slack) in [(Manta, 0.09, 0.008), (Dolphins, 0.09, 0.008), (Boat, 0.09, 0.008), (Bottle, 0.04, 0.005), (Swordfish, 0.01, 0.003)] {
+    for (kind, weight, slack) in [(Manta, 0.09, 0.008), (Dolphins, 0.09, 0.008), (Boat, 0.09, 0.008), (Shark, 0.04, 0.005), (Bottle, 0.04, 0.005), (Diver, 0.01, 0.003), (Swordfish, 0.01, 0.003)] {
         let share = rolls.iter().filter(|&&r| rare_kind(r) == Some(kind)).count() as f64 / rolls.len() as f64;
         assert!((share - weight).abs() < slack, "{kind:?}: {share}");
     }
@@ -522,7 +531,7 @@ fn every_kind_can_be_forced_to_any_point_at_any_time() {
         assert_eq!(VisitorKind::parse(kind.name()), Some(kind));
     }
     let small = world_of("small");
-    for kind in [Manta, Boat, Dolphins] {
+    for kind in [Manta, Boat, Dolphins, Shark, Diver] {
         assert!(Sim::with_forced_visit(small.clone(), 3, 0, kind, 0.5).is_none(), "{kind:?}");
     }
 }
@@ -716,4 +725,108 @@ fn dolphins_need_150_mm_of_water_under_the_surface() {
         }
     }
     assert!(dived > 0 && refused > 0, "{dived} dived, {refused} refused");
+}
+
+/// The diver's chest is the scene's, he hovers beside and over it in 60 mm of water or more, and both his lines cross
+/// the surface on their own side of it (the way out may be the way in again).
+fn assert_diver_fits(t: &Terrain, scene: &Scene, v: &Visit, at: &str) {
+    let Detail::Diver { piece, enter, hover, leave } = v.detail else { panic!("{at}: {v:?}") };
+    let chest = &scene.pieces[piece];
+    assert_eq!(chest.kind, crate::sim::PieceKind::Chest, "{at}");
+    let side = if v.left_to_right { -1.0 } else { 1.0 };
+    assert!((hover.x - chest.x - side * 28.0).abs() < 1e-9 && (hover.y - t.ground(chest.x) + 45.0).abs() < 1e-9, "{at}: hovers at {hover:?}, chest at {}", chest.x);
+    assert!(hover.y - t.surface >= 60.0 - 1e-9, "{at}: hovers at {}", hover.y);
+    assert!(enter.y == t.surface && leave.y == t.surface, "{at}: {enter:?} {leave:?}");
+    // How much further out than the hover point of its side of the chest each line crosses the surface.
+    let out = side * (enter.x - hover.x);
+    assert!((0.0..=160.0 + 1e-9).contains(&out), "{at}: enters {out} mm out");
+    let out = -side * (leave.x - chest.x) - 28.0;
+    assert!((-1e-9..=160.0 + 1e-9).contains(&out) || leave == enter, "{at}: leaves at {leave:?}");
+}
+
+#[test]
+fn the_shark_is_on_its_line_before_and_after_its_visit() {
+    let world = world_of("docked");
+    let (t, scene) = scene_of(&world, 85);
+    let v = scene.visits.iter().find(|v| v.kind == Shark).expect("seed 85 has a shark");
+    for left_to_right in [v.left_to_right, !v.left_to_right] {
+        let visits = [Visit { left_to_right, ..v.clone() }];
+        let (start, n) = (v.start_step, crossing_steps(Shark, &t));
+        let at = |k: u64| shark_at(&visits, &t, k);
+        for k in start..=start + n {
+            assert_eq!(at(k), visitor_at(&visits[0], &t, k), "step {k}");
+        }
+        for k in start - 110..start + n + 110 {
+            let (a, b) = (at(k).expect("near the tank"), at(k + 1).expect("near the tank"));
+            assert!((b - a).len() <= 1.6, "ltr {left_to_right}: jumps at {k}");
+        }
+        for k in [0, start - 112, start + n + 112, SEGMENT_STEPS - 1] {
+            assert_eq!(at(k), None, "ltr {left_to_right}: step {k}");
+        }
+    }
+    assert_eq!(shark_at(&[], &t, 0), None);
+}
+
+#[test]
+fn fear_is_full_within_156_mm_and_gone_at_260() {
+    let shark = Some(V2::new(100.0, 50.0));
+    for (d, k) in [(0.0, 1.0), (156.0, 1.0), (208.0, 0.5), (260.0, 0.0), (900.0, 0.0)] {
+        assert!((fear(shark, V2::new(100.0 + d, 50.0)) - k).abs() < 1e-9, "at {d} mm");
+    }
+    assert_eq!(fear(None, V2::new(100.0, 50.0)), 0.0);
+}
+
+/// Every scene with a chest, both ways: a smooth run from over the surface to over it, standing at the chest while he
+/// works, the lid shut but in `lid_window`.
+#[test]
+fn the_diver_comes_down_opens_the_chest_and_leaves() {
+    let mut ways = std::collections::BTreeSet::new();
+    for name in ["docked", "row3", "mobile"] {
+        let world = world_of(name);
+        for seed in 0..200u64 {
+            let (t, scene) = scene_of(&world, seed);
+            for ltr in [true, false] {
+                let Some(v) = rare_visit(&world, &t, &scene, &[], Diver, ltr, 0.5, [0.5; 3]) else { continue };
+                let at = format!("{name} s{seed} ltr {ltr}");
+                let v = Visit { start_step: 100, ..v };
+                assert_diver_fits(&t, &scene, &v, &at);
+                let Detail::Diver { enter, hover, leave, .. } = v.detail else { panic!("{at}: {v:?}") };
+                for end in [enter, leave] {
+                    let n = (hover - end).len().ceil();
+                    for i in 0..=n as u32 {
+                        let p = end + (hover - end) * (f64::from(i) / n);
+                        for p in [p, p + V2::new(-11.0, 0.0), p + V2::new(11.0, 0.0), p + V2::new(0.0, 11.0)] {
+                            assert!(t.wall(p.x, p.y).is_none() && p.y < t.ground(p.x), "{at}: rock or sand at {p:?}");
+                        }
+                    }
+                }
+                ways.insert((v.left_to_right == ltr, leave == enter));
+                assert!(visitor_at(&v, &t, v.start_step).is_none() && diver_at(&v, &t, v.start_step - 1).is_none());
+                let run: Vec<(u64, DiverAt)> = (v.start_step..=v.start_step + v.steps(&t)).map_while(|k| Some((k, diver_at(&v, &t, k)?))).collect();
+                let (last, end) = run[run.len() - 1];
+                assert_eq!(last + 60, v.start_step + v.steps(&t), "{at}: 60 steps of bubbles after him");
+                assert!(diver_at(&v, &t, last + 1).is_none());
+                assert!(run[0].1.pos.y < t.surface && end.pos.y < t.surface, "{at}: pops in or out, {:?} {:?}", run[0].1.pos, end.pos);
+                let (from, to) = lid_window(&v, &t).unwrap();
+                for w in run.windows(2) {
+                    let ((k, a), (_, b)) = (w[0], w[1]);
+                    assert!((b.pos - a.pos).len() <= 1.6, "{at}: moves {} at {k}", (b.pos - a.pos).len());
+                    assert!((b.heading - a.heading).abs() <= 0.1, "{at}: turns {} at {k}", b.heading - a.heading);
+                    assert!((b.lid - a.lid).abs() <= 1, "{at}: the lid jumps at {k}");
+                }
+                for &(k, d) in &run {
+                    assert!((0..=4).contains(&d.lid) && (d.lid > 0) == (from..=to).contains(&k), "{at}: lid {} at {k}", d.lid);
+                    assert!(!d.glint || d.lid == 4, "{at}: glints over a lid at {}", d.lid);
+                    if d.working {
+                        assert!(d.pos == hover && d.faces_right == v.left_to_right, "{at}: {d:?}");
+                    }
+                }
+                assert_eq!(run.iter().filter(|(_, d)| d.glint).count(), 150, "{at}");
+                assert!(run.iter().any(|(_, d)| d.working && (d.heading + std::f64::consts::FRAC_PI_2).abs() < 1e-9), "{at}: never upright");
+                assert_eq!(end.faces_right, v.left_to_right != (leave == enter && enter.x != hover.x), "{at}");
+            }
+        }
+    }
+    // His own side and the other one; out over the chest and back the way he came.
+    assert!(ways.iter().any(|w| !w.0) && ways.iter().any(|w| w.1) && ways.iter().any(|w| !w.1), "{ways:?}");
 }

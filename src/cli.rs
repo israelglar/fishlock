@@ -13,7 +13,7 @@ use x11rb::connection::Connection as _;
 pub const USAGE: &str = "usage:
   fishlock [-root]              (saver mode; needs XSCREENSAVER_WINDOW)
   fishlock monitors             print monitors, EDID keys and a layout.toml profile draft
-  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents] [--renderer pixel|calibrate] [--visitor whale|turtle|manta|swordfish|bottle|boat|dolphins [--progress P]] [--out DIR]
+  fishlock render-png [--fixture NAME] [--seed N] [--secs S] [--hour H] [--now YYYY-MM-DDTHH:MM [--dates PATH]] [--resident NAME]... [--no-residents] [--renderer pixel|calibrate] [--visitor whale|turtle|manta|swordfish|bottle|boat|dolphins|shark|diver [--progress P]] [--out DIR]
       --now sets the local time at step 0: calendar events follow it, and the light unless --hour is given
       --dates reads birthdays from PATH (dates.toml format); without it no dates file is read
       --resident puts a hidden resident in the scene when it can hold one (repeatable): flounder, octopus, starfish,
@@ -326,6 +326,10 @@ fn residents_text(state: &State, seed: u64, segment: u64) -> String {
                 let dives = crate::sim::dive_starts(v).map(|s| format!("{:.1}", secs(s))).join(" ");
                 format!("{direction} dives {dives} at x {}", cx.map(|x| format!("{x:.1}")).join(" "))
             }
+            Detail::Diver { piece, .. } => match (crate::sim::lid_window(v, &state.terrain), state.scene.pieces.get(piece)) {
+                (Some((from, to)), Some(chest)) => format!("{direction} lid {:.1}-{:.1} at x {:.1}", secs(from), secs(to), chest.x),
+                _ => direction.to_string(),
+            },
         };
         let _ = writeln!(o, "visit {} {:.1}-{:.1} {rest}", v.kind.name(), secs(v.start_step), secs(end));
     }
@@ -965,11 +969,11 @@ mod tests {
         for ok in [&["--visitor", "whale"][..], &["--visitor", "turtle", "--progress", "0"], &["--visitor", "whale", "--progress", "1"], &["--visitor", "turtle", "--progress", "0.25"], &["--visitor", "bottle"], &["--visitor", "boat"]] {
             assert!(run(ok).is_ok(), "{ok:?}");
         }
-        for bad in [&["--visitor", "shark"][..], &["--visitor"], &["--progress", "0.5"], &["--visitor", "whale", "--progress", "1.5"], &["--visitor", "whale", "--progress", "-0.1"], &["--visitor", "whale", "--progress", "NaN"], &["--visitor", "whale", "--progress", "inf"], &["--visitor", "whale", "--progress", "x"], &["--visitor", "whale", "--progress"]] {
+        for bad in [&["--visitor", "kraken"][..], &["--visitor"], &["--progress", "0.5"], &["--visitor", "whale", "--progress", "1.5"], &["--visitor", "whale", "--progress", "-0.1"], &["--visitor", "whale", "--progress", "NaN"], &["--visitor", "whale", "--progress", "inf"], &["--visitor", "whale", "--progress", "x"], &["--visitor", "whale", "--progress"]] {
             assert!(run(bad).is_err(), "{bad:?}");
         }
-        assert!(USAGE.contains("--visitor whale|turtle|manta|swordfish|bottle|boat|dolphins [--progress P]"));
-        let e = run(&["--visitor", "shark"]).unwrap_err().to_string();
+        assert!(USAGE.contains("--visitor whale|turtle|manta|swordfish|bottle|boat|dolphins|shark|diver [--progress P]"));
+        let e = run(&["--visitor", "kraken"]).unwrap_err().to_string();
         assert!(VisitorKind::ALL.iter().all(|k| e.contains(k.name())), "{e}");
         // A tank that cannot hold the kind: it says which, and writes nothing.
         let none = std::env::temp_dir().join(format!("fishlock-cli-no-manta-{}", std::process::id()));
@@ -1044,9 +1048,9 @@ mod tests {
         let world = World::build(&m, &c);
         let mut kinds = Vec::new();
         // Seeds with a bottle, a manta, a swordfish, dolphins and a boat with and without an anchor in segment 0;
-        // segment 1 for times from its own start.
+        // segment 1 for times from its own start; a shark and a diver.
         let (mut anchored, mut passing) = (false, false);
-        for (seed, segment) in [(11u64, 0u64), (17, 0), (12, 0), (11, 1), (0, 0), (15, 0), (16, 0), (27, 0), (8, 0)] {
+        for (seed, segment) in [(11u64, 0u64), (17, 0), (12, 0), (11, 1), (0, 0), (15, 0), (16, 0), (27, 0), (8, 0), (69, 0), (24, 0)] {
             let sim = Sim::with_residents(world.clone(), seed, segment * SEGMENT_STEPS, crate::calendar::LocalClock::none(), Picks::default());
             let (t, visits) = (&sim.state.terrain, &sim.state.scene.visits);
             let text = residents_text(&sim.state, seed, segment);
@@ -1076,6 +1080,10 @@ mod tests {
                                 Detail::Dolphins { cx } => {
                                     let s = v.start_step;
                                     line += &format!(" dives {} {} {} at x {:.1} {:.1} {:.1}", secs(s), secs(s + 195), secs(s + 390), cx[0], cx[1], cx[2]);
+                                }
+                                Detail::Diver { piece, .. } => {
+                                    let open: Vec<u64> = (v.start_step..=v.start_step + v.steps(t)).filter(|&k| crate::sim::diver_at(v, t, k).is_some_and(|d| d.lid > 0)).collect();
+                                    line += &format!(" lid {}-{} at x {:.1}", secs(open[0]), secs(open[open.len() - 1]), sim.state.scene.pieces[piece].x);
                                 }
                                 Detail::None | Detail::Bottle { .. } => {}
                             }

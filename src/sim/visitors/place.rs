@@ -1,8 +1,9 @@
 //! Where a visitor that does not just cross fits in the scene.
 
+use crate::geom::V2;
 use crate::sim::floor_plan::{distinct, FloorPlan};
 use crate::sim::place::open_ground;
-use crate::sim::Scene;
+use crate::sim::{PieceKind, Scene};
 use crate::terrain::Terrain;
 use crate::world::{Screen, World};
 
@@ -91,4 +92,52 @@ pub(super) fn dive_centres(world: &World, terrain: &Terrain, left_to_right: bool
         *x = at(if left_to_right { d } else { length - d })?;
     }
     Some(cx)
+}
+
+/// The diver hovers this far beside the chest's middle and this far over its ground, mm, at least `HOVER_WATER` under
+/// the surface.
+const HOVER_BESIDE: f64 = 28.0;
+const HOVER_OVER: f64 = 45.0;
+const HOVER_WATER: f64 = 60.0;
+/// How much further out than the hover point he may cross the surface, mm, the furthest tried first.
+const WAY_OUT: [f64; 5] = [160.0, 120.0, 80.0, 40.0, 0.0];
+/// Water his line needs to either side and below, and how far inside the tank it stays, mm.
+const WAY_CLEAR: f64 = 12.0;
+const WAY_INSIDE: f64 = 15.0;
+
+/// Whether the straight line from `a` to `b` is a way for the diver.
+pub(super) fn clear_way(terrain: &Terrain, a: V2, b: V2) -> bool {
+    let inside = terrain.x_min + WAY_INSIDE..=terrain.x_max - WAY_INSIDE;
+    let water = |p: V2| terrain.wall(p.x, p.y).is_none() && p.y < terrain.ground(p.x);
+    // A look every 2 mm or less; the line is at most a tank's depth and 160 mm long.
+    let n = ((b - a).len() / 2.0).ceil().clamp(1.0, 1.0e4) as u32;
+    inside.contains(&a.x)
+        && inside.contains(&b.x)
+        && (0..=n).all(|i| {
+            let p = a + (b - a) * (f64::from(i) / f64::from(n));
+            [V2::new(-WAY_CLEAR, 0.0), V2::new(WAY_CLEAR, 0.0), V2::new(0.0, WAY_CLEAR)].into_iter().all(|d| water(p + d))
+        })
+}
+
+/// Where his line from `hover` crosses the surface, `d` further left (`side` -1) or right (1) than `from`, the hover
+/// point of that side of the chest.
+fn surface_end(terrain: &Terrain, hover: V2, from: f64, side: f64) -> Option<V2> {
+    WAY_OUT.into_iter().map(|d| V2::new(from + side * d, terrain.surface)).find(|&end| clear_way(terrain, end, hover))
+}
+
+/// The diver's way to the scene's chest: whether he comes from the left (the side asked for, else the other) and his
+/// `Detail`. None without a chest, or without a way down to it.
+pub(super) fn diver_way(terrain: &Terrain, scene: &Scene, from_left: bool) -> Option<(bool, Detail)> {
+    let (piece, chest) = scene.pieces.iter().enumerate().find(|(_, p)| p.kind == PieceKind::Chest)?;
+    [from_left, !from_left].into_iter().find_map(|from_left| {
+        let side = if from_left { -1.0 } else { 1.0 };
+        let hover = V2::new(chest.x + side * HOVER_BESIDE, terrain.ground(chest.x) - HOVER_OVER);
+        if !(hover.y - terrain.surface >= HOVER_WATER) {
+            return None;
+        }
+        let enter = surface_end(terrain, hover, hover.x, side)?;
+        // Over the chest and up the other side; blocked: back the way he came.
+        let leave = surface_end(terrain, hover, chest.x - side * HOVER_BESIDE, -side).unwrap_or(enter);
+        Some((from_left, Detail::Diver { piece, enter, hover, leave }))
+    })
 }

@@ -183,7 +183,7 @@ fn rare_visitors_are_the_same_in_two_processes() {
     use fishlock::world::World;
     let (m, c) = fishlock::fixtures::by_name("docked").unwrap();
     let world = World::build(&m, &c);
-    for (seed, kind) in [(17u64, VisitorKind::Manta), (12, VisitorKind::Swordfish), (11, VisitorKind::Bottle), (16, VisitorKind::Boat), (0, VisitorKind::Dolphins)] {
+    for (seed, kind) in [(17u64, VisitorKind::Manta), (12, VisitorKind::Swordfish), (11, VisitorKind::Bottle), (16, VisitorKind::Boat), (0, VisitorKind::Dolphins), (85, VisitorKind::Shark), (24, VisitorKind::Diver)] {
         let sim = Sim::new(world.clone(), seed, 0);
         let visit = sim.state.scene.visits.iter().find(|v| v.kind == kind).unwrap_or_else(|| panic!("seed {seed} holds no {kind:?}"));
         // Half a second in: the swordfish is still crossing.

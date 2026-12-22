@@ -30,7 +30,7 @@ use scene::new_scene_picked;
 use scene::new_scene_with;
 pub use species::Species;
 pub(crate) use step::{POP_DEPTH, RISE_BASE, RISE_PER_SIZE};
-pub use visitors::{anchor_window, boat_at, bottle_at, dive_starts, dolphin_at, forced as forced_visit, visitor_at, Anchor, BoatAt, BottleAt, Detail, DolphinAt, Visit, VisitorKind};
+pub use visitors::{anchor_window, boat_at, bottle_at, dive_starts, diver_at, dolphin_at, fear, forced as forced_visit, lid_window, shark_at, visitor_at, Anchor, BoatAt, BottleAt, Detail, DiverAt, DolphinAt, Visit, VisitorKind};
 
 use crate::calendar::LocalClock;
 use crate::geom::{RectMm, V2};

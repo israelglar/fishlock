@@ -2,9 +2,11 @@
 
 mod boat;
 mod bottle;
+mod diver;
 mod dolphins;
 mod manta;
 mod shade;
+mod shark;
 mod swordfish;
 
 use super::canvas::Canvas;
@@ -24,13 +26,31 @@ pub(super) fn under_boat(c: &mut Canvas, e: &Env, state: &State, plain: &Canvas)
     }
 }
 
-/// The whale: the furthest thing there is.
+/// The whale and the shark: the furthest things there are.
 pub(super) fn behind_rocks(c: &mut Canvas, e: &Env, state: &State) {
-    for v in state.scene.visits.iter().filter(|v| v.kind == VisitorKind::Whale) {
-        if let Some(pos) = visitor_at(v, &state.terrain, state.local_step) {
-            whale::draw(c, e, pos, seconds(state, v.start_step), v.left_to_right);
+    for v in &state.scene.visits {
+        let Some(pos) = visitor_at(v, &state.terrain, state.local_step) else { continue };
+        match v.kind {
+            VisitorKind::Whale => whale::draw(c, e, pos, seconds(state, v.start_step), v.left_to_right),
+            VisitorKind::Shark => shark::draw(c, e, pos, seconds(state, v.start_step), v.left_to_right),
+            _ => {}
         }
     }
+}
+
+/// Right after `residents::after_details`: the chest's lid the diver holds up.
+pub(super) fn after_details(c: &mut Canvas, e: &Env, state: &State) {
+    diver::lid(c, e, state);
+}
+
+/// Right after `residents::after_crab`, before the tufts: the diver.
+pub(super) fn after_crab(c: &mut Canvas, e: &Env, state: &State) {
+    diver::draw(c, e, state);
+}
+
+/// Right after `elevens::halos`: the diver's gold glints.
+pub(super) fn halos(c: &mut Canvas, e: &Env, state: &State) {
+    diver::glints(c, e, state);
 }
 
 /// In front of kelp and rocks, behind fish, crab and tufts.
@@ -46,12 +66,12 @@ pub(super) fn behind_fish(c: &mut Canvas, e: &Env, state: &State) {
             VisitorKind::Turtle => turtle::draw(c, e, pos, seconds(state, v.start_step), v.left_to_right),
             VisitorKind::Manta => manta::draw(c, e, pos, seconds(state, v.start_step), v.left_to_right),
             VisitorKind::Swordfish => swordfish::draw(c, e, pos, v.left_to_right),
-            VisitorKind::Whale | VisitorKind::Bottle | VisitorKind::Boat | VisitorKind::Dolphins => {}
+            VisitorKind::Whale | VisitorKind::Shark | VisitorKind::Bottle | VisitorKind::Boat | VisitorKind::Dolphins | VisitorKind::Diver => {}
         }
     }
 }
 
-/// The line of bubbles the swordfish leaves, and the dolphins' trails and splashes.
+/// The line of bubbles the swordfish leaves, the dolphins' trails and splashes, and the diver's breath.
 pub(super) fn after_bubbles(c: &mut Canvas, e: &Env, state: &State) {
     for v in state.scene.visits.iter().filter(|v| v.kind == VisitorKind::Swordfish) {
         swordfish::line(c, e, v, state.local_step);
@@ -59,6 +79,7 @@ pub(super) fn after_bubbles(c: &mut Canvas, e: &Env, state: &State) {
     for v in &state.scene.visits {
         dolphins::trail(c, e, v, state.local_step);
     }
+    diver::breath(c, e, state);
 }
 
 /// Seconds into a visit that began at `start_step`, on the 30 Hz clock.
