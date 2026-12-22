@@ -1,3 +1,4 @@
+use fishlock::sim::SEGMENT_STEPS;
 use std::process::Command;
 
 fn hash(seed: &str, step: &str) -> String {
@@ -147,4 +148,31 @@ fn a_birthday_heart_is_the_same_in_two_processes() {
     // without the dates file it is an ordinary day
     assert_eq!(hash_with(&seed, &step, &["--now", now]), hash(&seed, &step));
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn a_cleaning_and_baby_fish_are_the_same_in_two_processes() {
+    use fishlock::calendar::LocalClock;
+    use fishlock::sim::{Mode, Picks, ResidentKind, Sim, STEP_HZ};
+    use fishlock::world::World;
+    let (m, c) = fishlock::fixtures::by_name("docked").unwrap();
+    let world = World::build(&m, &c);
+    let picks = Picks { mode: Mode::On, force: vec![ResidentKind::Cleaner, ResidentKind::Baby] };
+    // a seed with both and a step inside its first hold
+    let (seed, step) = (1..30u64)
+        .find_map(|s| {
+            let mut sim = Sim::with_residents(world.clone(), s, 0, LocalClock::none(), picks.clone());
+            sim.state.babies.as_ref()?;
+            let arrived = (1..SEGMENT_STEPS / STEP_HZ).find_map(|k| {
+                sim.advance_to(k * STEP_HZ);
+                sim.state.cleaning.as_ref().and_then(|r| r.arrived)
+            })?;
+            Some((s, arrived + 6 * STEP_HZ))
+        })
+        .expect("a hold and babies in seeds 1..30");
+    let (seed, step) = (seed.to_string(), step.to_string());
+    let forced = ["--resident", "cleaner", "--resident", "baby"];
+    let a = hash_with(&seed, &step, &forced);
+    assert_eq!(a, hash_with(&seed, &step, &forced));
+    assert_ne!(a, hash_with(&seed, &step, &["--no-residents"]));
 }

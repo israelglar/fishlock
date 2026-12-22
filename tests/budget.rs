@@ -56,3 +56,33 @@ fn a_segment_with_a_birthday_heart_fast_forwards_under_half_a_second() {
         assert!(best < 0.5, "{name}: fast-forward with a heart took {best:.3} s");
     }
 }
+
+/// A segment with the cleaner's visits and two babies' trail must fast-forward as fast.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing test: run with --release")]
+fn a_segment_with_a_cleaner_and_two_babies_fast_forwards_under_half_a_second() {
+    use fishlock::calendar::LocalClock;
+    use fishlock::sim::{Mode, Picks, ResidentKind};
+    let picks = Picks { mode: Mode::On, force: vec![ResidentKind::Cleaner, ResidentKind::Baby] };
+    for name in ["docked", "row3"] {
+        let (m, c) = fixtures::by_name(name).unwrap();
+        let world = World::build(&m, &c);
+        let at = |seed, step| Sim::with_residents(world.clone(), seed, step, LocalClock::none(), picks.clone());
+        let seed = (1..50u64)
+            .find(|&s| {
+                let sim = at(s, 0);
+                sim.state.scene.residents.cleaner.is_some() && sim.state.babies.as_ref().is_some_and(|b| b.count == 2)
+            })
+            .expect("a cleaner and two babies in seeds 1..50");
+        let mut best = f64::INFINITY;
+        for _ in 0..3 {
+            let t = Instant::now();
+            let sim = at(seed, SEGMENT_STEPS - 1);
+            best = best.min(t.elapsed().as_secs_f64());
+            assert_eq!(sim.state.local_step, SEGMENT_STEPS - 1);
+            assert!(sim.state.cleaning.is_some() && sim.state.babies.is_some(), "{name} seed {seed}: no visit ran, or the babies are gone");
+        }
+        println!("{name}: a segment with a cleaner and two babies (seed {seed}) took {best:.3} s");
+        assert!(best < 0.5, "{name}: fast-forward with a cleaner and two babies took {best:.3} s");
+    }
+}

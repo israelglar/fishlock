@@ -2,7 +2,7 @@ use fishlock::calendar::{days_from_civil, LocalClock, DAY};
 use fishlock::fixtures;
 use fishlock::render::pixel::PixelRenderer;
 use fishlock::render::{Framebuffer, Renderer, Viewport};
-use fishlock::sim::{forced_visit, Mode, Picks, ResidentKind, Sim, VisitorKind};
+use fishlock::sim::{forced_visit, Mode, Picks, ResidentKind, Sim, VisitorKind, SEGMENT_STEPS, STEP_HZ};
 use std::sync::Arc;
 use fishlock::world::World;
 use std::time::Instant;
@@ -231,7 +231,6 @@ fn record_new_year_cost() {
 #[test]
 #[ignore = "records numbers, gates nothing"]
 fn record_moon_cost() {
-    use fishlock::sim::SEGMENT_STEPS;
     let (m, c) = fixtures::by_name("docked").unwrap();
     let world = World::build(&m, &c);
     let at = |y: i32, mo: u32, d: u32, h: i64, mi: i64| LocalClock::at(days_from_civil(y, mo, d) * DAY + h * 3600 + mi * 60);
@@ -313,25 +312,44 @@ fn record_heart_cost() {
     }
 }
 
-/// The kinds drawn so far; phases 03-04 add theirs.
-const DRAWN: [ResidentKind; 5] = [ResidentKind::Starfish, ResidentKind::Seahorses, ResidentKind::Ghost, ResidentKind::Lid, ResidentKind::Ring];
+/// The gated kinds. The three floor walkers (flounder, octopus, hermit) are drawn but left out: the old tank alone is
+/// over 8% in some scenes outside these seeds (docked seed 10), so their gate is an open question to the owner.
+const DRAWN: [ResidentKind; 7] =
+    [ResidentKind::Starfish, ResidentKind::Seahorses, ResidentKind::Ghost, ResidentKind::Lid, ResidentKind::Ring, ResidentKind::Cleaner, ResidentKind::Baby];
+
+/// The step the host first arrives at the station in `sim`'s segment; None when it never does.
+fn first_arrival(mut sim: Sim) -> Option<u64> {
+    // A run stays in the state until the next visit's, so looking once a second misses none.
+    (1..SEGMENT_STEPS / STEP_HZ).find_map(|s| {
+        sim.advance_to(s * STEP_HZ);
+        sim.state.cleaning.as_ref().and_then(|r| r.arrived)
+    })
+}
 
 /// The drawn residents' cases: (kind, hour, seed, start step). Seeds are the first three of 1..=10 whose segment 0 holds
 /// the kind when it is forced. Spec 5: the 10 s run starts one second before the kind's first behaviour window: the
 /// ghost's first glow at 23:00, the seahorses' first turn at noon and at 23:00; the starfish (no window) at step 3000
-/// at noon and at 23:00; the lid and the ring from one second before their first window, at noon and at 23:00.
-/// Later phases add their kinds here.
+/// at noon and at 23:00; the lid and the ring from one second before their first window, at noon and at 23:00; the
+/// baby (no window) at step 3000; the cleaner from one second before its first arrival, at noon and at 23:00, a seed
+/// with no arrival in segment 0 passed over.
 fn resident_cases(world: &World) -> Vec<(ResidentKind, f64, u64, u64)> {
     let mut out = Vec::new();
     for kind in DRAWN {
         let forced = Picks { force: vec![kind], ..Picks::default() };
-        let seeds: Vec<(u64, Sim)> = (1..=10u64)
+        let seeds: Vec<(u64, Sim, Option<u64>)> = (1..=10u64)
             .map(|seed| (seed, Sim::with_residents(world.clone(), seed, 0, LocalClock::none(), forced.clone())))
             .filter(|(_, sim)| sim.state.scene.residents.has(kind))
+            .filter_map(|(seed, sim)| {
+                if kind != ResidentKind::Cleaner {
+                    return Some((seed, sim, None));
+                }
+                let arrived = first_arrival(Sim::with_residents(world.clone(), seed, 0, LocalClock::none(), forced.clone()))?;
+                Some((seed, sim, Some(arrived)))
+            })
             .take(3)
             .collect();
         assert_eq!(seeds.len(), 3, "{kind:?}: fewer than three of seeds 1-10 hold it");
-        for (seed, sim) in seeds {
+        for (seed, sim, arrived) in seeds {
             let r = &sim.state.scene.residents;
             match kind {
                 ResidentKind::Ghost => out.push((kind, 23.0, seed, r.ghost.as_ref().unwrap().glows[0].start_step - 30)),
@@ -341,7 +359,11 @@ fn resident_cases(world: &World) -> Vec<(ResidentKind, f64, u64, u64)> {
                     out.push((kind, 23.0, seed, w.start_step - 30));
                 }
                 _ => {
-                    let start = if kind == ResidentKind::Seahorses { r.seahorses.as_ref().unwrap().turns[0].start_step - 30 } else { 3_000 };
+                    let start = match kind {
+                        ResidentKind::Seahorses => r.seahorses.as_ref().unwrap().turns[0].start_step - 30,
+                        ResidentKind::Cleaner => arrived.expect("an arrival") - 30,
+                        _ => 3_000,
+                    };
                     out.push((kind, 12.0, seed, start));
                     out.push((kind, 23.0, seed, start));
                 }
