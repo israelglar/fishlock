@@ -305,6 +305,18 @@ fn on_ground(t: &Terrain, x: f64) -> V2 {
     V2::new(x, t.ground(x))
 }
 
+/// Slots nearer than this are one place, mm.
+const SAME_X: f64 = 1e-6;
+
+/// `FloorPlan::slots` without its repeats, left to right: it offers a position once from its scan and again when that
+/// position is flush against something, which would weigh the draw. Done here, not in `slots`: the pieces and the reef
+/// draw from it too, and their draws are the old tank.
+pub(super) fn distinct(mut xs: Vec<f64>) -> Vec<f64> {
+    xs.sort_by(f64::total_cmp);
+    xs.dedup_by(|b, a| (*a - *b).abs() < SAME_X);
+    xs
+}
+
 fn flounder(cx: &Ctx, claims: &Claims) -> Option<(Placed, Claims)> {
     let t = cx.terrain;
     let mut plan = cx.floor.clone();
@@ -317,7 +329,7 @@ fn flounder(cx: &Ctx, claims: &Claims) -> Option<(Placed, Claims)> {
     // Kelp and giant kelp roots stay clear of the eyes (the spot's middle); broad-leaf and tufts may stand by them.
     let roots: Vec<f64> = cx.plants.iter().filter(|p| matches!(p.kind, PlantKind::Kelp | PlantKind::GiantKelp)).map(|p| p.x).collect();
     let ok = |a: f64, b: f64| clear_of_cliffs(t, a, b) && open_ground(t, a, b, SPOT_UP, SPOT_VAR) && roots.iter().all(|&r| (r - (a + b) / 2.0).abs() >= ROOT_CLEAR);
-    let spots: Vec<(usize, f64)> = plan.slots(SPOT, 0.0, None, &ok).into_iter().filter_map(|x0| Some((cx.screen_of(x0, x0 + SPOT)?, x0 + SPOT / 2.0))).collect();
+    let spots: Vec<(usize, f64)> = distinct(plan.slots(SPOT, 0.0, None, &ok)).into_iter().filter_map(|x0| Some((cx.screen_of(x0, x0 + SPOT)?, x0 + SPOT / 2.0))).collect();
     if spots.len() < 2 {
         return None;
     }
@@ -364,7 +376,7 @@ fn hermit(cx: &Ctx, claims: &Claims) -> Option<(Placed, Claims)> {
         plan.reserve(a, b);
     }
     let ok = |a: f64, b: f64| clear_of_cliffs(t, a, b) && open_ground(t, a, b, HERMIT_UP, HERMIT_VAR);
-    let slots = plan.slots(HERMIT_W, 0.0, None, &ok);
+    let slots = distinct(plan.slots(HERMIT_W, 0.0, None, &ok));
     if slots.is_empty() {
         return None;
     }

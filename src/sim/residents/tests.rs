@@ -1,5 +1,5 @@
 //! Picker, placement, timeline and hash tests (spec 7).
-use super::place::{self, Ctx, CRAWL_MAX_SECS, CRAWL_REACH, ROOT_CLEAR, SPARE_ROOM, SPOT, SPOT_FAR, SPOT_NEAR, SPOT_VAR, VENT_CLEAR};
+use super::place::{self, distinct, Ctx, CRAWL_MAX_SECS, CRAWL_REACH, ROOT_CLEAR, SPARE_ROOM, SPOT, SPOT_FAR, SPOT_NEAR, SPOT_VAR, VENT_CLEAR};
 use super::*;
 use crate::calendar::{days_from_civil, LocalClock, MonthDay, DAY};
 use crate::fixtures;
@@ -583,4 +583,20 @@ fn the_baby_parent_is_a_loner_of_a_parent_species() {
         assert!(f.school == 0 && f.species == b.species && (1..=2).contains(&b.count), "{name}");
         assert!([Species::Tang, Species::Butterfly, Species::Idol, Species::Parrot, Species::Puffer].contains(&f.species), "{name}");
     }
+}
+
+#[test]
+fn a_place_offered_twice_counts_once() {
+    assert_eq!(distinct(vec![9.0, 3.0, 6.0, 9.0, 3.0 + 1e-9]), vec![3.0, 6.0, 9.0]);
+    assert!(distinct(Vec::new()).is_empty());
+}
+
+/// Pinned draws that a repeated slot would change: red if either caller drops `distinct`.
+#[test]
+fn the_flounder_and_hermit_draw_from_distinct_places() {
+    let w = world_of("docked");
+    let f = scene(&w, 10, &forced(&[ResidentKind::Flounder]));
+    assert_eq!(f.scene.residents.flounder.as_ref().map(|f| f.spots.clone()), Some(vec![217.0, 457.0]), "flounder");
+    let h = scene(&w, 20, &forced(&[ResidentKind::Hermit]));
+    assert_eq!(h.scene.residents.hermit.as_ref().map(|h| h.x0), Some(25.0), "hermit");
 }
