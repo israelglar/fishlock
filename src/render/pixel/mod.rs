@@ -154,12 +154,14 @@ impl PixelRenderer {
             residents::after_kelps(&mut cur, &env, state);
             events::advent(&mut cur, &env, state);
             creatures::eels(&mut cur, &env, &state.eels);
+            residents::after_eels(&mut cur, &env, state);
             plants::anemones(&mut cur, &env, &state.scene.anemones);
             visit(&mut cur, &env, state, VisitorKind::Turtle);
             let lures = self.fish(&mut cur, state, vp, &env);
             if let Some(crab) = &state.crab {
                 creatures::crab(&mut cur, &env, crab, &state.scene, state.time(), state.scene.events.hat);
             }
+            residents::after_crab(&mut cur, &env, state);
             plants::tufts(&mut cur, &env, &state.plants);
             creatures::bubbles(&mut cur, &env, &state.bubbles, state.time());
             residents::after_bubbles(&mut cur, &env, state);

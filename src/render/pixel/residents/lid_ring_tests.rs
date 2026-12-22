@@ -1,31 +1,20 @@
 //! Render tests for the chest lid and the bubble ring (phase 02).
 use super::lid::{bubble_secs, bubble_y, open};
 use super::ring::{at, cells, width};
-use super::tests::incremental_equals_full_with;
-use crate::calendar::{LocalClock, Window};
+use super::tests::{edited, forced_sim, incremental_equals_full_with};
+use crate::calendar::Window;
 use crate::render::pixel::events::tests::{canvas, differing};
 use crate::render::pixel::plants::tests::{vp_of, with_env, world_of};
 use crate::render::pixel::props::anchor;
-use crate::sim::{Picks, ResidentKind, Scene, Sim, State, SEGMENT_STEPS};
+use crate::sim::{ResidentKind, Sim, SEGMENT_STEPS};
 use crate::world::World;
-use std::sync::Arc;
 
 /// Docked seed 1 holds both when they are forced (`fishlock residents --fixture docked --seed 1 --resident lid
 /// --resident ring`): lid piece 2, burps from 383.6 s; ring vent 1, rings from 492.5 s.
 const SEED: u64 = 1;
 
 fn forced(world: &World, seed: u64, step: u64) -> Sim {
-    let picks = Picks { force: vec![ResidentKind::Lid, ResidentKind::Ring], ..Picks::default() };
-    Sim::with_residents(world.clone(), seed, step, LocalClock::none(), picks)
-}
-
-/// `state` with its scene edited.
-fn edited(state: &State, edit: impl FnOnce(&mut Scene)) -> State {
-    let mut s = state.clone();
-    let mut scene = (*s.scene).clone();
-    edit(&mut scene);
-    s.scene = Arc::new(scene);
-    s
+    forced_sim(world, seed, step, &[ResidentKind::Lid, ResidentKind::Ring])
 }
 
 #[test]

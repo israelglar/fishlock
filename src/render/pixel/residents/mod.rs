@@ -6,6 +6,7 @@ use super::light::hex;
 use super::plants::Env;
 use crate::sim::State;
 
+mod flounder;
 mod ghost;
 mod lid;
 mod ring;
@@ -41,6 +42,16 @@ pub(super) fn after_kelps(c: &mut Canvas, e: &Env, state: &State) {
     seahorses::draw(c, e, state);
 }
 
+/// Right after `creatures::eels`: what lies on the sand.
+pub(super) fn after_eels(c: &mut Canvas, e: &Env, state: &State) {
+    flounder::buried(c, e, state);
+}
+
+/// Right after `creatures::crab` (drawn or not), before the tufts: the walkers, in front of the fish.
+pub(super) fn after_crab(c: &mut Canvas, e: &Env, state: &State) {
+    flounder::gliding(c, e, state);
+}
+
 /// With the other halos, last: the ghost light's halo.
 pub(super) fn after_halos(c: &mut Canvas, e: &Env, state: &State) {
     ghost::halo(c, e, state);
@@ -70,5 +81,7 @@ fn elevens_on(state: &State) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod floor_tests;
 #[cfg(test)]
 mod lid_ring_tests;

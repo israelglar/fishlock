@@ -9,7 +9,7 @@ use crate::render::pixel::plants::{stem, KELP_REACH};
 use crate::render::pixel::props::{anchor, place, top_run, wreck};
 use crate::render::pixel::PixelRenderer;
 use crate::render::{Framebuffer, Renderer};
-use crate::sim::{Picks, ResidentKind, Residents, Sim, STEP_HZ};
+use crate::sim::{Picks, ResidentKind, Residents, Scene, Sim, STEP_HZ};
 use crate::world::World;
 use std::sync::Arc;
 
@@ -25,6 +25,20 @@ fn drawn_kinds() -> Picks {
 
 fn sim_at(world: &World, step: u64) -> Sim {
     Sim::with_residents(world.clone(), SEED, step, LocalClock::none(), drawn_kinds())
+}
+
+/// The scene of `seed` at `step` with `kinds` forced into it.
+pub(super) fn forced_sim(world: &World, seed: u64, step: u64, kinds: &[ResidentKind]) -> Sim {
+    Sim::with_residents(world.clone(), seed, step, LocalClock::none(), Picks { force: kinds.to_vec(), ..Picks::default() })
+}
+
+/// `state` with its scene edited.
+pub(super) fn edited(state: &State, edit: impl FnOnce(&mut Scene)) -> State {
+    let mut s = state.clone();
+    let mut scene = (*s.scene).clone();
+    edit(&mut scene);
+    s.scene = Arc::new(scene);
+    s
 }
 
 #[test]
