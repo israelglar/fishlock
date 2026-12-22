@@ -38,8 +38,13 @@ for the new kinds) and judge them yourself by opening the PNGs.
 | Phase | File | What | Installs? |
 |---|---|---|---|
 | 00 | `00-spec.md` | spec + phase table | no |
+| 01 | `01-scheme-manta-swordfish-bottle.md` | the rarity scheme (second roll, `Detail`, fit, `--visitor`, listing, gates) + manta, swordfish, bottle; written at the start of the phase | no |
+| 02 | `02-boat-dolphins.md` | boat with its shade and anchor, dolphin pod; written at the start of the phase | no |
+| 03 | `03-shark-diver.md` | shark with the bait ball and the puffer, tiny diver; written at the start of the phase | no |
 
-Phases after 00 are added by phase 00, and each phase file is written at the start of its own phase.
+Spec: `docs/superpowers/specs/2026-12-19-rare-visitors-design.md` (§8 has the phase split). Each phase file is written at
+the start of its own phase. No phase installs: `docs/superpowers/BUILD.md` forbids agents to run `scripts/install.sh`, so
+installing is Israel's.
 
 **Progress:** `docs/superpowers/progress/2026-12-19-rare-visitors.md`.
 
