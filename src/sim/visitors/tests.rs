@@ -322,24 +322,8 @@ fn assert_crossing_fits(world: &World, t: &Terrain, v: &Visit, at: &str) {
 /// The bottle's column is 30 mm of shown floor that nothing stands on, even, clear of vents, rock and cliffs.
 fn assert_bottle_fits(world: &World, t: &Terrain, scene: &Scene, v: &Visit, at: &str) {
     let Detail::Bottle { x } = v.detail else { panic!("{at}: a bottle without a column") };
-    let (a, b) = (x - 15.0, x + 15.0);
-    let shown = shown_floor(world, t).into_iter().filter(|&s| s > a && s < b).count();
-    assert!(shown >= 29, "{at}: {shown} mm of 30 shown at {x}");
-    for (lo, hi) in first_steps(scene).into_iter().chain(scene.clusters.iter().copied()) {
-        assert!(hi <= a + 1e-6 || lo >= b - 1e-6, "{at}: column {a} .. {b} on {lo} .. {hi}");
-    }
+    assert_free_floor(world, t, scene, x, 15.0, at);
     assert!(scene.vents.iter().all(|&s| (s - x).abs() >= 25.0 - 1e-6), "{at}: over a vent");
-    let grounds: Vec<f64> = (0..=30).map(|i| t.ground(a + f64::from(i))).collect();
-    let (hi, lo) = grounds.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(h, l), &g| (h.min(g), l.max(g)));
-    assert!(lo - hi <= 6.0 + 1e-6, "{at}: ground varies {}", lo - hi);
-    assert!(t.cliffs().iter().all(|c| c.x <= a || c.x >= b), "{at}: a cliff in the column");
-    for (i, &g) in grounds.iter().enumerate().step_by(5) {
-        let mut y = t.surface;
-        while y < g - 5.0 {
-            assert!(t.wall(a + i as f64, y).is_none(), "{at}: rock at {y} over the column");
-            y += 5.0;
-        }
-    }
     assert!((v.y - t.surface).abs() < 1e-9 && v.bob == 0.0, "{at}: {v:?}");
     assert!(v.moving_steps(t) <= 200 * 30, "{at}: sinks for {} steps", v.moving_steps(t));
 }
@@ -361,7 +345,7 @@ fn assert_boat_fits(world: &World, t: &Terrain, scene: &Scene, v: &Visit, at: &s
     assert_free_floor(world, t, scene, x, 10.0, at);
 }
 
-/// `x` ± `half` is shown floor that nothing stands on, even, with no rock over it.
+/// `x` ± `half` is shown floor that nothing stands on, even, with no cliff in it and no rock over it.
 fn assert_free_floor(world: &World, t: &Terrain, scene: &Scene, x: f64, half: f64, at: &str) {
     let (a, b) = (x - half, x + half);
     let shown = shown_floor(world, t).into_iter().filter(|&s| s > a && s < b).count();
@@ -372,6 +356,7 @@ fn assert_free_floor(world: &World, t: &Terrain, scene: &Scene, x: f64, half: f6
     let grounds: Vec<f64> = (0..=(2.0 * half) as i32).map(|i| t.ground(a + f64::from(i))).collect();
     let (hi, lo) = grounds.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(h, l), &g| (h.min(g), l.max(g)));
     assert!(lo - hi <= 6.0 + 1e-6, "{at}: ground varies {}", lo - hi);
+    assert!(t.cliffs().iter().all(|c| c.x <= a || c.x >= b), "{at}: a cliff in the column");
     for (i, &g) in grounds.iter().enumerate().step_by(5) {
         let mut y = t.surface;
         while y < g - 5.0 {
