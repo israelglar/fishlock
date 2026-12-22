@@ -1,6 +1,6 @@
 //! Hermit crab (spec 2.6): a soft little crab that carries a coiled shell over the sand; once in a while it slips out,
 //! runs naked to a spare shell and leaves its old one behind. Where it is and what it wears come from `Hermit::at`.
-use super::{put, tone, Canvas, Env, State};
+use super::{ahead, ground_foot, put, tone, Canvas, Env, State};
 use crate::sim::residents::acts::HermitAt;
 use crate::sim::STEP_HZ;
 
@@ -38,17 +38,14 @@ fn sprite(c: &mut Canvas, e: &Env, rows: &[&str], (cx, y): (i32, i32), at: i32, 
     for (row, line) in rows.iter().rev().enumerate() {
         for (col, &ch) in line.as_bytes().iter().enumerate() {
             let Some(hex) = tone(ch, tones, EYE, extra) else { continue };
-            let dx = at + col as i32;
-            put(c, e, if dir < 0.0 { cx - dx } else { cx + dx }, y - row as i32, hex);
+            put(c, e, ahead(cx, dir, at + col as i32), y - row as i32, hex);
         }
     }
 }
 
-/// The column and feet row under `x`, on the screen whose canvas holds the ground there (`sees` checks x only).
+/// The column and feet row under `x`, on the screen whose canvas holds the ground there.
 fn foot(c: &Canvas, e: &Env, x: f64) -> Option<(i32, i32)> {
-    let cx = e.col_round(x);
-    let g = e.ground_row(cx);
-    (e.sees(x, 20.0) && (0..c.h).contains(&g)).then_some((cx, (g + SINK).min(c.h - 1)))
+    ground_foot(c, e, x, 20.0).map(|(cx, g)| (cx, (g + SINK).min(c.h - 1)))
 }
 
 fn now(state: &State) -> Option<HermitAt> {

@@ -63,8 +63,21 @@ pub(super) fn after_halos(c: &mut Canvas, e: &Env, state: &State) {
     ghost::halo(c, e, state);
 }
 
+/// The column and ground row under `x`, on the screen whose canvas holds that row, for something reaching `reach` mm
+/// either side (`sees` checks x only).
+fn ground_foot(c: &Canvas, e: &Env, x: f64, reach: f64) -> Option<(i32, i32)> {
+    let cx = e.col_round(x);
+    let g = e.ground_row(cx);
+    (e.sees(x, reach) && (0..c.h).contains(&g)).then_some((cx, g))
+}
+
+/// The canvas column `dx` cells ahead of `cx` for a sprite facing `dir`: mirrored when it faces left.
+fn ahead(cx: i32, dir: f64, dx: i32) -> i32 {
+    if dir < 0.0 { cx - dx } else { cx + dx }
+}
+
 /// A 3-tone sprite cell: `d`ark, `b`ase, `l`ight of `tones`, `e` the eye, `c` the extra colour; anything else is empty.
-fn tone(ch: u8, tones: [u32; 3], eye: u32, extra: u32) -> Option<u32> {
+fn tone<T: Copy>(ch: u8, tones: [T; 3], eye: T, extra: T) -> Option<T> {
     match ch {
         b'd' => Some(tones[0]),
         b'b' => Some(tones[1]),

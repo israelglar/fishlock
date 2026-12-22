@@ -1,7 +1,7 @@
 //! Octopus (spec 2.2): it lives in the wreck's hole or under the chest's lid, where its eyes peek out of the dark; now and
 //! then it pours out, arms first, and crawls to a rock and back, its coat turning to the sand's and the rock's. Where it
 //! is comes from its plan (`Crawl::at`), so this only draws.
-use super::{elevens_on, hex, put, tone, Canvas, Env, State};
+use super::{ahead, elevens_on, ground_foot, hex, put, tone, Canvas, Env, State};
 use crate::calendar::Window;
 use crate::render::pixel::elevens::chest_lid;
 use crate::render::pixel::ground::{ROCK, SAND};
@@ -162,11 +162,7 @@ pub(super) fn tones(coat: Coat) -> [Rgb; 3] {
 pub(super) fn crawl(c: &mut Canvas, e: &Env, state: &State) {
     let Some(o) = state.scene.residents.octopus.as_ref() else { return };
     let Some(p) = o.crawl.as_ref().and_then(|k| k.at(state.local_step)) else { return };
-    let cx = e.col_round(p.pos.x);
-    let g = e.ground_row(cx);
-    if !e.sees(p.pos.x, 20.0) || !(0..c.h).contains(&g) {
-        return;
-    }
+    let Some((cx, g)) = ground_foot(c, e, p.pos.x, 20.0) else { return };
     let (foot, hidden) = if p.climbing { (e.f.first_row(p.pos.y).min(g), lintel(c, e, state, o.den)) } else { (g, Vec::new()) };
     let (from, to, thirds) = p.coat;
     let (from, to) = (tones(from), tones(to));
@@ -177,19 +173,11 @@ pub(super) fn crawl(c: &mut Canvas, e: &Env, state: &State) {
     for (row, line) in MANTLE.iter().chain(&ARMS[frame]).enumerate() {
         let y = foot + SINK + 1 - H + row as i32;
         for (col, &ch) in line.as_bytes().iter().enumerate() {
-            let dx = col as i32 - MID;
-            let x = if p.dir < 0.0 { cx - dx } else { cx + dx };
+            let x = ahead(cx, p.dir, col as i32 - MID);
             if (row as i32) < H - shown || hidden.iter().any(|t| t.0 == x && y < t.1) {
                 continue;
             }
-            let rgb = match ch {
-                b'd' => coat[0],
-                b'b' => coat[1],
-                b'l' => coat[2],
-                b'c' => hex(EYE),
-                b'e' => hex(PUPIL),
-                _ => continue,
-            };
+            let Some(rgb) = tone(ch, coat, hex(PUPIL), hex(EYE)) else { continue };
             e.pl(c, f64::from(x), f64::from(y), rgb);
         }
     }

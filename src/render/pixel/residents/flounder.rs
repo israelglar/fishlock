@@ -1,6 +1,6 @@
 //! Flounder (spec 2.1): hidden in the sand with only its two eyes out; now and then it lifts off in a puff of sand,
 //! glides low to another spot and settles. Where it is comes from `Flounder::at`, so this only draws.
-use super::{put, tone, Canvas, Env, State};
+use super::{ahead, ground_foot, put, tone, Canvas, Env, State};
 use crate::render::pixel::ground::SAND;
 use crate::rng::{mix, Rng};
 use crate::sim::residents::acts::{FlounderAt, PUFF_STEPS};
@@ -59,15 +59,13 @@ const PUFF_UP: f64 = 10.0;
 /// The flounder and its ground row, on the screen whose canvas holds that row (`sees` checks x only).
 fn here(c: &Canvas, e: &Env, state: &State) -> Option<(FlounderAt, i32, i32)> {
     let p = state.scene.residents.flounder.as_ref()?.at(state.local_step)?;
-    let cx = e.col_round(p.x);
-    let g = e.ground_row(cx);
-    (e.sees(p.x, 40.0) && (0..c.h).contains(&g)).then_some((p, cx, g))
+    let (cx, g) = ground_foot(c, e, p.x, 40.0)?;
+    Some((p, cx, g))
 }
 
 /// The canvas column of the sprite's column `col`, mirrored when it faces left.
 fn column(p: &FlounderAt, cx: i32, col: usize) -> i32 {
-    let dx = col as i32 - SPOT;
-    if p.dir < 0.0 { cx - dx } else { cx + dx }
+    ahead(cx, p.dir, col as i32 - SPOT)
 }
 
 /// Buried: two eyes on the sand's skyline, nothing else. On a slope each stands on the higher of its two columns, its
@@ -113,10 +111,7 @@ pub(super) fn gliding(c: &mut Canvas, e: &Env, state: &State) {
     }
     let Some(f) = state.scene.residents.flounder.as_ref() else { return };
     for (x, k, key) in f.puffs(state.local_step).into_iter().flatten() {
-        let cx = e.col_round(x);
-        if !e.sees(x, 40.0) || !(0..c.h).contains(&e.ground_row(cx)) {
-            continue;
-        }
+        let Some((cx, _)) = ground_foot(c, e, x, 40.0) else { continue };
         let t = (k + 1) as f64 / PUFF_STEPS as f64;
         let mut rng = Rng::new(mix(mix(state.scene_seed, PUFF_LANE), key));
         for _ in 0..GRAINS {
