@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "name": "fishlock",
+  "title": "Fishlock",
+  "what": "Aquário em pixel art no ecrã bloqueado do portátil, contínuo em todos os monitores",
+  "runs": [
+    { "where": "laptop", "what": "~/.cargo/bin/fishlock, chamado pelo xsecurelock" }
+  ],
+  "talksTo": []
+}
