@@ -22,3 +22,7 @@ continuous aquarium across all monitors. Start with `README.md`.
 - The lock path is live (since 2026-11-25: i3 `$mod+Escape` and xss-lock run
   `~/.local/bin/fishlock-lock`). Do not change `~/.config/i3`, `~/.local/bin/fishlock-lock`
   or xss-lock without Israel's OK. Remaining manual checks: `docs/manual-checklist.md`.
+
+## Work in a chat
+
+Before you change code here in a chat: `~/bin/maestro here fishlock "<what>"`. When it is live: `~/bin/maestro done fishlock "<summary>"`. No build then gets in the way, and the work is read with the next batch review.
